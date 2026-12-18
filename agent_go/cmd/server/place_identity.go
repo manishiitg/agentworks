@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 )
 
 // Online Agents v1 §9 (#9057): who sent a message in a place (Slack today) is matched to an AgentWorks person by email
@@ -82,7 +84,7 @@ func setPlaceEntry(m *map[string]map[string]string, place, externalID, person st
 
 // recordConnectedPlaceID remembers that person connected the place account externalID ("" forgets it).
 func recordConnectedPlaceID(place, externalID, person string) {
-	if !placeExternalIDShape.MatchString(externalID) {
+	if !featureflags.On("online_agents_v1") || !placeExternalIDShape.MatchString(externalID) {
 		return
 	}
 	_ = updatePlaceIdentity(func(s *placeIdentityStore) { setPlaceEntry(&s.Connected, place, externalID, person) })
@@ -91,6 +93,12 @@ func recordConnectedPlaceID(place, externalID, person string) {
 // resolvePlaceSender is the AgentWorks person behind a place sender and how they were matched (email, connected_id,
 // manual), or "" when nobody matches. Only active accounts match.
 func resolvePlaceSender(ctx context.Context, place, externalID, email string) (string, string) {
+	if !featureflags.On("online_agents_v1") {
+		if id, ok := slackDMUserForEmail(email); ok {
+			return id, "email" // before v1: email only
+		}
+		return "", ""
+	}
 	who, method := "", ""
 	if id, ok := slackDMUserForEmail(email); ok {
 		who, method = id, "email"
@@ -126,4 +134,19 @@ func savePlaceMapping(ctx context.Context, actor, place, externalID, person stri
 	}
 	logOnlineAgent("place_matched", "place", place, "external", externalID, "user", person, "actor", actor, "method", "manual")
 	return nil
+}
+
+// recordSlackConnectedPerson remembers that the person signed in owns Slack connection connID's account (v1 §9). Only
+// the owner of the vault holding the connection counts: someone else refreshing it is not that Slack person.
+func recordSlackConnectedPerson(ctx context.Context, connID, slackUserID string) {
+	person := GetUserIDFromContext(ctx)
+	if !featureflags.On("online_agents_v1") || person == "" || slackUserID == "" {
+		return
+	}
+	c, err := vaultSavedConnection(ctx, connID)
+	if err != nil || c.VaultID == "" || !vaultOwnerOf(ctx, person, c.VaultID) {
+		logOnlineAgent("place_connected", "place", "slack", "external", slackUserID, "outcome", "skipped", "reason", "not_connection_owner")
+		return
+	}
+	recordConnectedPlaceID("slack", slackUserID, person)
 }

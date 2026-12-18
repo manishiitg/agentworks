@@ -11,6 +11,7 @@ import (
 // ID, then by a manual match. Email wins a conflict.
 func TestPlaceSenderMatchOrder(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
 	withMemoryUserDirectory(t, `{"users":[{"id":"ana","username":"ana","role":"member","email":"ana@example.com"},{"id":"ben","username":"ben","role":"member","email":"ben@example.com"},{"id":"cy","username":"cy","role":"member","email":"cy@example.com"},{"id":"gone","username":"gone","role":"member","disabled":true}]}`)
 	ctx := context.Background()
 	recordConnectedPlaceID("slack", "U1", "ben")
@@ -34,6 +35,30 @@ func TestPlaceSenderMatchOrder(t *testing.T) {
 	}
 	if err := savePlaceMapping(ctx, "ana", "slack", "U2", "gone"); err == nil {
 		t.Fatal("matched a sender to an inactive account")
+	}
+	// Flag off (customer servers): email only, as before v1.
+	t.Setenv(featureflags.RingEnv, featureflags.RingCustomer)
+	if who, _ := resolvePlaceSender(ctx, "slack", "U1", ""); who != "" {
+		t.Fatalf("flag off: manual match used for %s", who)
+	}
+	if who, _ := resolvePlaceSender(ctx, "slack", "U1", "ana@example.com"); who != "ana" {
+		t.Fatalf("flag off: email match = %q", who)
+	}
+}
+
+// Access rule: a Slack sender matched to the agent's owner (by connected ID or a manual match) is still someone else on
+// the bot route. Only the signed-in owner may change the agent's instructions, limits or sharing.
+func TestBotRouteSenderMatchedToOwnerIsNotOwner(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"member"}]}`)
+	if err := savePlaceMapping(context.Background(), "owner", "slack", "U1", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "owner", Provider: "bot_route"})
+	asker, _, _, _, ok := askerIsNotAgentOwner(ctx, &QueryRequest{BotPlatform: "slack", BotUserID: "U1"}, "owner", "owner")
+	if !ok || asker != "slack:U1" {
+		t.Fatalf("asker=%q other=%t, want slack:U1 treated as someone else", asker, ok)
 	}
 }
 

@@ -177,9 +177,7 @@ func (api *StreamingAPI) refreshVaultSlackIdentity(ctx context.Context, id strin
 		return vaultSlackIdentity{}
 	}
 	writeVaultSlackIdentity(id, identity)
-	if person := GetUserIDFromContext(ctx); person != "" && identity.UserID != "" {
-		recordConnectedPlaceID("slack", identity.UserID, person) // v1 §9: match this Slack account to its person
-	}
+	recordSlackConnectedPerson(ctx, id, identity.UserID)
 	return identity
 }
 
