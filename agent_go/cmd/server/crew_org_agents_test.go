@@ -353,7 +353,7 @@ func TestOrgAskScopedAudiencesFlagAndValidation(t *testing.T) {
 	}
 	resetCrewOwnerCache()
 
-	ownerClaims := &UserClaims{UserID: "owner", Username: "owner", Role: "admin"}
+	ownerClaims := &UserClaims{UserID: "owner", Username: "owner"}
 	createdTeam, refusal := f.api.companyTeamsDo(ownerClaims, "create", "", "Engineering", "")
 	if refusal != nil || createdTeam.Team == nil {
 		t.Fatalf("create company team failed: %+v", refusal)
@@ -525,7 +525,7 @@ func TestOrgAskScopedAudiencesLiveEnforcementDiscoveryAndNonManagerPrivacy(t *te
 	f.write(t, filepath.Join("Crew", proj, ".agentworks", "settings", "workflow.json"), `{"id":"`+proj+`","label":"Scoped Desk","created_by":"owner"}`)
 	resetCrewOwnerCache()
 
-	ownerClaims := &UserClaims{UserID: "owner", Username: "owner", Role: "admin"}
+	ownerClaims := &UserClaims{UserID: "owner", Username: "owner"}
 	createdTeam, refusal := f.api.companyTeamsDo(ownerClaims, "create", "", "Engineering", "")
 	if refusal != nil || createdTeam.Team == nil {
 		t.Fatalf("create company team failed: %+v", refusal)
