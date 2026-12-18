@@ -49,7 +49,7 @@ it.each(['inline', 'server-team'])('keeps the %s roster as the page and opens sh
     // One Catch up view (owner, 14 Dec; #8394): no since/kind controls or Send-to picker; no chat is created by the inline panel.
     expect(host.querySelector('[role="radiogroup"]')).toBeNull()
     expect(host.querySelector('select[aria-label="Send to"]')).toBeNull()
-    expect(host.textContent).toContain('All caught up')
+    expect(host.textContent).toContain('Catch up')
     const { teamRequest } = await import('./teamApi')
     const request = vi.mocked(teamRequest)
     request.mockClear()
@@ -138,7 +138,7 @@ it('shows the panel menu, and no client-side count, when the server sends no tea
 })
 
 // #8102 (owner approved mockup, 14 Dec): no tabs; the header counts who is
-// online, the slim lines come from the server, and Not now hides the owner's set-up line through the server.
+// online; opening the compact onboarding row never dismisses a setup.
 it('shows the Team panel without tabs when the server sends team_panel', async () => {
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
   const { teamRequest } = await import('./teamApi')
@@ -146,10 +146,12 @@ it('shows the Team panel without tabs when the server sends team_panel', async (
     await act(async () => root.render(<TeamTab projectId="panel" />))
     expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.textContent).toContain('2 online')
-    expect(host.textContent).toContain('1 step left')
-    const notNow = host.querySelector<HTMLButtonElement>('button[aria-label="Not now"]')!
-    await act(async () => notNow.click())
-    expect(teamRequest).toHaveBeenCalledWith({ project: 'panel' }, '/checklists', 'POST', { action: 'setup_hint_dismiss' })
+    const row = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Onboarding')!
+    expect(row).toBeTruthy()
+    expect(host.querySelector('button[aria-label="Not now"]')).toBeNull()
+    await act(async () => row.click())
+    expect(host.textContent).toContain('‹ Back')
+    expect(teamRequest).not.toHaveBeenCalledWith({ project: 'panel' }, '/checklists', 'POST', { action: 'setup_hint_dismiss' })
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 
@@ -466,8 +468,8 @@ it.each([false, true])('reviews only chosen project members before saving (linke
   }
 })
 
-// #8839: minimize/hide Onboarding and hide panel sections into ⚙ per user without marking onboarding done or duplicating DOM rows.
-it('lets each user minimize or hide Onboarding and hide/restore sections into ⚙ without dismissing setup (#8839)', async () => {
+// #8839: hide Onboarding and hide panel sections into ⚙ per user without marking onboarding done or duplicating DOM rows.
+it('lets each user hide Onboarding and hide/restore sections into ⚙ without dismissing setup (#8839)', async () => {
   window.localStorage.clear()
   const host = document.createElement('div')
   document.body.append(host)
@@ -478,18 +480,15 @@ it('lets each user minimize or hide Onboarding and hide/restore sections into �
   const byText = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === label)
   try {
     await act(async () => root.render(<TeamTab projectId="panel" />))
-    // Compact All caught up row + direct Onboarding + Team Brain + People all start visible.
-    expect(host.textContent).toContain('All caught up')
+    // Compact Catch up row + direct Onboarding + Team Brain + People all start visible.
+    expect(host.textContent).toContain('Catch up')
     expect(host.textContent).toContain('Onboarding')
-    expect(host.textContent).toContain('1 step left')
+    expect(byText('Onboarding')).toBeTruthy()
     expect(host.textContent).toContain('Team Brain')
     expect(byAria('People (0)')).toBeTruthy()
 
-    // Minimizing Onboarding shrinks it to 1 line and never calls setup_hint_dismiss.
-    await act(async () => byAria('Minimize Onboarding')!.click())
+    expect(byAria('Minimize Onboarding')).toBeNull()
     expect(host.textContent).not.toContain('Finish setting up')
-    expect(host.textContent).toContain('Onboarding')
-    expect(teamRequest).not.toHaveBeenCalledWith({ project: 'panel' }, '/checklists', 'POST', { action: 'setup_hint_dismiss' })
 
     // Hiding Onboarding, Catch up, Team Brain, and People removes them from the main panel cleanly.
     await act(async () => byAria('Hide Onboarding')!.click())
@@ -497,7 +496,7 @@ it('lets each user minimize or hide Onboarding and hide/restore sections into �
     await act(async () => byAria('Hide Catch up')!.click())
     await act(async () => byAria('Hide Team Brain')!.click())
     await act(async () => byAria('Hide People')!.click())
-    expect(host.textContent).not.toContain('All caught up')
+    expect(byText('Catch up')).toBeUndefined()
     expect(host.textContent).not.toContain('Team Brain')
     expect(byAria('People (0)')).toBeNull()
     expect(host.textContent).toContain('All Team sections are tucked into ⚙.')
@@ -506,10 +505,10 @@ it('lets each user minimize or hide Onboarding and hide/restore sections into �
     // Opening a hidden section via sheet shows ‹ Back + Pin to panel and never duplicates panel sections.
     const { openTeamPanelSheet } = await import('./TeamPanelShell')
     await act(async () => openTeamPanelSheet('panel', 'catch_up'))
-    expect(host.textContent).toContain('All caught up')
+    expect(host.textContent).toContain('Catch up')
     expect(byText('Pin to panel')).toBeTruthy()
     await act(async () => byText('Pin to panel')!.click())
-    expect(host.textContent).toContain('All caught up')
+    expect(host.textContent).toContain('Catch up')
     expect(byText('Pin to panel')).toBeUndefined()
     expect(host.textContent).not.toContain('All Team sections are tucked into ⚙.')
   } finally {
