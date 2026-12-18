@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { ChevronDown, ChevronRight, CircleDot, ExternalLink, GitPullRequest, Loader2, Mail, MessageSquare, Plus, SlidersHorizontal, Sparkles, Zap } from 'lucide-react'
+import { ChevronDown, ChevronRight, CircleDot, ExternalLink, GitPullRequest, Loader2, Mail, MessageSquare, Plus, SlidersHorizontal, Zap } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { conditionTriggersApi, type ConditionGitHubPRMode, type ConditionTrigger, type ReplyWaitMode } from '../../api/conditionTriggers'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
@@ -106,18 +106,18 @@ interface SlackChannelGroup {
 }
 
 /** Group active Slack watches by channel/DM so 5 thread waits in #dev-qa collapse into one card (#6961). */
-// The same agent help offered elsewhere ("Fix with agent"): opens the chat agent on this watcher to change anything
-// the quick settings above don't cover.
-function ChangeWithAgentButton({ onClick }: { onClick: () => void }) {
+// The same agent help as the right-hand panels ("Update with AI" in Team, Sharing and Pairing): a plain text action that
+// hands this watcher to the chat agent. One look and wording for Fix and Update everywhere in the Watching panel.
+function AskAIButton({ label, onClick, testId, disabled }: { label: string; onClick: () => void; testId: string; disabled?: boolean }) {
   return (
     <button
       type="button"
-      data-testid="watch-change-with-agent"
+      data-testid={testId}
+      disabled={disabled}
       onClick={onClick}
-      className="ml-auto inline-flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15"
+      className="ml-auto shrink-0 text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
     >
-      <Sparkles aria-hidden="true" className="h-3 w-3" />
-      Change with agent
+      {label}
     </button>
   )
 }
@@ -642,15 +642,7 @@ export function ActiveSlackWatchList({
                         : 'The last check failed; the next check tries again.'}
                     </span>
                     {canAddWatch && (
-                      <button
-                        type="button"
-                        data-testid="watch-fix-with-agent"
-                        onClick={() => askSource(buildFixWatcherPrompt(group.waits.find(w => w.last_status === 'error') ?? primary))}
-                        className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15"
-                      >
-                        <Sparkles aria-hidden="true" className="h-3 w-3" />
-                        Fix with agent
-                      </button>
+                      <AskAIButton testId="watch-fix-with-agent" label="Fix with AI" onClick={() => askSource(buildFixWatcherPrompt(group.waits.find(w => w.last_status === 'error') ?? primary))} />
                     )}
                   </div>
                 ) : isEditing && (
@@ -741,7 +733,7 @@ export function ActiveSlackWatchList({
                           </button>
                         )
                       })}
-                      {canAddWatch && <ChangeWithAgentButton onClick={() => askSource(buildEditWatcherPrompt(primary))} />}
+                      {canAddWatch && <AskAIButton testId="watch-change-with-agent" label="Update with AI" onClick={() => askSource(buildEditWatcherPrompt(primary))} />}
                     </div>
                   </div>
                 )}
@@ -849,15 +841,7 @@ export function ActiveSlackWatchList({
                         : 'The last check failed; the next check tries again.'}
                     </span>
                     {canAddWatch && (
-                      <button
-                        type="button"
-                        data-testid="watch-fix-with-agent"
-                        onClick={() => askSource(buildFixWatcherPrompt(item))}
-                        className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15"
-                      >
-                        <Sparkles aria-hidden="true" className="h-3 w-3" />
-                        Fix with agent
-                      </button>
+                      <AskAIButton testId="watch-fix-with-agent" label="Fix with AI" onClick={() => askSource(buildFixWatcherPrompt(item))} />
                     )}
                   </div>
                 ) : isEditing && (
@@ -882,7 +866,7 @@ export function ActiveSlackWatchList({
                     </div>
                     <p className="text-[10.5px] text-muted-foreground">{githubPRModeDescription(prMode)}</p>
                     <div className="flex justify-end">
-                      {canAddWatch && <ChangeWithAgentButton onClick={() => askSource(buildEditWatcherPrompt(item))} />}
+                      {canAddWatch && <AskAIButton testId="watch-change-with-agent" label="Update with AI" onClick={() => askSource(buildEditWatcherPrompt(item))} />}
                     </div>
                   </div>
                 )}
@@ -994,15 +978,7 @@ export function ActiveSlackWatchList({
                         : 'The last check failed; the next check tries again.'}
                     </span>
                     {canAddWatch && (
-                      <button
-                        type="button"
-                        data-testid="watch-fix-with-agent"
-                        onClick={() => askSource(buildFixWatcherPrompt(item))}
-                        className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15"
-                      >
-                        <Sparkles aria-hidden="true" className="h-3 w-3" />
-                        Fix with agent
-                      </button>
+                      <AskAIButton testId="watch-fix-with-agent" label="Fix with AI" onClick={() => askSource(buildFixWatcherPrompt(item))} />
                     )}
                   </div>
                 ) : isEditing && (
@@ -1086,7 +1062,7 @@ export function ActiveSlackWatchList({
                       })}
                     </div>
                     <div className="flex justify-end">
-                      {canAddWatch && <ChangeWithAgentButton onClick={() => askSource(buildEditWatcherPrompt(item))} />}
+                      {canAddWatch && <AskAIButton testId="watch-change-with-agent" label="Update with AI" onClick={() => askSource(buildEditWatcherPrompt(item))} />}
                     </div>
                   </div>
                 )}
@@ -1127,15 +1103,7 @@ export function ActiveSlackWatchList({
                     {badge.label}
                   </span>
                   {canAddWatch && (
-                    <button
-                      type="button"
-                      data-testid="app-watch-edit"
-                      disabled={busy}
-                      onClick={() => askSource(buildEditWatcherPrompt(item))}
-                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                    >
-                      Edit
-                    </button>
+                    <AskAIButton testId="app-watch-edit" label="Update with AI" disabled={busy} onClick={() => askSource(buildEditWatcherPrompt(item))} />
                   )}
                   {paused ? (
                     <button
@@ -1177,15 +1145,7 @@ export function ActiveSlackWatchList({
                       <p className="line-clamp-3 break-words text-[11px] text-destructive" title={item.last_error}>{item.last_error}</p>
                     )}
                     {canAddWatch && (
-                      <button
-                        type="button"
-                        data-testid="watch-fix-with-agent"
-                        onClick={() => askSource(buildFixWatcherPrompt(item))}
-                        className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15"
-                      >
-                        <Sparkles aria-hidden="true" className="h-3 w-3" />
-                        Fix with agent
-                      </button>
+                      <AskAIButton testId="watch-fix-with-agent" label="Fix with AI" onClick={() => askSource(buildFixWatcherPrompt(item))} />
                     )}
                   </div>
                 )}
