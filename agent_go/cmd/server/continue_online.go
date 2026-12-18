@@ -89,6 +89,8 @@ type continueOnlineRepo struct {
 	Fetch string `json:"fetch"`
 	// create: the folder has no remote; Online Agents v1 makes a private GitHub repository for it at move time.
 	create bool
+	// temp: Root is a temporary folder holding the loose files; removed once pushed.
+	temp bool
 }
 
 // continueOnlinePlan is what the popup and the plan card show and what the move does. Code collects it, the Mac agent
@@ -725,7 +727,9 @@ func continueOnlineChatPaths(history []llmtypes.MessageContent, roots crewroot.R
 // the Mac unless the agent keeps it, #4520). Other files the chat wrote are copied under from-mac/, then the project's
 // instructions, memory and skills.
 func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) {
-	githubOnly := featureflags.On("online_agents_v1") // §8: work files move only through GitHub
+	// §8: work files move only through GitHub. Not for a dev box: its own project keeps its setup, and files there move
+	// as before (from-mac/).
+	githubOnly := featureflags.On("online_agents_v1") && !plan.Machine
 	written, touched := continueOnlineChatPaths(plan.history, roots)
 	touched = append(touched, roots.Files)
 	stamp := time.Now().Format("20060102-1504")
@@ -831,8 +835,19 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 			if repo.has(filepath.ToSlash(rel)) || continueOnlineGit(top, "ls-files", "--", rel) != "" {
 				continue
 			}
+			if githubOnly && continueOnlineGit(top, "check-ignore", "--", rel) != "" {
+				// Git ignores it (often a .env or build output): never pushed to GitHub. Keys move through the vault.
+				plan.Skipped = append(plan.Skipped, continueOnlineShow(path, roots)+" (ignored by git; stays on this Mac)")
+				continue
+			}
 		}
 		if githubOnly {
+			if why := looseFileStays(path); why != "" {
+				if why != "-" {
+					plan.Skipped = append(plan.Skipped, continueOnlineShow(path, roots)+" ("+why+")")
+				}
+				continue
+			}
 			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() <= continueOnlineFileLimit && !slices.Contains(plan.loose, path) {
 				plan.loose = append(plan.loose, path)
 			}

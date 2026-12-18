@@ -804,11 +804,14 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			repos, err = newRepos(ctx, githubTokenValue(rec), plan.Chat, plan.Repos, plan.loose)
 		}
 		if err != nil {
-			fail(n, "github_repo_failed", err.Error(), "Could not make a private GitHub repository: "+err.Error())
-			return
+			// §8: only the work files stay behind; setup, apps, schedules and workers still move.
+			logOnlineAgent("repo_failed", "project", plan.macProject, "agent", plan.sourceKey, "reason", "github_repo_failed")
+			update(func() { plan.skipNewRepos("no private GitHub repository") })
+			finish(n, "Could not make a private GitHub repository ("+err.Error()+"); those files stay on this Mac")
+		} else {
+			update(func() { plan.Repos, plan.loose = repos, nil })
+			finish(n, "Made a private GitHub repository for your files")
 		}
-		update(func() { plan.Repos, plan.loose = repos, nil })
-		finish(n, "Made a private GitHub repository for your files")
 	}
 	branches := []continueOnlineRepo{}
 	for _, repo := range plan.Repos {
@@ -831,6 +834,9 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			finish(n, "Pushed "+repo.Branch+" ("+repo.Name+"); your other uncommitted work stays as it is")
 		}
 		branches = append(branches, repo)
+		if repo.temp {
+			_ = os.RemoveAll(repo.Root) // pushed; the copy of the loose files is no longer needed
+		}
 	}
 	copied, problems := []string{}, []string{}
 	files := []continueOnlineFile{}
