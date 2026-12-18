@@ -1,2 +1,2 @@
 // Auto-updated by pre-commit hook on every commit
-export const APP_VERSION = '0.50.6886'
+export const APP_VERSION = '0.50.6887'
