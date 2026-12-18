@@ -1,12 +1,16 @@
 package server
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Online Agents v1 §12 (#9057): agent pins are saved on the server per viewer, so the left menu's "Online agents" and
@@ -129,6 +133,10 @@ func (api *StreamingAPI) handleAgentPins(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	viewer := claims.UserID
+	if IsLocalMode() {
+		api.proxyAgentPins(w, r, viewer)
+		return
+	}
 	if r.Method == http.MethodPost {
 		var in struct {
 			Project string `json:"project"`
@@ -151,4 +159,36 @@ func (api *StreamingAPI) handleAgentPins(w http.ResponseWriter, r *http.Request)
 		logOnlineAgent("pin_saved", "viewer", viewer, "project", in.Project, "agent", in.Agent, "pinned", in.Pinned, "outcome", "saved")
 	}
 	externalJSON(w, map[string]any{"pins": visibleAgentPins(viewer, func(v, p, c string) bool { return agentPinAllowed(v, p, c) })})
+}
+
+// proxyAgentPins sends a Mac's pin call to the person's organization server, where pins live.
+func (api *StreamingAPI) proxyAgentPins(w http.ResponseWriter, r *http.Request, person string) {
+	conn, ok, reason := orgAgentsRemoteServerFor(person, r.URL.Query().Get("connection_id"))
+	if !ok {
+		logOnChange("agent_pins_proxy:"+person, "[ONLINE_AGENT] event=pins_proxy outcome=refused reason=%s", reason)
+		externalJSON(w, map[string]any{"pins": []agentPin{}})
+		return
+	}
+	var body []byte
+	if r.Method == http.MethodPost {
+		body, _ = io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, r.Method, strings.TrimRight(conn.Server, "/")+"/api/agent-pins", bytes.NewReader(body))
+	if err != nil {
+		externalError(w, http.StatusBadGateway, "proxy_failed", "Could not contact the organization server.")
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := desktopServerDo(crewTeamHTTPClient(ctx), person, conn, req)
+	if err != nil {
+		externalError(w, http.StatusBadGateway, "proxy_failed", "Could not reach the organization server.")
+		return
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = w.Write(out)
 }

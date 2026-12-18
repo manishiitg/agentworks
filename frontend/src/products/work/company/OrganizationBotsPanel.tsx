@@ -19,7 +19,7 @@ import { teamChanged } from '../teamApi'
 import { useCompanyPageStore } from './companyPageStore'
 import { errorText } from './signInApps'
 
-type BotFilter = 'all' | 'free' | 'fixed' | 'mine'
+type BotFilter = 'all' | 'free' | 'fixed' | 'mine' | 'ask' | 'maintain'
 
 /** Dispatched when clicking Ask on an Organization › Agents card under unified_share (#8903). */
 export const ORG_AGENT_DIRECT_ASK_EVENT = 'agentworks:open-direct-ask'
@@ -101,6 +101,8 @@ export function OrganizationAgentsPanel({
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<BotFilter>('all')
   const [busyId, setBusyId] = useState<string | null>(null)
+  // Online Agents v1 (#9057), decided by the server: pins save on the server; filters All, Can ask, I maintain.
+  const [onlineV1, setOnlineV1] = useState(false)
 
   const pinScope = useMemo(() => {
     const conn = serverConnectionId
@@ -143,6 +145,7 @@ export function OrganizationAgentsPanel({
     try {
       const resp = await orgAgentsApi.list()
       setBots(resp.bots)
+      setOnlineV1(resp.online_agents_v1 === true)
       setServerConnectionId(resp.connection_id)
       const flagOn = resp.unified_share === true
       setUnifiedShare(flagOn)
@@ -190,6 +193,8 @@ export function OrganizationAgentsPanel({
       if (filter === 'fixed' && !bot.questions_only) return false
       if (filter === 'free' && bot.questions_only) return false
       if (filter === 'mine' && !bot.mine) return false
+      if (filter === 'ask' && bot.can_maintain) return false
+      if (filter === 'maintain' && !bot.can_maintain) return false
       if (!q) return true
       const hay = [
         bot.name,
@@ -315,12 +320,18 @@ export function OrganizationAgentsPanel({
           </div>
           <div role="group" aria-label={`Filter organization ${plural}`} className="flex flex-wrap gap-1">
             {(
-              [
-                ['all', 'All'],
-                ['free', 'Free-form'],
-                ['fixed', 'Fixed questions'],
-                ['mine', 'Mine'],
-              ] as const
+              (onlineV1
+                ? [
+                    ['all', 'All'],
+                    ['ask', 'Can ask'],
+                    ['maintain', 'I maintain'],
+                  ]
+                : [
+                    ['all', 'All'],
+                    ['free', 'Free-form'],
+                    ['fixed', 'Fixed questions'],
+                    ['mine', 'Mine'],
+                  ]) as ReadonlyArray<readonly [BotFilter, string]>
             ).map(([id, label]) => (
               <button
                 key={id}
@@ -485,15 +496,25 @@ export function OrganizationAgentsPanel({
                         <MessageSquare aria-hidden="true" className="h-3 w-3" />
                         Ask
                       </button>
-                      {unifiedShare && !bot.mine && (() => {
-                        const pinned = isPinned(bot.id) || isPinned(bot.address)
+                      {unifiedShare && !bot.mine && !(onlineV1 && bot.can_maintain) && (() => {
+                        const pinned = onlineV1 ? bot.pinned === true : isPinned(bot.id) || isPinned(bot.address)
                         return (
                           <button
                             type="button"
                             aria-pressed={pinned}
                             aria-label={pinned ? `Unpin ${bot.name}` : `Pin ${bot.name}`}
                             title={pinned ? 'Remove from Shared with you' : 'Pin to Shared with you'}
-                            onClick={() => togglePin(toPinnedOrgAgent(bot))}
+                            onClick={() => {
+                              if (!onlineV1) {
+                                togglePin(toPinnedOrgAgent(bot))
+                                return
+                              }
+                              setBots(current => current.map(b => (b.id === bot.id ? { ...b, pinned: !pinned } : b)))
+                              orgAgentsApi.pin(bot.project_id, bot.chat_key, !pinned, bot.connection_id).catch(cause => {
+                                setBots(current => current.map(b => (b.id === bot.id ? { ...b, pinned } : b)))
+                                setActionError(errorText(cause, 'Could not save the pin. Try again.'))
+                              })
+                            }}
                             className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors ${
                               pinned
                                 ? 'border-primary/40 bg-primary/10 text-primary'

@@ -34,15 +34,23 @@ export interface OrgSharedBot {
   functions: OrgBotFunctionSummary[]
   connection_id?: string
   server_name?: string
+  /** Online Agents v1 (#9057): the viewer maintains it (builds its project). */
+  can_maintain?: boolean
+  /** Online Agents v1: pinned by the viewer, saved on the server. */
+  pinned?: boolean
 }
 
 export interface OrgSharedBotsResponse {
   bots: OrgSharedBot[]
   can_share_online: boolean
   unified_share?: boolean
+  online_agents_v1?: boolean
   connection_id?: string
   server_name?: string
 }
+
+/** Fired after a pin changes so the left menu's Online agents section reloads. */
+export const ONLINE_AGENTS_CHANGED_EVENT = 'agentworks:online-agents-changed'
 
 export interface OrgAgentTargetTeam {
   team_id: string
@@ -86,9 +94,17 @@ export const orgAgentsApi = {
       bots: Array.isArray(res.data?.bots) ? res.data.bots : [],
       can_share_online: res.data?.can_share_online === true,
       unified_share: res.data?.unified_share === true,
+      online_agents_v1: res.data?.online_agents_v1 === true,
       connection_id: res.data?.connection_id,
       server_name: res.data?.server_name,
     }
+  },
+
+  /** Pins or unpins an agent for the signed-in person; pins live on the organization server (#9057). */
+  async pin(projectId: string, chatKey: string, pinned: boolean, connectionId?: string): Promise<void> {
+    const params = connectionId?.trim() ? { connection_id: connectionId.trim() } : undefined
+    await api.post('/api/agent-pins', { project: projectId, agent: chatKey, pinned }, { params, skipSessionContext: true })
+    window.dispatchEvent(new Event(ONLINE_AGENTS_CHANGED_EVENT))
   },
 
   async targets(connectionId?: string): Promise<OrgAgentTargetsResponse> {
