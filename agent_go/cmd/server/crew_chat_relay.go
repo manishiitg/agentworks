@@ -17,11 +17,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 
 	"golang.org/x/sync/singleflight"
@@ -625,7 +627,19 @@ func (api *StreamingAPI) crewMacOffRead(owner, project, generation, operation st
 	if len(events) > 200 {
 		events = events[len(events)-200:]
 	}
-	body, _ := json.Marshal(map[string]any{"events": events, "last_processed_index": crewRelayLastSeq(batches), "has_more": false, "mac_off": true, "history_on_mac": onMac})
+	body, _ := json.Marshal(map[string]any{
+		"events":               events,
+		"last_processed_index": crewRelayLastSeq(batches),
+		"has_more":             false,
+		"mac_off":              true,
+		"history_on_mac":       onMac,
+		"session_status":       "inactive",
+		"display_status":       apicontract.SessionDisplayIdle,
+		"runtime_state": &apicontract.RuntimeSnapshot{
+			SessionID: crewChatSessionID(project, generation),
+			Phase:     apicontract.RuntimePhaseIdle,
+		},
+	})
 	logOnChange("crew_relay|mac_off_read|"+owner+"|"+project+"|"+generation+"|"+operation, "[CREW_RELAY] mac off read owner=%s project=%s conversation=%s operation=%s events=%d from_copy=%t", owner, project, generation, operation, len(events), !onMac)
 	return crewChatResult{Status: 200, Body: body}
 }
@@ -746,7 +760,16 @@ func (api *StreamingAPI) serveCrewMacEvents(w http.ResponseWriter, r *http.Reque
 		if len(replay) > 0 {
 			lastSeq = crewRelayLastSeq(replay)
 		}
-		body, _ := json.Marshal(map[string]any{"conversation": crewChatSessionID(project, generation), "state": state, "last_seq": lastSeq, "events": events})
+		snapshot := map[string]any{"conversation": crewChatSessionID(project, generation), "state": state, "last_seq": lastSeq, "events": events}
+		if sock == nil {
+			snapshot["session_status"] = "inactive"
+			snapshot["display_status"] = apicontract.SessionDisplayIdle
+			snapshot["runtime_state"] = &apicontract.RuntimeSnapshot{
+				SessionID: crewChatSessionID(project, generation),
+				Phase:     apicontract.RuntimePhaseIdle,
+			}
+		}
+		body, _ := json.Marshal(snapshot)
 		if !write("snapshot", lastSeq, body) {
 			return
 		}
@@ -754,6 +777,11 @@ func (api *StreamingAPI) serveCrewMacEvents(w http.ResponseWriter, r *http.Reque
 	} else {
 		for _, batch := range replay {
 			if !write(batch.Kind, batch.Seq, batch.Body) {
+				return
+			}
+		}
+		if sock == nil {
+			if !write("status", last, crewRelayTurnStatusPayload(project, generation, "idle", "disconnected")) {
 				return
 			}
 		}
@@ -872,9 +900,62 @@ func callCrewMacFor(ctx context.Context, owner, project string, call crewChatCal
 	return result
 }
 
+// crewMacOwnerTabsCache remembers the last live Mac tab list per (owner, project) so transient Mac
+// sleep/timeouts don't wipe the owner's sidebar rows into an empty list and make rows flicker (#8958).
+var crewMacOwnerTabsCache struct {
+	sync.RWMutex
+	byKey map[string][]AgentProfileSideChat
+}
+
+func saveCrewMacOwnerTabsCache(owner, project string, rows []AgentProfileSideChat) {
+	if owner == "" || project == "" {
+		return
+	}
+	copied := make([]AgentProfileSideChat, len(rows))
+	copy(copied, rows)
+	crewMacOwnerTabsCache.Lock()
+	if crewMacOwnerTabsCache.byKey == nil {
+		crewMacOwnerTabsCache.byKey = map[string][]AgentProfileSideChat{}
+	}
+	if len(crewMacOwnerTabsCache.byKey) > 256 {
+		crewMacOwnerTabsCache.byKey = map[string][]AgentProfileSideChat{}
+	}
+	crewMacOwnerTabsCache.byKey[owner+"\x00"+project] = copied
+	crewMacOwnerTabsCache.Unlock()
+}
+
+func readCrewMacOwnerTabsCache(owner, project string, withDefault bool) []AgentProfileSideChat {
+	if owner == "" || project == "" {
+		return nil
+	}
+	crewMacOwnerTabsCache.RLock()
+	cached := crewMacOwnerTabsCache.byKey[owner+"\x00"+project]
+	crewMacOwnerTabsCache.RUnlock()
+	if len(cached) == 0 {
+		return nil
+	}
+	out := make([]AgentProfileSideChat, 0, len(cached))
+	for _, row := range cached {
+		if row.IsDefaultAgent && !withDefault {
+			continue
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func clearCrewMacOwnerTabsCache(owner, project string) {
+	if owner == "" || project == "" {
+		return
+	}
+	crewMacOwnerTabsCache.Lock()
+	delete(crewMacOwnerTabsCache.byKey, owner+"\x00"+project)
+	crewMacOwnerTabsCache.Unlock()
+}
+
 // routeCrewMacTabs lists a Mac Crew's own side tabs for its owner on the website (PLAT-856-509): the Mac's tab keys with
-// the project part swapped to this server's copy. With the Mac off only published agents
-// are here, the latter to read: the owner's chat with them waits for the Mac. The default agent still shows.
+// the project part swapped to this server's copy. With the Mac off or transiently unreachable, cached own tabs remain
+// listed (marked chat_location=mac) alongside published/online chats so open rows do not vanish or flicker (#8958).
 func (api *StreamingAPI) routeCrewMacTabs(w http.ResponseWriter, r *http.Request, project string) bool {
 	if IsLocalMode() || !crewChatWebsiteClaims(GetUserFromContext(r.Context())) {
 		return false
@@ -887,7 +968,10 @@ func (api *StreamingAPI) routeCrewMacTabs(w http.ResponseWriter, r *http.Request
 	if err != nil || b.Mode != "relay" {
 		return false
 	}
+	withDefault := r.URL.Query().Get("with_default") == "1"
 	tabs := []AgentProfileSideChat{}
+	loadedLive := false
+	unavailableReason := "mac_offline"
 	if crewMacSocketFor(owner, project, b.PairID) != nil {
 		started := time.Now()
 		result := api.callCrewMac(r, project, crewChatCall{Operation: "tabs"})
@@ -895,35 +979,54 @@ func (api *StreamingAPI) routeCrewMacTabs(w http.ResponseWriter, r *http.Request
 		if result.Status != http.StatusOK || json.Unmarshal(result.Body, &rows) != nil {
 			// Who asked and how long the Mac had: a timeout right after the Mac app starts (its first full scan) reads
 			// differently from a Mac that never answers.
-			log.Printf("[CREW_CHAT_RELAY] project=%s event=mac_tabs_unavailable user=%s status=%d waited_ms=%d timeout_ms=%d reason=%q", project, logUsernameForUserID(owner), result.Status, time.Since(started).Milliseconds(), crewMacCommandTimeout("tabs").Milliseconds(), crewChatRelayReason(result))
+			log.Printf("[CREW_CHAT_RELAY] project=%s event=mac_tabs_unavailable actor=%s status=%d waited_ms=%d timeout_ms=%d reason=%q", project, sanitizeUserIDForPath(owner), result.Status, time.Since(started).Milliseconds(), crewMacCommandTimeout("tabs").Milliseconds(), crewChatRelayReason(result))
+			if result.Status == http.StatusForbidden || result.Status == http.StatusNotFound {
+				clearCrewMacOwnerTabsCache(owner, project)
+				unavailableReason = "revoked"
+			} else {
+				unavailableReason = "transient_error"
+			}
 			rows = nil
-		}
-		withDefault := r.URL.Query().Get("with_default") == "1"
-		for _, row := range rows {
-			if row.IsDefaultAgent && row.ConversationID != "" && row.ConversationKey == b.PeerProjectID {
-				if withDefault {
-					tabs = append(tabs, AgentProfileSideChat{
+		} else {
+			loadedLive = true
+			allOwn := make([]AgentProfileSideChat, 0, len(rows))
+			for _, row := range rows {
+				if row.IsDefaultAgent && row.ConversationID != "" && row.ConversationKey == b.PeerProjectID {
+					converted := AgentProfileSideChat{
 						IsDefaultAgent: true, TabOwnerID: owner, TabOwnerName: GetUserFromContext(r.Context()).Username, CanWrite: true,
 						ConversationKey: project, ConversationID: row.ConversationID, SessionID: crewChatSessionID(project, row.ConversationID),
 						ChatLocation: "mac", Name: crewMacTabName(row.Name), Purpose: row.Purpose, Position: row.Position, Pinned: row.Pinned,
 						SidebarMessagePreview: crewTeamMessagePreview{LastMessageAt: row.LastMessageAt},
-					})
+					}
+					allOwn = append(allOwn, converted)
+					if withDefault {
+						tabs = append(tabs, converted)
+					}
+					continue
 				}
-				continue
+				base, id, ok := strings.Cut(row.ConversationKey, codeChatSideMarker)
+				if !ok || base != b.PeerProjectID || !crewMacTabID(id) || row.ConversationID == "" {
+					continue
+				}
+				// A fork's parent is another Mac tab under this server's copy too (#3288); a fork of the default agent stays on its own.
+				parent := ""
+				if base, parentID, ok := strings.Cut(row.ForkedFrom, codeChatSideMarker); ok && base == b.PeerProjectID && crewMacTabID(parentID) {
+					parent = project + codeChatSideMarker + parentID
+				}
+				converted := AgentProfileSideChat{TabOwnerID: owner, TabOwnerName: GetUserFromContext(r.Context()).Username, CanWrite: true,
+					ConversationKey: project + codeChatSideMarker + id, ConversationID: row.ConversationID, SessionID: crewChatSessionID(project, row.ConversationID),
+					ChatLocation: "mac", MachineName: crewMacTabName(row.MachineName), Name: crewMacTabName(row.Name), Purpose: row.Purpose, Position: row.Position, Pinned: row.Pinned, ForkedFrom: parent, Worker: row.Worker && parent != "",
+					SidebarMessagePreview: crewTeamMessagePreview{LastMessageAt: row.LastMessageAt}}
+				allOwn = append(allOwn, converted)
+				tabs = append(tabs, converted)
 			}
-			base, id, ok := strings.Cut(row.ConversationKey, codeChatSideMarker)
-			if !ok || base != b.PeerProjectID || !crewMacTabID(id) || row.ConversationID == "" {
-				continue
-			}
-			// A fork's parent is another Mac tab under this server's copy too (#3288); a fork of the default agent stays on its own.
-			parent := ""
-			if base, parentID, ok := strings.Cut(row.ForkedFrom, codeChatSideMarker); ok && base == b.PeerProjectID && crewMacTabID(parentID) {
-				parent = project + codeChatSideMarker + parentID
-			}
-			tabs = append(tabs, AgentProfileSideChat{TabOwnerID: owner, TabOwnerName: GetUserFromContext(r.Context()).Username, CanWrite: true,
-				ConversationKey: project + codeChatSideMarker + id, ConversationID: row.ConversationID, SessionID: crewChatSessionID(project, row.ConversationID),
-				ChatLocation: "mac", MachineName: crewMacTabName(row.MachineName), Name: crewMacTabName(row.Name), Purpose: row.Purpose, Position: row.Position, Pinned: row.Pinned, ForkedFrom: parent, Worker: row.Worker && parent != "",
-				SidebarMessagePreview: crewTeamMessagePreview{LastMessageAt: row.LastMessageAt}})
+			saveCrewMacOwnerTabsCache(owner, project, allOwn)
+		}
+	}
+	if !loadedLive && unavailableReason != "revoked" {
+		if cached := readCrewMacOwnerTabsCache(owner, project, withDefault); len(cached) > 0 {
+			tabs = append(tabs, cached...)
+			logOnChange("mac_tabs_cached|"+owner+"|"+project+"|"+unavailableReason, "[CREW_CHAT_RELAY] event=mac_tabs_cached project=%s actor=%s count=%d reason=%s", project, sanitizeUserIDForPath(owner), len(cached), unavailableReason)
 		}
 	}
 	// The Team's members' own agents (owner, 5 Nov: "I need to see the other user's agent"): watch-only for the owner.

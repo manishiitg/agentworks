@@ -126,6 +126,7 @@ interface MobileCompanionProps {
   activeTabId: string | null
   activeSessionId: string | null
   chatOnly: boolean
+  isOnlineChat?: boolean
   onOpenWorkspace?: () => void
   chat: ReactNode
 }
@@ -418,6 +419,7 @@ export function MobileCompanion({
   activeTabId,
   activeSessionId,
   chatOnly,
+  isOnlineChat = false,
   onOpenWorkspace,
   chat,
 }: MobileCompanionProps) {
@@ -549,9 +551,10 @@ export function MobileCompanion({
     fallbackMs: 30_000,
   })
 
-  // Mac connection status for this project.
-  const computerPlace = useYourComputerSummary(Boolean(projectId), projectId)
-  const isMacProject = chatOnly || computerPlace === 'mac' || computerPlace === 'mac_off' || isMacRelayedSessionId(activeSessionId)
+  // Mac connection status for this project. When viewing an online 24/7 chat tab inside a Mac project, do not show
+  // Mac-offline status for the online chat (#8958).
+  const computerPlace = useYourComputerSummary(Boolean(projectId) && !isOnlineChat, projectId)
+  const isMacProject = !isOnlineChat && (chatOnly || computerPlace === 'mac' || computerPlace === 'mac_off' || isMacRelayedSessionId(activeSessionId))
   const macOnline = computerPlace === 'mac' || (isMacProject && computerPlace !== 'mac_off')
 
   // Team Needs-you cards across Crews.

@@ -6,18 +6,31 @@ import { useContinueOnlineStatus } from './useContinueOnlineStatus'
 import { ContinueOnlinePlanCard, HandOffCard } from './ContinueOnline'
 
 const mockTeamRequest = vi.fn()
+const mockOpenAppProduct = vi.fn()
+const mockOpenProjectInPlace = vi.fn()
 
 vi.mock('../../products/work/teamApi', () => ({
   teamRequest: (...args: unknown[]) => mockTeamRequest(...args),
   teamFailure: (cause: unknown) => ({ message: String(cause) }),
+  forgetOnlineProjects: () => undefined,
+  teamChanged: () => undefined,
 }))
 
 vi.mock('../../products/work/openOwnOnlineAgent', () => ({
   openOwnOnlineAgent: () => false,
 }))
 
+vi.mock('../../utils/appNavigation', () => ({
+  openAppProduct: (...args: unknown[]) => mockOpenAppProduct(...args),
+}))
+
 vi.mock('../../utils/openProjectInPlace', () => ({
-  openProjectInPlace: () => undefined,
+  openProjectInPlace: (...args: unknown[]) => mockOpenProjectInPlace(...args),
+}))
+
+vi.mock('../../stores/useConnectedWorkStore', () => ({
+  hasDesktopConnections: () => false,
+  useConnectedWorkStore: { getState: () => ({ connections: [] }) },
 }))
 
 vi.mock('../../utils/agentPurposeDraft', () => ({
@@ -140,6 +153,33 @@ it('shows unresolved setup first and updates the task summary without transferri
     expect(summaries()).not.toContain('Slack')
     expect(host.textContent).not.toContain('People working in this project')
     expect(mockTeamRequest).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
+
+it('opens a private Just me online sibling directly in its own online project on web (#8958)', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  mockOpenAppProduct.mockReset()
+  mockTeamRequest.mockReset().mockResolvedValue({
+    status: 'moved',
+    id: 'moved-1',
+    project_name: 'Demo · Just me',
+    space: 'mine',
+    messages: 4,
+    files: [],
+    setup: [],
+    skipped: [],
+    repos: [],
+    done: { project: 'online-mine-1', project_name: 'Demo · Just me', agent: 'Remember Mango', chat_id: '22300ce8', setup_state: 'ready' },
+  })
+  try {
+    await act(async () => { root.render(<ContinueOnlinePlanCard project="mac-1" chatKey="mac-1:chat:c1" tabId="tab-1" streaming={false} />) })
+    const btn = [...host.querySelectorAll('button')].find(el => el.textContent?.includes('Open the online chat'))
+    expect(btn).toBeTruthy()
+    await act(async () => { btn!.click() })
+    expect(mockOpenAppProduct).toHaveBeenCalledWith({ surface: 'work', id: 'online-mine-1', agent: '22300ce8' })
   } finally {
     await act(async () => root.unmount())
   }

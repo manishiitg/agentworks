@@ -2144,7 +2144,11 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     return () => window.removeEventListener('agentworks:reveal-chat', reveal)
   }, [teamHubActive, openChatPane])
   // The owner reaching their Mac Crew through the server gets its chat alone; the server says so (crew_owner_on_mac.go).
-  const chatOnly = useCrewChatOnly(product.profileId === 'work' ? selected?.id : undefined)
+  // When viewing an online 24/7 (or SSH) chat tab inside that Mac project, do not apply the Mac-only banner or hide the
+  // online project's files pane (#8958, #8392).
+  const activeChatRunsOnline = Boolean(activeOnlineProject && activeOnlineProject.kind !== 'mac')
+  const projectChatOnly = useCrewChatOnly(product.profileId === 'work' ? selected?.id : undefined)
+  const chatOnly = projectChatOnly && !activeChatRunsOnline
   const panelHidden = chatOnly
   const canLinkChatFiles = fileSearchAllowed && !chatOnly && !teammateIdentity
   const chatFileScope = useMemo(() => canLinkChatFiles && currentCrewPath ? {
@@ -2152,7 +2156,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     open: (ref: Parameters<typeof requestOpenProjectFile>[0]) => requestOpenProjectFile(ref, false, true),
   } : null, [canLinkChatFiles, currentCrewPath, currentCrewConnection])
 
-  const chatOnlyLine = useCrewChatOnlyLine(product.profileId === 'work' && (chatOnly || projectUser) ? selected?.id : undefined)
+  const projectChatOnlyLine = useCrewChatOnlyLine(product.profileId === 'work' && (projectChatOnly || projectUser) ? selected?.id : undefined)
+  const chatOnlyLine = activeChatRunsOnline ? undefined : projectChatOnlyLine
   const { private: chatPrivateLine } = useChatShareLines(tabId)
   const sharedPanels = SHARED_CREW_WORKSPACE_PANELS
   const workspacePanels = useMemo(() => isShared ? sharedPanels : projectUser ? PROJECT_USER_WORKSPACE_PANELS : enabledWorkspacePanels, [enabledWorkspacePanels, isShared, projectUser, sharedPanels])
@@ -2986,6 +2991,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     activeTabId={tabId}
                     activeSessionId={activeSessionId ?? null}
                     chatOnly={chatOnly}
+                    isOnlineChat={activeChatRunsOnline}
                     onOpenWorkspace={!panelHidden ? () => selectWorkspaceView('context') : undefined}
                     chat={rawChatContent}
                   />

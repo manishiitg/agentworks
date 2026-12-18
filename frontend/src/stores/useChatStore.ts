@@ -2547,6 +2547,13 @@ export const useChatStore = create<ChatState>()(
             if (!isChatIdentityCurrent(identity)) return
             get().setTabEvents(sessionId, snapshot.events as PollingEvent[])
             get().setTabLastEventIndex(sessionId, snapshot.last_seq)
+            if (snapshot.session_status || snapshot.state?.state === 'idle') {
+              onStatus({
+                session_status: snapshot.session_status ?? 'inactive',
+                display_status: snapshot.display_status ?? 'idle',
+                runtime_state: snapshot.runtime_state,
+              })
+            }
           },
           onPresence: msg => {
             if (!isChatIdentityCurrent(identity)) return

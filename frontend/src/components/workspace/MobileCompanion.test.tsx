@@ -944,6 +944,51 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
     }
   })
 
+  it('does not show Mac off when viewing an online 24/7 chat tab inside a Mac project (#8958)', async () => {
+    window.history.replaceState({}, '', '/projects/proj-1?mobile_tab=chat')
+    mocks.computerPlace = 'mac_off'
+    mocks.teammateIdentity = null
+    mocks.chatTabs = {
+      'tab-online': {
+        tabId: 'tab-online',
+        name: 'Remember Mango',
+        sessionId: 'product-online-session-1',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'online-mine-1:chat:22300ce8',
+          agentProfileOnlineProject: { id: 'online-mine-1', name: 'Demo · Just me', connection: '', space: 'mine' },
+        },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MobileCompanion
+            projectId="proj-1"
+            projectName="Demo"
+            activeTabId="tab-online"
+            activeSessionId="product-online-session-1"
+            chatOnly={false}
+            isOnlineChat={true}
+            chat={<div data-testid="chat-slot">Chat</div>}
+          />,
+        )
+      })
+      const header = host.querySelector('header')
+      expect(header?.textContent).not.toContain('Mac off')
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
   it('shows View only in the mobile header for invited View-only pairing chats (#8510)', async () => {
     window.history.replaceState({}, '', '/projects/proj-1?agent=agent-view&mobile_tab=chat')
     mocks.teammateIdentity = {

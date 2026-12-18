@@ -28,7 +28,15 @@ export interface SSECallbacks {
 }
 
 export type SSEMessageState = { submission_id: string; conversation?: string; state: 'sent' | 'received' | 'working' | 'failed'; at?: string; reason?: string }
-export type SSESnapshot = { conversation?: string; state?: { state: 'working' | 'idle' | 'waiting'; last_line?: string; at?: string }; last_seq: number; events: unknown[] }
+export type SSESnapshot = {
+  conversation?: string
+  state?: { state: 'working' | 'idle' | 'waiting'; last_line?: string; at?: string }
+  last_seq: number
+  events: unknown[]
+  session_status?: SSEStatusMessage['session_status']
+  display_status?: SSEStatusMessage['display_status']
+  runtime_state?: SSEStatusMessage['runtime_state']
+}
 
 // A stream with no frame (the server ticks every few seconds) for this long is
 // treated as dropped, as phones often lose the socket without an error.
