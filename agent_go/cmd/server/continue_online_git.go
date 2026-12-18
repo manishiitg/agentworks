@@ -28,6 +28,11 @@ func (p *continueOnlinePlan) continueGitSelection(ctx context.Context, user stri
 		}
 		break
 	}
+	if p.needsNewRepo() { // v1: the account the new private repositories are made in
+		if rec, err := projectGitHubConnection(ctx, user, p.macRoot); err == nil && rec != nil {
+			return rec.ID, nil
+		}
+	}
 	return "", nil
 }
 
