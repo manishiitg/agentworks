@@ -435,64 +435,8 @@ func setCrewTeamAgentShare(ctx context.Context, project, person, key string, on 
 // errOrgShareOnlineOnly refuses organization-wide Bot sharing on non-online or unsupported agents (#8828).
 var errOrgShareOnlineOnly = errors.New("move this agent online 24/7 before sharing it with the whole organization")
 
-// setCrewTeamAgentOrgShare turns "Everyone in this organization can ask" (Organization › Bots, #8828) on or off for
-// a verified online agent (solo or Team online project). Only the online project's owner or the agent's own authorized
-// builder maker may change it. Never admits Mac-local, relay-twin, terminal, hidden, or function chats.
+// setCrewTeamAgentOrgShare turns "Everyone in this organization can ask" (Organization › Agents, #8828, #8903)
+// on or off for a verified online agent by delegating to setCrewTeamAgentOrgAsk.
 func setCrewTeamAgentOrgShare(ctx context.Context, project, person, key string, on bool) error {
-	project, person, key = crewTeamProjectRecordTarget(ctx, project, person, key)
-	if IsLocalMode() || !crewLivesOnServer(project) {
-		log.Printf("[CREW_TEAM] event=org_share_saved project=%s agent=%q actor=%s org_shared=%t outcome=refused reason=not_online_agent", project, key, logUsernameForUserID(person), on)
-		return errOrgShareOnlineOnly
-	}
-	if !crewTeamAccountActive(person) || !crewServerProjectBuilder(project, person) {
-		log.Printf("[CREW_TEAM] event=org_share_saved project=%s agent=%q actor=%s org_shared=%t outcome=refused reason=not_builder", project, key, logUsernameForUserID(person), on)
-		return errCrewTeamAgentNotYours
-	}
-	dir, err := crewTeamDir(project)
-	if err != nil {
-		return err
-	}
-	if err = agentworksclient.EnsurePrivateDirectory(dir); err != nil {
-		return err
-	}
-	unlock, err := wf.LockWorkspace(ctx, dir)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	t, stored, err := crewTeamOwnAgent(ctx, project, person, key)
-	targetOwner := person
-	if err != nil && person == ownerOfCrewProjectID(project) {
-		// The online project's main owner may also manage (e.g. turn off) another builder's registered org bot.
-		if loaded, readErr := readCrewTeam(project); readErr == nil {
-			for id, a := range loaded.Agents {
-				if id != "" && (id == key || a.ChatKey == key || a.Tab == key) {
-					t, stored, targetOwner, err = loaded, id, a.OwnerID, nil
-					break
-				}
-			}
-		}
-	}
-	if err != nil {
-		log.Printf("[CREW_TEAM] event=org_share_saved project=%s agent=%q actor=%s org_shared=%t outcome=refused reason=agent_not_found", project, key, logUsernameForUserID(person), on)
-		return err
-	}
-	before := t.withProjectRecord(t.Agents[stored])
-	if before.Kind == "terminal" || strings.EqualFold(strings.TrimSpace(before.Place), "mac") || hiddenFromTabStrip(before.ChatKey) || crewFunctionTabKey(before.ChatKey) {
-		log.Printf("[CREW_TEAM] event=org_share_saved project=%s agent=%s actor=%s org_shared=%t outcome=refused reason=unsupported_agent", project, stored, logUsernameForUserID(person), on)
-		return errOrgShareOnlineOnly
-	}
-	was := before.OrgShared
-	if err = updateCrewTeamRegisteredAgent(project, targetOwner, stored, func(a *crewTeamRegisteredAgent) {
-		a.OrgShared = on
-		a.AccessEdited = true
-	}); err != nil {
-		return err
-	}
-	if was != on {
-		defer noteCrewTeamAgentChanged(project, targetOwner, stored)
-	}
-	crewMacTeamTabsCache.Delete(project + "\x00" + targetOwner)
-	log.Printf("[CREW_TEAM] event=org_share_saved project=%s agent=%s actor=%s maker=%s from=%t org_shared=%t outcome=saved", project, stored, logUsernameForUserID(person), logUsernameForUserID(targetOwner), was, on)
-	return nil
+	return setCrewTeamAgentOrgAsk(ctx, project, person, key, &on, nil, nil)
 }

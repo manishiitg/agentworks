@@ -566,7 +566,9 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			agents = append(agents, map[string]interface{}{
 				"kind":           "connected_agent",
 				"scope":          "organization",
+				"audience":       bot.Audience,
 				"id":             bot.Address,
+				"agent_id":       bot.ID,
 				"target":         bot.Address,
 				"owner_id":       bot.MakerID,
 				"owner":          bot.MakerName,
@@ -578,6 +580,8 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 				"examples":       bot.Examples,
 				"questions_only": bot.QuestionsOnly,
 				"yours":          false,
+				"online":         true,
+				"can_message":    true,
 				"presence":       "Online 24/7",
 				"delivery_mode":  "on_request",
 				"reach":          "messages action=send(target=<id>); it answers in the returned inbox_id",

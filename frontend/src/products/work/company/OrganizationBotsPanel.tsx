@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Bot, Lock, MessageSquare, RefreshCw, Search } from 'lucide-react'
-import { orgAgentsApi, type OrgSharedBot } from '../../../api/orgAgents'
+import { Bot, Globe, Lock, MessageSquare, RefreshCw, Search, Users } from 'lucide-react'
+import { orgAgentsApi, type OrgBotFunctionSummary, type OrgSharedBot } from '../../../api/orgAgents'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../../components/chat/ReplyQuote'
 import { useChatStore } from '../../../stores/useChatStore'
 import { CHAT_FOCUS_COMPOSER_EVENT } from '../../../utils/workspacePaneChat'
@@ -9,6 +9,33 @@ import { useCompanyPageStore } from './companyPageStore'
 import { errorText } from './signInApps'
 
 type BotFilter = 'all' | 'free' | 'fixed' | 'mine'
+
+/** Dispatched when clicking Ask on an Organization › Agents card under unified_share (#8903). */
+export const ORG_AGENT_DIRECT_ASK_EVENT = 'agentworks:open-direct-ask'
+
+/** Dispatched after loading /api/org-agents so left-menu org pins reconcile against live admitted IDs (#8903). */
+export const ORG_AGENTS_LIVE_IDS_EVENT = 'agentworks:org-agents-live'
+
+export interface OrgAgentDirectAskDetail {
+  id: string
+  name: string
+  ownerName: string
+  purpose?: string
+  address: string
+  target: { project: string; connection?: string }
+  online: boolean
+  questions: string[]
+  questionsOnly: boolean
+  functions: OrgBotFunctionSummary[]
+  source: 'org'
+  initialQuestion?: string
+}
+
+export interface OrganizationAgentsPanelProps {
+  unifiedShare?: boolean
+  onUnifiedShareChange?: (on: boolean) => void
+  onOpenAsk?: (detail: OrgAgentDirectAskDetail) => boolean | void
+}
 
 function draftAskInActiveChat(bot: OrgSharedBot, question?: string): boolean {
   const store = useChatStore.getState()
@@ -28,14 +55,30 @@ function draftAskInActiveChat(bot: OrgSharedBot, question?: string): boolean {
   return true
 }
 
+function audienceBadgeLabel(bot: OrgSharedBot): string {
+  if (bot.audience !== 'scoped') return 'Everyone in Organization'
+  const names = [
+    ...(bot.org_ask_teams || []).map(t => t.name),
+    ...(bot.org_ask_people || []).map(p => p.name),
+  ].filter(Boolean)
+  if (names.length === 0) return 'Shared with your Team or you'
+  if (names.length === 1) return names[0]
+  return `${names[0]} +${names.length - 1}`
+}
+
 /**
- * Organization › Bots (#8828): directory of verified Online 24/7 agents shared with everyone in the
- * organization via Share › Organization. Clicking Ask or a fixed question drafts a question in the
- * caller's own agent without ever opening the maker's chat or exposing project files.
+ * Organization › Agents (#8903, replacing Organization › Bots #8828 under unified_share): directory
+ * of verified Online 24/7 agents admitted for the viewer via Everyone in Organization or chosen
+ * Organization Teams & People. Never opens the maker's chat or exposes project files.
  */
-export function OrganizationBotsPanel() {
+export function OrganizationAgentsPanel({
+  unifiedShare: initialUnifiedShare,
+  onUnifiedShareChange,
+  onOpenAsk,
+}: OrganizationAgentsPanelProps = {}) {
   const closeOrg = useCompanyPageStore(state => state.setOpen)
   const [bots, setBots] = useState<OrgSharedBot[]>([])
+  const [unifiedShare, setUnifiedShare] = useState(Boolean(initialUnifiedShare))
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [actionError, setActionError] = useState('')
@@ -44,18 +87,33 @@ export function OrganizationBotsPanel() {
   const [filter, setFilter] = useState<BotFilter>('all')
   const [busyId, setBusyId] = useState<string | null>(null)
 
+  useEffect(() => {
+    if (typeof initialUnifiedShare === 'boolean') setUnifiedShare(initialUnifiedShare)
+  }, [initialUnifiedShare])
+
   const load = useCallback(async () => {
     setLoading(true)
     setLoadError('')
     try {
       const resp = await orgAgentsApi.list()
       setBots(resp.bots)
+      const flagOn = resp.unified_share === true
+      setUnifiedShare(flagOn)
+      onUnifiedShareChange?.(flagOn)
+      window.dispatchEvent(
+        new CustomEvent(ORG_AGENTS_LIVE_IDS_EVENT, {
+          detail: {
+            ids: resp.bots.map(b => b.id),
+            connectionId: resp.connection_id,
+          },
+        }),
+      )
     } catch (cause) {
-      setLoadError(errorText(cause, 'Could not load organization bots.'))
+      setLoadError(errorText(cause, unifiedShare ? 'Could not load organization agents.' : 'Could not load organization bots.'))
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [onUnifiedShareChange, unifiedShare])
 
   useEffect(() => {
     void load()
@@ -73,6 +131,8 @@ export function OrganizationBotsPanel() {
         bot.maker_name,
         bot.project_name,
         bot.purpose,
+        ...(bot.org_ask_teams || []).map(t => t.name),
+        ...(bot.org_ask_people || []).map(p => p.name),
         ...bot.examples,
         ...bot.functions.map(fn => `${fn.name} ${fn.description || ''}`),
       ]
@@ -82,13 +142,48 @@ export function OrganizationBotsPanel() {
     })
   }, [bots, query, filter])
 
+  const noun = unifiedShare ? 'agent' : 'bot'
+  const plural = unifiedShare ? 'agents' : 'bots'
+
   const handleAsk = (bot: OrgSharedBot, question?: string) => {
     setActionError('')
+    if (unifiedShare) {
+      const detail: OrgAgentDirectAskDetail = {
+        id: bot.id,
+        name: bot.name,
+        ownerName: bot.maker_name,
+        purpose: bot.purpose || undefined,
+        address: bot.address,
+        target: { project: bot.project_id, ...(bot.connection_id ? { connection: bot.connection_id } : {}) },
+        online: bot.online,
+        questions: bot.examples,
+        questionsOnly: bot.questions_only,
+        functions: bot.functions,
+        source: 'org',
+        initialQuestion: question,
+      }
+      if (onOpenAsk) {
+        if (onOpenAsk(detail) !== false) {
+          closeOrg(false)
+          return
+        }
+      } else {
+        const evt = new CustomEvent<OrgAgentDirectAskDetail>(ORG_AGENT_DIRECT_ASK_EVENT, {
+          detail,
+          cancelable: true,
+        })
+        window.dispatchEvent(evt)
+        if (evt.defaultPrevented) {
+          closeOrg(false)
+          return
+        }
+      }
+    }
     if (draftAskInActiveChat(bot, question)) {
       closeOrg(false)
       return
     }
-    setNotice(`Open any chat and mention #${bot.name}${question ? ` (${question})` : ''} to ask this bot.`)
+    setNotice(`Open any chat and mention #${bot.name}${question ? ` (${question})` : ''} to ask this ${noun}.`)
   }
 
   const handleTurnOff = async (bot: OrgSharedBot) => {
@@ -97,7 +192,7 @@ export function OrganizationBotsPanel() {
     setActionError('')
     setNotice('')
     try {
-      await orgAgentsApi.turnOff(bot.project_id, bot.id)
+      await orgAgentsApi.turnOff(bot.project_id, bot.id, bot.connection_id)
       setBots(prev => prev.filter(item => item.id !== bot.id))
       teamChanged()
       setNotice(`Turned off organization sharing for ${bot.name}. Access was revoked immediately.`)
@@ -115,9 +210,10 @@ export function OrganizationBotsPanel() {
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
           <span>
-            <strong className="font-semibold text-foreground">Organization bots</strong> run{' '}
-            <strong className="font-semibold text-foreground">Online 24/7</strong> and answer questions from anyone here
-            (or their agent). Chats and project files stay private.
+            <strong className="font-semibold text-foreground">Organization {plural}</strong> run{' '}
+            <strong className="font-semibold text-foreground">Online 24/7</strong> and answer questions from{' '}
+            {unifiedShare ? 'chosen Organization Teams, people, or everyone here' : 'anyone here'} (or their agent).
+            Chats and project files stay private.
           </span>
           <button
             type="button"
@@ -135,14 +231,14 @@ export function OrganizationBotsPanel() {
             <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <input
               type="search"
-              aria-label="Search organization bots"
+              aria-label={`Search organization ${plural}`}
               value={query}
               onChange={e => setQuery(e.target.value)}
-              placeholder="Search bots by name, purpose, question, or function…"
+              placeholder={`Search ${plural} by name, purpose, question, or function…`}
               className="h-8 w-full rounded-md border border-border bg-background pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           </div>
-          <div role="group" aria-label="Filter organization bots" className="flex flex-wrap gap-1">
+          <div role="group" aria-label={`Filter organization ${plural}`} className="flex flex-wrap gap-1">
             {(
               [
                 ['all', 'All'],
@@ -211,12 +307,14 @@ export function OrganizationBotsPanel() {
           <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border px-5 py-10 text-center">
             <Bot aria-hidden="true" className="h-6 w-6 text-muted-foreground" />
             <h2 className="text-sm font-semibold text-foreground">
-              {hasFilters ? 'No matching bots' : 'No organization bots yet'}
+              {hasFilters ? `No matching ${plural}` : `No organization ${plural} yet`}
             </h2>
             <p className="max-w-md text-xs text-muted-foreground">
               {hasFilters
-                ? 'Try a different search or clear your filter to see all online bots shared with the organization.'
-                : 'Open any Online 24/7 agent and turn on Share › Organization to make it available here for everyone in the organization.'}
+                ? `Try a different search or clear your filter to see all online ${plural} shared with you.`
+                : unifiedShare
+                  ? 'Open any Online 24/7 agent and choose an Organization audience under Share › People to make it available here.'
+                  : 'Open any Online 24/7 agent and turn on Share › Organization to make it available here for everyone in the organization.'}
             </p>
             {hasFilters && (
               <button
@@ -234,7 +332,8 @@ export function OrganizationBotsPanel() {
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {filtered.map(bot => {
-              const initials = bot.name.trim().slice(0, 2).toUpperCase() || 'BO'
+              const initials = bot.name.trim().slice(0, 2).toUpperCase() || 'AG'
+              const isScoped = bot.audience === 'scoped'
               return (
                 <article
                   key={bot.address || bot.id}
@@ -260,6 +359,12 @@ export function OrganizationBotsPanel() {
                       <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
                       Online 24/7
                     </span>
+                    {unifiedShare && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10.5px] font-medium text-primary">
+                        {isScoped ? <Users aria-hidden="true" className="h-2.5 w-2.5" /> : <Globe aria-hidden="true" className="h-2.5 w-2.5" />}
+                        {audienceBadgeLabel(bot)}
+                      </span>
+                    )}
                     {bot.questions_only && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-amber-700 dark:text-amber-400">
                         <Lock aria-hidden="true" className="h-2.5 w-2.5" />
@@ -326,3 +431,6 @@ export function OrganizationBotsPanel() {
     </div>
   )
 }
+
+/** Backwards-compatible alias while callers migrate from Bots to Agents (#8903). */
+export const OrganizationBotsPanel = OrganizationAgentsPanel

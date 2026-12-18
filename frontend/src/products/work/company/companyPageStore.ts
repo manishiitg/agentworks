@@ -1,7 +1,9 @@
 import { create } from 'zustand'
 
-/** The Company page's own tabs (Vault & MCP endpoint #8752; Bots #8828; GitHub-backed Brain #8870). */
-export type CompanyTab = 'skills' | 'bots' | 'teams' | 'vault' | 'endpoint' | 'dashboards' | 'costs' | 'signin' | 'brain'
+/** The Company page's own tabs (Vault & MCP endpoint #8752; Bots/Agents #8828/#8903; GitHub-backed Brain #8870). */
+export type CompanyTab = 'skills' | 'bots' | 'agents' | 'teams' | 'vault' | 'endpoint' | 'dashboards' | 'costs' | 'signin' | 'brain'
+
+const normalizeCompanyTab = (tab?: CompanyTab): CompanyTab | undefined => (tab === 'agents' ? 'bots' : tab)
 
 /** The Teams tab's two views (owner, 15 Dec, #8127): the company Teams list, and the Overview of who is working where. */
 export type CompanyTeamsView = 'teams' | 'overview'
@@ -37,7 +39,7 @@ export const useCompanyPageStore = create<{
   vaultView: 'keys', vaultEndpoint: false, vaultBrowseCatalog: false,
   teamFilter: null,
   setOpen: open => set({ open }),
-  show: (tab, teamsView) => set(state => ({ open: true, tab: tab ?? state.tab, teamsView: teamsView ?? state.teamsView })),
+  show: (tab, teamsView) => set(state => ({ open: true, tab: normalizeCompanyTab(tab) ?? state.tab, teamsView: teamsView ?? state.teamsView })),
   setTeamsView: teamsView => set({ teamsView }),
   setVaultView: vaultView => set({ vaultView, vaultEndpoint: false, vaultBrowseCatalog: false }),
   setVaultEndpoint: vaultEndpoint => set({ vaultEndpoint }),

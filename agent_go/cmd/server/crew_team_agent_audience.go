@@ -38,9 +38,19 @@ func (a crewTeamRegisteredAgent) audience() string {
 	return crewTeamAudienceOnlyMe
 }
 
-// private: only its person works in it or asks it (Pair only_me, Share off, OrgShared off, and no ask-only allowlist), the #8197/#8781/#8828 meaning of "Private".
+// hasScopedOrgAsk reports whether this agent has scoped Organization Team or Person Ask audiences (#8903).
+func (a crewTeamRegisteredAgent) hasScopedOrgAsk() bool {
+	return unifiedShareEnabled() && (len(a.OrgAskTeams) > 0 || len(a.OrgAskPeople) > 0)
+}
+
+// hasOrgAsk reports whether this agent has any active Organization Ask audience (org-wide or scoped).
+func (a crewTeamRegisteredAgent) hasOrgAsk() bool {
+	return a.OrgShared || a.hasScopedOrgAsk()
+}
+
+// private: only its person works in it or asks it (Pair only_me, Share off, no Org Ask audience, and no ask-only allowlist), the #8197/#8781/#8828/#8903 meaning of "Private".
 func (a crewTeamRegisteredAgent) private() bool {
-	return a.audience() == crewTeamAudienceOnlyMe && !a.Shared && !a.OrgShared && len(a.AskPeople) == 0
+	return a.audience() == crewTeamAudienceOnlyMe && !a.Shared && !a.hasOrgAsk() && len(a.AskPeople) == 0
 }
 
 // pairedWithWholeTeam: Pair is the Whole Team, so every Team member reads and types in its chat.
@@ -76,14 +86,38 @@ func (a crewTeamRegisteredAgent) canBeAsked(viewer string) bool {
 }
 
 // canBeAskedByOrg: viewer (an active organization member outside the agent's maker) may ask this
-// verified online agent via Organization › Bots (#8828). Online status and active membership are
-// enforced by crewServerOrgAskAdmits.
+// verified online agent via Organization › Agents (#8828, #8903): either Everyone in Organization
+// (OrgShared), or scoped OrgAskPeople / OrgAskTeams (gated on unified_share). Online status and
+// active membership are enforced live by crewServerOrgAskAdmits.
 func (a crewTeamRegisteredAgent) canBeAskedByOrg(viewer string) bool {
+	return a.canBeAskedByOrgWithTeams(viewer, nil)
+}
+
+func (a crewTeamRegisteredAgent) canBeAskedByOrgWithTeams(viewer string, viewerTeams map[string]bool) bool {
 	viewer = strings.TrimSpace(viewer)
 	if viewer == "" || viewer == a.OwnerID || viewer == crewTeamProjectMaker(a.OwnerID) {
 		return false
 	}
-	return a.OrgShared
+	if a.OrgShared {
+		return true
+	}
+	if !unifiedShareEnabled() {
+		return false
+	}
+	if slices.Contains(a.OrgAskPeople, viewer) {
+		return true
+	}
+	if len(a.OrgAskTeams) > 0 {
+		if viewerTeams == nil {
+			viewerTeams = personCompanyTeamIDs(viewer)
+		}
+		for _, teamID := range a.OrgAskTeams {
+			if viewerTeams[teamID] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // setAudience saves the Pair choice; Whole Team and Chosen people never both hold.

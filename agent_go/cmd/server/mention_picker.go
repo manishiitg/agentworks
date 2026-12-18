@@ -12,7 +12,7 @@ import (
 type mentionPickerItem struct {
 	ID           string `json:"id"`
 	Target       string `json:"target"`
-	Kind         string `json:"kind"` // "own_agent" | "team_member" | "team_agent" | "linked_agent"
+	Kind         string `json:"kind"` // "own_agent" | "team_member" | "team_agent" | "linked_agent" | "org_agent"
 	Name         string `json:"name"`
 	Purpose      string `json:"purpose,omitempty"`
 	Owner        string `json:"owner,omitempty"`
@@ -61,6 +61,7 @@ type mentionPickerPayload struct {
 	OwnAgents      []mentionPickerItem        `json:"own_agents"`
 	TeamMembers    []mentionPickerItem        `json:"team_members"`
 	TeamAgents     []mentionPickerItem        `json:"team_agents"`
+	OrgAgents      []mentionPickerItem        `json:"org_agents,omitempty"`
 	LinkedProjects []mentionPickerLinkedGroup `json:"linked_projects"`
 	SearchHint     *mentionPickerSearchHint   `json:"search_hint,omitempty"`
 }
@@ -523,7 +524,39 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 	for _, g := range mp.LinkedProjects {
 		linkedRows += len(g.Agents)
 	}
-	totalRows := len(mp.OwnAgents) + len(mp.TeamMembers) + len(mp.TeamAgents) + linkedRows
+	if unifiedShareEnabled() {
+		seenOrg := map[string]bool{}
+		for _, item := range mp.OwnAgents {
+			seenOrg[strings.ToLower(item.Target)] = true
+		}
+		for _, item := range mp.TeamAgents {
+			seenOrg[strings.ToLower(item.Target)] = true
+		}
+		for _, g := range mp.LinkedProjects {
+			for _, item := range g.Agents {
+				seenOrg[strings.ToLower(item.Target)] = true
+			}
+		}
+		for _, row := range rows {
+			if stringField(row["scope"]) != "organization" || !isMentionableAgentRow(row) || !mentionRowMessageable(row) {
+				continue
+			}
+			if row["yours"] == true || mentionRowBelongsToProjectIDs(row, thisProjectIDs) {
+				continue
+			}
+			targetKey := strings.ToLower(firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"])))
+			if targetKey == "" || seenOrg[targetKey] {
+				continue
+			}
+			seenOrg[targetKey] = true
+			item := mentionRowToItem(row, "org_agent", "", "", "", "")
+			if mentionItemMatchesQuery(item, q) {
+				mp.OrgAgents = append(mp.OrgAgents, item)
+			}
+		}
+		sortMentionAgentItems(mp.OrgAgents)
+	}
+	totalRows := len(mp.OwnAgents) + len(mp.TeamMembers) + len(mp.TeamAgents) + len(mp.OrgAgents) + linkedRows
 	if q == "" {
 		log.Printf("[MENTION_PICKER] event=hint kind=footer project=%s target= can_link=%t", projectID, canLink)
 	} else if totalRows == 0 {
@@ -532,8 +565,8 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 			log.Printf("[MENTION_PICKER] event=hint kind=search_match project=%s target=%s can_link=%t", projectID, hint.ProjectID, canLink)
 		}
 	}
-	log.Printf("[MENTION_PICKER] event=listed project=%s own=%d members=%d member_agents=%d linked_projects=%d rows=%d read_only_hidden=%d",
-		projectID, len(mp.OwnAgents), len(mp.TeamMembers), len(mp.TeamAgents), len(mp.LinkedProjects), totalRows, readOnlyHidden)
+	log.Printf("[MENTION_PICKER] event=listed project=%s own=%d members=%d member_agents=%d org_agents=%d linked_projects=%d rows=%d read_only_hidden=%d",
+		projectID, len(mp.OwnAgents), len(mp.TeamMembers), len(mp.TeamAgents), len(mp.OrgAgents), len(mp.LinkedProjects), totalRows, readOnlyHidden)
 	return mp
 }
 
