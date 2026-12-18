@@ -12,15 +12,29 @@ import { AgentCardPreview } from './AgentCardPreview'
 import { AudiencePeoplePicker } from './AudiencePeoplePicker'
 import { useClaudeAIMirroredViewers } from './ClaudeAILinkMenuItem'
 import { openCrewAccess } from './MacSharedAgents'
-import { OrgAskAudiencePicker, type OrgAskAudiencePatch } from './OrgAskAudiencePicker'
-import { UnifiedShare, ShareTimer, FullChatSummary, placeSummary, useShareTime, type Duration, type TimerAction } from './UnifiedShare'
+import { SharePeoplePanel } from './SharePeoplePanel'
+import { buildShareStatusItems, type ShareAccessChange } from './shareAccessModel'
+import { UnifiedShare, placeSummary, useShareTime } from './UnifiedShare'
 import { PairAccessControls, PairingAvailability } from './PairAccessControls'
 import { isPairAccessEnabled, type PairAccessInput, type PairAccessPayload } from './pairAccess'
 import { SharePlacesPanel, type PendingPlaceAction, type SharePlaceAction } from './SharePlacesPanel'
 import { classifyShareQueueState, countEnabledSharePlaces, reconcilePendingPlaces, type PendingPlaceEntry } from './sharePlaces'
 import { useChatPresence } from './useChatPresence'
 import { crewFunctionsApi, type CrewFunction } from '../../api/crewFunctions'
-import { agentCard, crewSharePage, teamChanged, teamFailure, teamRequest, type AgentCard, type CrewShareAgent, type TeamTabAgent, type TeamTabState } from './teamApi'
+import {
+  agentCard,
+  crewSharePage,
+  saveTeamAgentAccess,
+  saveTeamAgentRule,
+  teamChanged,
+  teamFailure,
+  teamRequest,
+  type AgentCard,
+  type CrewShareAgent,
+  type TeamAgentRuleResponse,
+  type TeamTabAgent,
+  type TeamTabState,
+} from './teamApi'
 import { useCompanyPageStore } from './company/companyPageStore'
 
 const ProfileNudge = lazy(() => import('./ProfileNudge'))
@@ -197,8 +211,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   // Team) and Share (Share with Team: one switch, the whole Team and their agents).
   const audience = agent?.audience || 'only_me'
   const unified = Boolean(mine && view?.unified_share)
-  const [duration, setDuration] = useState<Duration>('none')
-  useEffect(() => { setDuration('none') }, [open, agent?.key])
+  const [unifiedTab, setUnifiedTab] = useState<'People' | 'Places'>('People')
   const paired = audience !== 'only_me'
   const chosen = (mine ? agent?.people : agent?.pair?.people) || []
   const chosenIDs = new Set(chosen.map(person => person.user_id))
@@ -275,7 +288,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
       }
     }).finally(() => { if (active) setCardRead(true) })
     return () => { active = false }
-  }, [open, target, mine, agentKey, tabId, unified, sharePlacesEnabled, view, audience, agent?.shared, agent?.people?.length, agent?.purpose, agent?.when_others_ask])
+  }, [open, target, mine, agentKey, tabId, unified, sharePlacesEnabled, view, audience, agent?.shared, agent?.people?.length, agent?.ask_people?.length, agent?.purpose, agent?.when_others_ask])
 
   useEffect(() => { if (!open) { setPage('menu'); setError(''); shareFetchFailed.current = false; setPicking(false) } }, [open])
 
@@ -312,7 +325,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const hasPlaces = Boolean(sharePlaces && sharePlaces.length > 0)
   const showShareChip = unified || sharePlacesEnabled || hasPlaces
   const compact = mine && open === 'team'
-  const teamPanelMaxWidth = unified ? 840 : hasPlaces ? 760 : 400
+  const teamPanelMaxWidth = unified ? (unifiedTab === 'Places' && hasPlaces ? 760 : 500) : hasPlaces ? 760 : 400
   // Anchor the Share/Team menu to its chip, keeping it within the chat.
   useLayoutEffect(() => {
     const chip = anchor.current
@@ -337,10 +350,14 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
     }
     const outside = (event: Event) => {
       const node = event.target as Node
+      if (node instanceof Element && node.closest('[data-share-menu="true"]')) return
       if (!box.contains(node) && !pairChip.current?.contains(node) && !teamChip.current?.contains(node)) setOpenPanel(null)
     }
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
+      if (document.querySelector('[data-share-menu="true"]')) return
+      const active = document.activeElement
+      if (active instanceof HTMLInputElement && box.contains(active) && active.value) return
       event.preventDefault()
       event.stopPropagation()
       setOpenPanel(null)
@@ -376,53 +393,93 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const currentPairAccess = savedPair ? savedPair.pair_access : card?.ask?.pair_access
   const sharedNow = card?.ask ? card.ask.shared : Boolean(agent?.shared)
   const orgSharedNow = card?.ask ? Boolean(card.ask.org_shared) : Boolean(agent?.org_shared)
-  const canOrgShare = Boolean(card?.ask?.can_org_share)
+  const canOrgShare = Boolean(card?.ask?.can_org_share ?? agent?.can_org_share)
   const cardCall = async (body: Parameters<typeof agentCard>[1]) => {
     if (!sessionId) return undefined
     try { return await agentCard(sessionId, body) } catch (cause) { setError(teamFailure(cause).message); return undefined }
   }
-  const save = async (body: Record<string, unknown>) => {
+  const applyUnifiedRuleResponse = (saved: TeamAgentRuleResponse, opts: { fullAccessReply?: boolean; endedTimer?: boolean }) => {
+    const responsePeople = Array.isArray(saved.people?.people) ? saved.people.people : []
+    const fullAccessReply = Boolean(opts.fullAccessReply)
+    const endedTimer = Boolean(opts.endedTimer)
+    setCard(old => old?.ask && old.key === agentKey ? {
+      ...old,
+      ask: {
+        ...old.ask,
+        shared: saved.share ?? (fullAccessReply ? false : old.ask.shared),
+        org_shared: saved.org_shared ?? (fullAccessReply ? false : old.ask.org_shared),
+        org_ask_people: fullAccessReply || 'org_ask_people' in saved ? saved.org_ask_people || [] : old.ask.org_ask_people,
+        org_ask_teams: fullAccessReply || 'org_ask_teams' in saved ? saved.org_ask_teams || [] : old.ask.org_ask_teams,
+        ...(fullAccessReply || 'ask_people' in saved ? { ask_people: saved.ask_people || [] } : {}),
+        ...(fullAccessReply || endedTimer || saved.pair
+          ? {
+              pair: saved.pair || 'only_me',
+              pair_expires_at: saved.pair_expires_at,
+              people: responsePeople,
+              pair_access: saved.pair_access,
+            }
+          : {}),
+      },
+    } : old)
+    if (endedTimer || fullAccessReply) setSavedPair(undefined)
+  }
+  const ruleTarget = () => {
     if (!target || !agent) return undefined
+    return {
+      where: { project: card?.team || target.project, connection: target.connection, ...(target.sshConnection ? { sshConnection: target.sshConnection } : {}) },
+      key: card?.team_key || card?.key || agent.key,
+    }
+  }
+  const save = async (body: Record<string, unknown>) => {
+    const dest = ruleTarget()
+    if (!dest) return undefined
     setBusy(true); setError('')
     try {
-      const where = { project: card?.team || target.project, connection: target.connection, ...(target.sshConnection ? { sshConnection: target.sshConnection } : {}) }
-      const saved = await teamRequest<Pick<TeamTabAgent, 'when_asks'>>(where, '/agent-rule', 'POST', { agent_key: card?.team_key || card?.key || agent.key, ...body })
-      if (unified && saved) {
-        // Only display server-confirmed changes, including explicit clears. Omitted
-        // timestamps on an audience/timer response mean the timer is no longer set.
-        const result = saved as typeof saved & Pick<TeamTabAgent, 'org_shared' | 'org_ask_people' | 'org_ask_teams' | 'pair_expires_at'> & { share?: boolean; pair?: string }
-        setCard(old => old?.ask && old.key === agentKey ? { ...old, ask: {
-          ...old.ask, shared: result.share ?? old.ask.shared, org_shared: result.org_shared ?? old.ask.org_shared,
-          org_ask_people: 'org_ask_people' in result ? result.org_ask_people || [] : old.ask.org_ask_people,
-          org_ask_teams: 'org_ask_teams' in result ? result.org_ask_teams || [] : old.ask.org_ask_teams,
-          ...(result.pair ? { pair: result.pair, pair_expires_at: result.pair_expires_at } : {}),
-        } } : old)
-        if (body.pair || body.pair_timer) setDuration('none')
-        if (body.pair_timer === 'end') setSavedPair(undefined)
-      }
+      const saved = await teamRequest<Pick<TeamTabAgent, 'when_asks'>>(dest.where, '/agent-rule', 'POST', { agent_key: dest.key, ...body })
       if (body.when_asks && saved) setSavedRules(saved.when_asks || [])
       setPicking(false)
       teamChanged()
       return saved || {}
     } catch (cause) { setError(teamFailure(cause).message); return undefined } finally { setBusy(false) }
   }
-  const timerEnabled = unified && Boolean(card?.ask?.pair_timer_enabled ?? view?.pair_timer_enabled)
   const time = useShareTime(unified && current !== 'only_me' ? (open && card?.ask ? card.ask.pair_expires_at : agent?.pair_expires_at) : undefined)
-  const startTimer = (next: string) => timerEnabled && current === 'only_me' && next !== 'only_me' && duration !== 'none'
-    ? { pair_timer: duration } : {}
-  const timerChange = async (action: TimerAction) => {
-    if (busy || !timerEnabled) return
-    if (current === 'only_me') {
-      if (action !== 'end' && action !== 'extend_30m') setDuration(action)
-      return
+  const endLegacySession = async () => {
+    const dest = ruleTarget()
+    if (busy || !time || !dest) return
+    setBusy(true); setError('')
+    try {
+      const saved = await saveTeamAgentRule(dest.where, { agent_key: dest.key, pair_timer: 'end' })
+      if (saved) applyUnifiedRuleResponse(saved, { endedTimer: true })
+      setPicking(false)
+      teamChanged()
+    } catch (cause) { setError(teamFailure(cause).message) } finally { setBusy(false) }
+  }
+  const applyShareAccess = async (changes: ShareAccessChange[], addedCollaboratorNames?: string[]): Promise<boolean> => {
+    const dest = ruleTarget()
+    if (busy || !cardRead || !card?.ask || changes.length === 0 || !dest) return false
+    setBusy(true); setError('')
+    let saved: TeamAgentRuleResponse | undefined
+    try {
+      saved = await saveTeamAgentAccess(dest.where, dest.key, changes)
+      if (saved) applyUnifiedRuleResponse(saved, { fullAccessReply: true })
+      setPicking(false)
+      teamChanged()
+    } catch (cause) { setError(teamFailure(cause).message); return false } finally { setBusy(false) }
+    if (!saved) return false
+    if (sessionId && saved.draft_card) {
+      const drafted = await cardCall({ draft: true })
+      if (drafted?.ok) { setSavedCard(drafted); teamChanged() }
     }
-    await save({ pair_timer: action })
+    if (addedCollaboratorNames?.length && saved.pair && saved.pair !== 'only_me') {
+      void cardCall({ notice: 'paired', names: addedCollaboratorNames })
+    }
+    return true
   }
   const pair = async (value: string, people?: string[]) => {
     if (busy) return
     if (value === 'chosen' && !people) { setPicking(true); return }
     if (value === current && value !== 'chosen') return
-    const saved = await save({ pair: value, ...startTimer(value), ...(people ? { people } : {}) })
+    const saved = await save({ pair: value, ...(people ? { people } : {}) })
     if (saved && value !== 'only_me') {
       const names = value === 'chosen' ? (people || []).map(id => teammates.find(person => person.user_id === id)?.name || '').filter(Boolean) : []
       void cardCall({ notice: 'paired', names })
@@ -430,7 +487,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   }
   const savePairAccess = async (payload: PairAccessPayload, addedNames?: string[]) => {
     if (busy) return undefined
-    const saved = await save({ ...payload, ...startTimer(payload.pair) })
+    const saved = await save({ ...payload })
     if (!saved) return undefined
     const response = saved as {
       pair?: string
@@ -480,14 +537,6 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
     if (!saved) return
     setCard(prev => prev?.ask && prev.key === agentKey ? { ...prev, ask: { ...prev.ask, org_shared: on } } : prev)
     if ((saved as { draft_card?: boolean }).draft_card && sessionId) {
-      const drafted = await cardCall({ draft: true })
-      if (drafted?.ok) { setSavedCard(drafted); teamChanged() }
-    }
-  }
-  const saveAsk = async (patch: OrgAskAudiencePatch) => {
-    if (busy || !cardRead || !card?.ask) return
-    const saved = await save({ ...patch })
-    if (sessionId && (saved as { draft_card?: boolean } | undefined)?.draft_card) {
       const drafted = await cardCall({ draft: true })
       if (drafted?.ok) { setSavedCard(drafted); teamChanged() }
     }
@@ -565,20 +614,16 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const shareChipLabel = shareEnabledCount > 0 ? String(shareEnabledCount) : 'Off'
   const shareChipAria = hasPlaces ? `Share · ${shareChipLabel}` : 'Share'
   const peopleSource = open && cardRead && card?.ask ? card.ask : agent
-  const orgTeams = peopleSource?.org_ask_teams
-  const orgPeople = peopleSource?.org_ask_people
-  const scoped = !!(orgTeams?.length || orgPeople?.length)
-  const askGroups = [peopleSource?.shared && 'Team', peopleSource?.org_shared ? 'Org' : scoped && 'Selected people & Teams'].filter(Boolean)
-  const activeAsk = askGroups.length > 0
   const inherited = view?.co_owner_read_ids || []
   const fullLabel = current === 'whole_team' ? 'Whole Team in chat'
     : current === 'chosen' ? (currentPeople.length === 1 ? currentPeople[0].name : currentPeople.length + '') + ' in chat' : ''
-  const status = [
-    activeAsk && askGroups.join(' + ') + ' can ask',
-    fullLabel && [fullLabel, time].filter(Boolean).join(' · '),
-    inherited.length > 0 && 'Inherited project access',
-    ...(placeNames || []),
-  ].filter(Boolean)
+  const status = buildShareStatusItems({
+    source: peopleSource,
+    fullLabel,
+    time,
+    inheritedCount: inherited.length,
+    placeNames,
+  })
   const summaryLabel = status.length ? status.join(' · ') : sharePlacesEnabled && !placeNames ? 'Check access' : 'Private'
   const preferenceKey = meId ? JSON.stringify([target?.connection, target?.sshConnection, target?.project, meId]) : undefined
   const chipSize = unified && status.length ? 'h-6 min-w-6 max-w-48 gap-1 px-1.5 text-[11px] max-md:h-8' : mine ? 'size-6 shrink-0 justify-center max-md:size-8' : 'h-6 min-w-0 shrink gap-1 px-2 text-[11px] max-md:h-8'
@@ -598,24 +643,19 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
     <span>Invite someone<span className={sub}>{unified ? 'Share this chat or hand off a copy once a teammate joins' : 'Pairing, Hand off and # names work once a teammate joins'}</span></span>
   </button>
 
-  // Pairing: work together in this chat.
-  const pairPanel = <section aria-label={unified ? 'Share this full chat' : 'Pairing: work together in this chat'}>
-    {unified ? <>
-      <h3 className="text-sm font-semibold">Share this full chat</h3>
-      <p className="mb-3 mt-1 text-xs text-muted-foreground">They will see all past and future messages in this chat.</p>
-    </> :
+  // Pairing: work together in this chat (non-unified_share layout).
+  const pairPanel = <section aria-label="Pairing: work together in this chat">
     <div className="mb-3 flex flex-wrap items-center gap-1 text-sm font-semibold">Pairing: work together in this chat
       <SettingHelp label="pairing">{pairAccessEnabled
         ? 'Choose who can read this chat and who can reply, even when Team sharing is off.'
         : 'People you pair with can read the conversation and reply here, even when Team sharing is off.'}</SettingHelp>
-    </div>}
+    </div>
     <PairingAvailability agent={agent} target={target} />
-    {timerEnabled && canChange && <ShareTimer busy={busy || !cardRead} duration={duration} time={time} change={action => void timerChange(action)} />}
     {fixedLine ? <p className="text-xs text-muted-foreground">{fixedLine}</p>
       : !cardRead && !card ? <p className="py-2 text-xs text-muted-foreground">Loading chat access…</p>
-      : pairAccessEnabled ? <PairAccessControls unified={unified} options={options} audience={current} chosenPeople={currentPeople} pairAccess={currentPairAccess} teammates={teammates} connection={target?.connection} canChange={canChange} busy={busy} cardRead={cardRead} mirroredViewers={mirroredViewers} onSave={savePairAccess} />
+      : pairAccessEnabled ? <PairAccessControls options={options} audience={current} chosenPeople={currentPeople} pairAccess={currentPairAccess} teammates={teammates} connection={target?.connection} canChange={canChange} busy={busy} cardRead={cardRead} mirroredViewers={mirroredViewers} onSave={savePairAccess} />
       : <>
-      <div role="radiogroup" aria-label={unified ? 'Full chat' : 'Pairing'} className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 165px),1fr))' }}>
+      <div role="radiogroup" aria-label="Pairing" className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 165px),1fr))' }}>
         {options.map(choice => <button key={choice.value} type="button" role="radio" aria-checked={current === choice.value}
           disabled={!canChange || busy || (choice.value !== 'only_me' && !cardRead) || (choice.value !== 'only_me' && teammates.length === 0)} onClick={() => void pair(choice.value)}
           className={option(current === choice.value)}>
@@ -644,16 +684,9 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
     {forkedLine}
   </section>
 
-  // Team: whether the Team can ask it, and everything about being asked.
+  // Team: whether the Team can ask it, and everything about being asked (non-unified_share layout).
   const questionsOnly = Boolean(agent?.questions_only)
   const teamPanel = <section aria-label="Share with Team" className="text-xs [overflow-wrap:anywhere]">
-    {unified ? <>
-      <h3 className="text-sm font-semibold">Ask this agent</h3>
-      <p className="mb-3 mt-1 text-muted-foreground">People and their agents can ask questions and get replies. This does not grant access to your chat history.</p>
-      <OrgAskAudiencePicker online={canOrgShare} teamOn={Boolean(view?.team.on || view?.panel_kind === 'online_team')}
-        canChangeTeam={canChange} canOrgShare={canOrgShare} teamShared={sharedNow} orgShared={orgSharedNow}
-        orgAskTeams={orgTeams} orgAskPeople={orgPeople} connectionId={target?.connection} busy={busy || !cardRead} onSave={saveAsk} />
-    </> : <>
     <h3 className="font-semibold">Team</h3>
     <p className="mt-3 font-medium text-primary">Suggestion</p>
     <p className="my-1">Let teammates ask {agent?.name || 'this agent'} questions without showing them your chat.</p>
@@ -684,13 +717,12 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
         <button type="button" disabled={busy} onClick={() => setEditPurpose(undefined)}>Cancel</button>
       </>}
     </div>
-    </>}
     {fixedLine && <p className="mt-2 text-muted-foreground">{fixedLine}</p>}
-    {(unified ? activeAsk : sharedNow) && <details key={agentKey} open className="mt-3 border-t border-border pt-3">
+    {sharedNow && <details key={agentKey} open className="mt-3 border-t border-border pt-3">
       <summary className="mb-2 cursor-pointer font-medium">Advanced</summary>
       <AgentCardPreview teammate profileActions={<>
         <SettingHelp label="agent card">This shows teammates what the agent does, what they can ask and any limits. Update in chat asks the agent to refresh its purpose and examples.</SettingHelp>
-        {(unified || sharedNow) && <button type="button" disabled={busy} onClick={() => prepareCard()}
+        {sharedNow && <button type="button" disabled={busy} onClick={() => prepareCard()}
           className="ml-auto shrink-0 font-medium text-primary hover:underline disabled:opacity-60">
           {shownLines.purpose.trim() ? 'Update in chat' : 'Prepare in chat'}
         </button>}
@@ -699,7 +731,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
         limits: shownLines.when_others_ask, features: agent?.features,
         responsibilities: agent?.responsibilities, workContext: agent?.work_context, watching: agent?.watching,
       }} />
-      {(unified || sharedNow) && <>
+      {sharedNow && <>
         <QuestionRules lines={shownLines} busy={busy} questionsOnly={questionsOnly}
           generate={() => prepareCard('Generate 2–3 example questions for this agent from its purpose and work. Use sessions action=identity to save only examples. Omit private details. Keep all rules, sharing and pairing unchanged. Show the questions once saved or report the error.')}
           rules={body => void save(body)} />
@@ -804,21 +836,55 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
     </>}
   </section>
 
-  const people = unified && open === 'team' && cardRead && card?.ask && <UnifiedShare key={scope} close={close}
-    preference={preferenceKey && 'unified-share:' + preferenceKey} ask={teamPanel} fullChat={pairPanel}
-    summary={<>
-      {activeAsk && <div>Can ask · {askGroups.join(' + ')}{scoped && ': ' + [...(orgTeams || []), ...(orgPeople || [])].map(p => p.name).join(', ')}</div>}
-      <FullChatSummary audience={current} chosen={currentPeople} members={teammates} access={currentPairAccess} time={time} />
-      {inherited.length > 0 && <div>Inherited · {inherited.map(id => {
-        const role = id === view?.team.owner_id ? 'Owner' : 'Co-owner'
-        const name = view?.people?.find(person => person.user_id === id)?.name
-        return name ? name + ' (' + role + ')' : role
-      }).join(', ')} can still read when full chat sharing is off.</div>}
-      {!activeAsk && current === 'only_me' && !inherited.length && <div>Only you can open this chat.</div>}
-    </>}
-    places={hasPlaces && <SharePlacesPanel externalOnly preferenceKey={preferenceKey && 'team-share-place:' + preferenceKey}
-      agentName={agent?.name || 'Agent'} sharedWithTeam={sharedNow} places={sharePlaces!} pending={visiblePendingPlaces}
-      busy={busy || !cardRead} teamPanel={null} onRunPrompt={runPlacePrompt} />} />
+  const shareTeammates = card?.members?.length
+    ? card.members.filter(person => !person.you && person.note !== 'you' && person.note !== 'invited')
+    : teammates
+  const people = unified && open === 'team' && cardRead && card?.ask && (
+    <UnifiedShare
+      key={scope}
+      close={close}
+      preference={preferenceKey && 'unified-share:' + preferenceKey}
+      onTabChange={setUnifiedTab}
+      people={
+        <SharePeoplePanel
+          agentName={agent?.name || 'Agent'}
+          agent={agent}
+          target={target}
+          source={card.ask}
+          teamOn={Boolean(view?.team.on || view?.panel_kind === 'online_team')}
+          teamName={card.team_name || teamName}
+          teammates={shareTeammates}
+          allPeople={card.members?.length ? card.members : view?.people}
+          ownerId={view?.team.owner_id}
+          coOwnerReadIds={inherited}
+          meId={meId}
+          canChange={canChange}
+          fixedLine={fixedLine}
+          canOrgShare={canOrgShare}
+          mirroredViewers={mirroredViewers}
+          legacyTime={time}
+          busy={busy}
+          cardRead={cardRead}
+          onApplyChanges={applyShareAccess}
+          onEndLegacySession={endLegacySession}
+          onInvite={() => { setOpenPanel(null); openCrewAccess(projectId, '', 'team', 'people') }}
+        />
+      }
+      places={hasPlaces && (
+        <SharePlacesPanel
+          externalOnly
+          preferenceKey={preferenceKey && 'team-share-place:' + preferenceKey}
+          agentName={agent?.name || 'Agent'}
+          sharedWithTeam={sharedNow}
+          places={sharePlaces!}
+          pending={visiblePendingPlaces}
+          busy={busy || !cardRead}
+          teamPanel={null}
+          onRunPrompt={runPlacePrompt}
+        />
+      )}
+    />
+  )
 
   return <>
     {!mine

@@ -12,6 +12,8 @@ import { TeamBox } from './TeamBox'
 
 const mocks = vi.hoisted(() => ({
   crewSharePage: vi.fn(),
+  saveTeamAgentAccess: vi.fn(),
+  saveTeamAgentRule: vi.fn(),
   teamRequest: vi.fn(),
   teamChanged: vi.fn(),
   agentCard: vi.fn(async (..._args: unknown[]) => ({ purpose: '', questions: [], when_others_ask: '', ok: true })),
@@ -28,6 +30,8 @@ vi.mock('./teamApi', async importOriginal => {
   return {
     ...actual,
     crewSharePage: (...args: unknown[]) => mocks.crewSharePage(...args),
+    saveTeamAgentAccess: (...args: unknown[]) => mocks.saveTeamAgentAccess(...args),
+    saveTeamAgentRule: (...args: unknown[]) => mocks.saveTeamAgentRule(...args),
     teamRequest: (...args: unknown[]) => mocks.teamRequest(...args),
     teamChanged: (...args: unknown[]) => mocks.teamChanged(...args),
     agentCard: (...args: unknown[]) => mocks.agentCard(...args),
@@ -324,41 +328,66 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
       .find(button => button.textContent?.trim() === name)!
   }
 
-  it('keeps Ask, full chat and external Places independent under one Share control', async () => {
+  it('keeps Ask, full chat and external Places independent under one recipient-first Share control (#9008)', async () => {
     const button = await openUnified()
     expect(button('People').getAttribute('aria-pressed')).toBe('true')
-    expect(document.body.textContent).toContain('all past and future messages')
-    expect(document.body.textContent).toContain('Maya (Co-owner)')
+    expect(document.body.textContent).toContain('Maya')
+    expect(document.body.textContent).toContain('Co-owner · Inherited project access')
     await act(async () => button('Places').click())
     expect(document.querySelector('[data-share-dest="team"]')).toBeNull()
     expect(document.querySelector('[data-share-dest="slack"]')).not.toBeNull()
     expect(document.body.textContent).toContain('Google Apps')
     await act(async () => button('People').click())
-    expect(mocks.teamRequest).not.toHaveBeenCalled()
-    await act(async () => button('This Team').click())
-    expect(mocks.teamRequest.mock.calls.at(-1)?.[3]).toEqual({ agent_key: 'agent-rel', share: true })
+    expect(mocks.saveTeamAgentAccess).not.toHaveBeenCalled()
+    mocks.saveTeamAgentAccess.mockResolvedValueOnce({ share: true, pair: 'only_me' })
+    const teamRow = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="share-candidate-list"] button'))
+      .find(row => row.textContent?.includes('Engineering'))!
+    await act(async () => teamRow.click())
+    await act(async () => button('Share').click())
+    expect(mocks.saveTeamAgentAccess).toHaveBeenLastCalledWith(
+      { project: 'proj', connection: undefined },
+      'agent-rel',
+      [{ target: 'team', level: 'ask' }],
+    )
   })
 
-  it('does not start a timer until granting chat access and sends no Ask change', async () => {
+  it('removes new duration controls and grants full chat without pair_timer (#9007, #9008)', async () => {
     const button = await openUnified()
-    expect(button('No timer').getAttribute('aria-pressed')).toBe('true')
-    await act(async () => button('30 min').click())
-    expect(mocks.teamRequest).not.toHaveBeenCalled()
-    const whole = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
-      .find(row => row.textContent?.includes('Whole Team'))!
-    await act(async () => whole.click())
-    expect(mocks.teamRequest.mock.calls.at(-1)?.[3]).toEqual({
-      agent_key: 'agent-rel', pair: 'whole_team', people: [], pair_timer: '30m', pair_access: { default: 'type' },
-    })
+    expect(document.body.textContent).not.toContain('No timer')
+    expect(document.body.textContent).not.toContain('30 min')
+    expect(document.body.textContent).not.toContain('1 hour')
+    expect(document.body.textContent).not.toContain('+30m')
+    const teamRow = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="share-candidate-list"] button'))
+      .find(row => row.textContent?.includes('Engineering'))!
+    await act(async () => teamRow.click())
+    const permBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Permission for selected recipients"]')!
+    await act(async () => permBtn.click())
+    const collabOpt = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-share-menu="true"] [role="menuitemradio"]'))
+      .find(item => item.textContent?.includes('Can collaborate'))!
+    await act(async () => collabOpt.click())
+    expect(document.body.textContent).toContain('They can read past and future messages and reply.')
+    mocks.saveTeamAgentAccess.mockResolvedValueOnce({ pair: 'whole_team', pair_access: { default: 'type' } })
+    await act(async () => button('Share').click())
+    expect(mocks.saveTeamAgentAccess).toHaveBeenLastCalledWith(
+      { project: 'proj', connection: undefined },
+      'agent-rel',
+      [{ target: 'team', level: 'collaborate' }],
+    )
+    expect(mocks.saveTeamAgentRule).not.toHaveBeenCalled()
   })
 
-  it('shows a timed view-only grant and ends only that chat session', async () => {
+  it('shows a legacy timed view-only grant and ends only that chat session (#9007)', async () => {
     const button = await openUnified(true)
-    const footer = document.querySelector('[aria-label="Effective access & why"]')!
-    expect(footer.textContent).toContain('View only: Maya')
-    expect(footer.textContent).toContain('m left')
+    expect(document.querySelector('[data-testid="share-access-row-person:peer-1"]')?.textContent).toContain('Can view')
+    const legacyBanner = document.querySelector('[data-testid="legacy-share-timer"]')!
+    expect(legacyBanner.textContent).toContain('m left')
+    expect(legacyBanner.textContent).not.toContain('+30m')
+    mocks.saveTeamAgentRule.mockResolvedValueOnce({ share: false, pair: 'only_me' })
     await act(async () => button('End session').click())
-    expect(mocks.teamRequest.mock.calls.at(-1)?.[3]).toEqual({ agent_key: 'agent-rel', pair_timer: 'end' })
+    expect(mocks.saveTeamAgentRule).toHaveBeenLastCalledWith(
+      { project: 'proj', connection: undefined },
+      { agent_key: 'agent-rel', pair_timer: 'end' },
+    )
   })
 
   it('keeps the existing Team panel unchanged when card.ask.places is absent', async () => {
