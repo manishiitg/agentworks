@@ -830,8 +830,9 @@ func isDashboardPublicRequest(r *http.Request) bool {
 	return r.Method == http.MethodGet && r.URL.RawPath == "" && dashboardPublicPath.MatchString(r.URL.Path)
 }
 
-// The agent's 128-bit base64url code is 22 characters (dashboard_public_link.go), with its three runtime files.
-var dashboardPublicPath = regexp.MustCompile(`^/p/[A-Za-z0-9_-]{22}(/(report-preview\.js|dashboard-react\.js|dashboard\.css))?$`)
+// The agent's 128-bit base64url code is 22 characters (dashboard_public_link.go), or "s" plus 22 for a public Artifact
+// share (artifact_grant.go), with its runtime files, its update check (version) and its cover picture (image).
+var dashboardPublicPath = regexp.MustCompile(`^/p/s?[A-Za-z0-9_-]{22}(/(report-preview\.js|dashboard-react\.js|dashboard\.css|version|image))?$`)
 
 // gatewayLogPath keeps a public link's code out of the request log: anyone holding it can open the page.
 func gatewayLogPath(r *http.Request) string {
