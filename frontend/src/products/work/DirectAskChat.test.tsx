@@ -26,6 +26,9 @@ vi.mock('../../stores/useChatStore', () => ({
 vi.mock('../../stores/useAuthStore', () => ({
   useAuthStore: (select: any) => select({ user: { id: 'viewer', username: 'priya' } }),
 }))
+vi.mock('../../stores/useConnectedWorkStore', () => ({
+  useConnectedWorkStore: (select: any) => select({ connections: [{ id: 'srv-1', user: { id: 'srv-viewer' } }] }),
+}))
 vi.mock('../../stores/useCapabilitiesStore', () => ({
   useCapabilitiesStore: (select: any) => select({ capabilities: { voice: { available: false } } }),
 }))
@@ -74,6 +77,7 @@ import {
   formatRemainingCountdown,
   pairExpiresAtOf,
 } from './unifiedShareReceiver'
+import { ORG_SHARED_PIN_PROJECT, resolveSharedPinScope, useSharedAgentPinsStore } from './sharedAgentPins'
 
 const textbox = () => host.querySelector('textarea')
 const type = async (value: string) =>
@@ -101,6 +105,8 @@ const baseAgent: DirectAskAgent = {
 afterEach(async () => {
   await act(async () => root.render(null))
   closeTerminalConversation()
+  useSharedAgentPinsStore.getState().reset()
+  window.localStorage.clear()
   vi.clearAllMocks()
   mocks.team = { view: undefined, target: { project: 'crew' }, error: '' }
   mocks.askViaOwn.mockReturnValue(true)
@@ -308,6 +314,38 @@ describe('DirectAskChat (#8903 §4.3)', () => {
     expect(host.querySelector('[data-testid="direct-ask-header"]')?.textContent).toContain('Ask')
     await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Back to chat"]')!.click() })
     expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('wires Pin / Unpin directly to useSharedAgentPins for both Team and Org scopes', async () => {
+    openAskAgent('crew', { project: 'crew' }, baseAgent)
+    const sel = shownTerminalConversation(useTerminalConversationSelection.getState().selection, 'crew', 'local')!
+
+    // Team pin via DirectAskHeader writes under (viewer, local, crew).
+    await act(async () => root.render(<DirectAskHeader selection={sel} close={vi.fn()} />))
+    const teamScope = resolveSharedPinScope({ viewer: 'viewer', server: 'local', project: 'crew' })
+    const headerPinBtn = host.querySelector<HTMLButtonElement>('[data-testid="direct-ask-pin"]')!
+    expect(headerPinBtn.textContent).toContain('Pin')
+    expect(headerPinBtn.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => { headerPinBtn.click() })
+    expect(useSharedAgentPinsStore.getState().isPinned(teamScope, 'agent-1')).toBe(true)
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="direct-ask-pin"]')!.textContent).toContain('Unpin')
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="direct-ask-pin"]')!.click() })
+    expect(useSharedAgentPinsStore.getState().isPinned(teamScope, 'agent-1')).toBe(false)
+
+    // Org pin via standalone DirectAskChat writes under (srv-viewer, srv-1, 'org').
+    await act(async () =>
+      root.render(
+        <DirectAskChat
+          target={{ project: 'remote-proj', connection: 'srv-1' }}
+          agent={{ ...baseAgent, id: 'org-bot-1', address: 'agent:org/bot-1', source: 'org', projectId: 'remote-proj', connection: 'srv-1' }}
+        />,
+      ),
+    )
+    const orgScope = resolveSharedPinScope({ viewer: 'srv-viewer', server: 'srv-1', project: ORG_SHARED_PIN_PROJECT })
+    const orgPinBtn = host.querySelector<HTMLButtonElement>('[data-testid="direct-ask-pin"]')!
+    await act(async () => { orgPinBtn.click() })
+    expect(useSharedAgentPinsStore.getState().isPinned(orgScope, 'org-bot-1')).toBe(true)
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="direct-ask-pin"]')!.getAttribute('aria-pressed')).toBe('true')
   })
 })
 
