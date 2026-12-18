@@ -476,7 +476,7 @@ it('ActiveSlackWatchList renders Gmail, Linear, and Notion chat watchers and mul
   expect(onClose).toHaveBeenCalledTimes(3)
 })
 
-it('ActiveSlackWatchList offers 1-click Fix with agent on failing watchers and Edit on custom watchers (#7061)', async () => {
+it('ActiveSlackWatchList offers 1-click Fix with AI on failing watchers and Update with AI on custom watchers (#7061)', async () => {
   const onSendWatchPrompt = vi.fn()
   const onClose = vi.fn()
   const failing: ConditionTrigger[] = [
