@@ -22,17 +22,17 @@ import (
 const externalCrewTeamSyncTool = "crew_team_sync"
 
 func externalCrewTeamSyncDefinition(add func(string, string, bool, bool, map[string]any, ...string)) {
-	add(externalCrewTeamSyncTool, "A project Team: search (crew_id=\"all\" searches across all your Teams in one call; optional person name/id, query, regex, since, until) is the fastest read-only way to answer what a teammate worked on, whether they updated something, or to catch up across all your Teams: in one server call it returns live status/PRs, matching team/digests lines, and matching or post-digest turns across admitted Team agents (never reads Private chats). overview (period day or week) says what the Team is doing and got done: who and which agent is working now, chats, decisions and tokens used, also per person. To catch someone up, use search (crew_id=\"all\" for all your Teams, person for one person). fork_from (agent_key=teammate agent ID) copies a shared Mac agent whose chat is not private from its validated saved source to your own connected Mac, with its owner's guidance (follow it); private chats refuse, source unchanged and no logins/files copied. fork_send (agent_key, person=user_id) sends a copy of your own agent's whole conversation to a teammate in this project, with their acceptance; the request is approval. The copy is a new Only-me agent and yours stays unchanged. No files, memory, skills or logins move. forks lists pending copies; fork_accept, fork_decline and fork_cancel use fork_id. way lists how the Team works (the apps and secrets it shares, and the apps each person signs in to themselves); way_add (item app or secret, id) is \"Add to Team\" for one of your own: an app or secret with no login or an API key is copied to the Team once and you keep yours, an app with a personal sign-in is never copied (each person signs in themselves), a secret's value is never shown; way_remove takes one off; every Team member may. agents lists its agents as the Team tab shows them (what each uses, its person's \"When others ask\" rule, whether teammates can ask it); agent_rule (agent_key, pair, people, share and/or when_others_ask) sets them for one of your own agents only: pair is who works in its chat with you (only_me, the default; chosen with people; or whole_team), who read and type in it; share=true lets the whole Team and their agents ask it without seeing the chat. directory lists the people who can be added; people lists the project's one People list as the People card shows it (the owner, co-owners on an online project, Members, Teams in it, and who is still invited); with person (or team_id) and level it changes one person or Team and first returns a box (what happens, what stays): show it and call again with confirm=true. Everyone in the project adds and removes Members; only the owner makes someone a co-owner or a Member again. To give someone only the dashboards, use the dashboard's own Share (Specific people). dashboards (kind) lists what this project publishes, the same list and lines as the Share page's Dashboards tab: dashboards, artifacts and motion, who can open each, and the owner's public link on a server project. settings (on, folders) chooses the complete shared-folder list, with at least one folder, the same as the Team tab. Include existing folders to keep them. Only the project's owner turns the Team on or off or removes a folder; joined members may add folders. Open clashes in a project Team's shared folder (two people changed the same lines of a file) and how to resolve them. clashes lists each with both versions: current (the file now) and other (the other person's, kept in history), as text for text files up to 2 MiB. resolve (path, clash_id) keeps current, puts the other back (keep=other), or saves merged text (content) as a new revision every copy downloads, and closes the clash. invites lists the Teams you are in and your open invites; accept or decline (crew_id) answers your own invite, the same as the website: accepting makes you a member. Asks: work_brief shows my_tasks (asks sent to you that you have not finished) and waiting_on_your_person (requests waiting on you). Needs-you cards: work_answer (need, button, optional helper) answers a card the Team panel shows for you, the same as clicking its button (Ask my agent hands it to one of your agents); your own agents ask by sending to target=person:<name> with buttons. Track work and decisions in the project's own issue tracker (GitHub, Jira or files)."+companyTeamsToolHelp()+crewChecklistToolHelp, true, false, withTeamSelectionProps(withCompanyTeamCatchUpProps(crewChecklistProperties(map[string]any{
-		"crew_id":     externalString("Project ID from workspace action=list, from team_invites for accept and decline, or \"all\" with action=search to search across all your Teams in one call. Not needed for invites."),
-		"action":      map[string]any{"type": "string", "enum": append([]any{"search", "overview", "digest", "online_schedules", "work_brief", "work_answer", "setup_targets", "setup_apply", "setup_skip", "context", "context_save", "context_propose", "context_remove", "catch_up_get", "catch_up_save_prompt", "catch_up_mark_seen", "setup_kit", "setup_plugins", "setup_plugin_dismiss", "setup_hint_dismiss", "setup_list", "setup_get", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "onboarding", "onboarding_save", "onboarding_bundle", "onboarding_bundle_publish", "native_sync_manifest", "fork_from", "fork_send", "forks", "fork_accept", "fork_decline", "fork_cancel", "clashes", "resolve", "agents", "agent_rule", "directory", "people", "settings", "dashboards", "invites", "accept", "decline", "way", "way_add", "way_remove"}, companyTeamsToolActionsAny()...)},
-		"first_task":  map[string]any{"type": "string", "maxLength": crewOnboardingTaskMax, "description": "onboarding_save: the newcomer's first task, one sentence."},
-		"featured":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "onboarding_save: agent IDs to introduce, from onboarding candidates. A recommendation only; it changes no access."},
-		"query":       map[string]any{"type": "string", "maxLength": 200, "description": "search: optional keyword or regex (2-200 chars) to match across Team digests and admitted chats; omit to browse recent work."},
-		"regex":       map[string]any{"type": "boolean", "description": "search: true to treat query as a case-insensitive regular expression."},
-		"since":       externalString("search: time window start (e.g. 24h, 7d, today [start of caller local calendar day, DST-aware], 2026-12-01, or RFC3339). Defaults to 24h when browsing without query, 7d when searching with query."),
-		"until":       externalString("search: optional time window end (date, age, today, or RFC3339)."),
-		"network":     externalString("search with crew_id=\"all\" on Mac: optional company name when connected to several servers."),
-		"digest_op":   map[string]any{"type": "string", "enum": []any{"status", "run", "cancel"}, "description": "Read past Team digests (status), run once, or cancel. For recurring personal updates use Catch up and Repeat."},
+	add(externalCrewTeamSyncTool, "A project Team: search (crew_id=\"all\" searches across all your Teams in one call; optional person name/id, query, regex, since, until) is the fastest read-only way to answer what a teammate worked on, whether they updated something, or to catch up across all your Teams: in one server call it returns live status/PRs, matching team/digests lines, and matching or post-digest turns across admitted Team agents (never reads Private chats). overview (period day or week) says what the Team is doing and got done: who and which agent is working now, chats, decisions and tokens used, also per person. To catch someone up, use search (crew_id=\"all\" for all your Teams, person for one person). fork_from (agent_key=teammate agent ID) copies a shared Mac agent whose chat is not private from its validated saved source to your own connected Mac, with its owner's guidance (follow it); private chats refuse, source unchanged and no logins/files copied. fork_send (agent_key, person=user_id) sends a copy of your own agent's whole conversation to a teammate in this project, with their acceptance; the request is approval. The copy is a new Only-me agent and yours stays unchanged. No files, memory, skills or logins move. forks lists pending copies; fork_accept, fork_decline and fork_cancel use fork_id. way lists how the Team works (the apps and secrets it shares, and the apps each person signs in to themselves); way_add (item app or secret, id) is \"Add to Team\" for one of your own: an app or secret with no login or an API key is copied to the Team once and you keep yours, an app with a personal sign-in is never copied (each person signs in themselves), a secret's value is never shown; way_remove takes one off; every Team member may. agents lists its agents as the Team tab shows them (what each uses, its person's \"When others ask\" rule, whether teammates can ask it); agent_rule sets access for one of your own agents. Prefer access_changes when available. share=true grants Ask to the entire Team, never one person. Do not fall back to a wider grant. directory lists the people who can be added; people lists the project's one People list as the People card shows it (the owner, co-owners on an online project, Members, Teams in it, and who is still invited); with person (or team_id) and level it changes one person or Team and first returns a box (what happens, what stays): show it and call again with confirm=true. Everyone in the project adds and removes Members; only the owner makes someone a co-owner or a Member again. To give someone only the dashboards, use the dashboard's own Share (Specific people). dashboards (kind) lists what this project publishes, the same list and lines as the Share page's Dashboards tab: dashboards, artifacts and motion, who can open each, and the owner's public link on a server project. settings (on, folders) chooses the complete shared-folder list, with at least one folder, the same as the Team tab. Include existing folders to keep them. Only the project's owner turns the Team on or off or removes a folder; joined members may add folders. Open clashes in a project Team's shared folder (two people changed the same lines of a file) and how to resolve them. clashes lists each with both versions: current (the file now) and other (the other person's, kept in history), as text for text files up to 2 MiB. resolve (path, clash_id) keeps current, puts the other back (keep=other), or saves merged text (content) as a new revision every copy downloads, and closes the clash. invites lists the Teams you are in and your open invites; accept or decline (crew_id) answers your own invite, the same as the website: accepting makes you a member. Asks: work_brief shows my_tasks (asks sent to you that you have not finished) and waiting_on_your_person (requests waiting on you). Needs-you cards: work_answer (need, button, optional helper) answers a card the Team panel shows for you, the same as clicking its button (Ask my agent hands it to one of your agents); your own agents ask by sending to target=person:<name> with buttons. Track work and decisions in the project's own issue tracker (GitHub, Jira or files)."+companyTeamsToolHelp()+crewChecklistToolHelp, true, false, withExternalAgentAccess(withTeamSelectionProps(withCompanyTeamCatchUpProps(crewChecklistProperties(map[string]any{
+		"crew_id":    externalString("Project ID from workspace action=list, from team_invites for accept and decline, or \"all\" with action=search to search across all your Teams in one call. Not needed for invites."),
+		"action":     map[string]any{"type": "string", "enum": append([]any{"search", "overview", "digest", "online_schedules", "work_brief", "work_answer", "setup_targets", "setup_apply", "setup_skip", "context", "context_save", "context_propose", "context_remove", "catch_up_get", "catch_up_save_prompt", "catch_up_mark_seen", "setup_kit", "setup_plugins", "setup_plugin_dismiss", "setup_hint_dismiss", "setup_list", "setup_get", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "onboarding", "onboarding_save", "onboarding_bundle", "onboarding_bundle_publish", "native_sync_manifest", "fork_from", "fork_send", "forks", "fork_accept", "fork_decline", "fork_cancel", "clashes", "resolve", "agents", "agent_rule", "directory", "people", "settings", "dashboards", "invites", "accept", "decline", "way", "way_add", "way_remove"}, companyTeamsToolActionsAny()...)},
+		"first_task": map[string]any{"type": "string", "maxLength": crewOnboardingTaskMax, "description": "onboarding_save: the newcomer's first task, one sentence."},
+		"featured":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "onboarding_save: agent IDs to introduce, from onboarding candidates. A recommendation only; it changes no access."},
+		"query":      map[string]any{"type": "string", "maxLength": 200, "description": "search: optional keyword or regex (2-200 chars) to match across Team digests and admitted chats; omit to browse recent work."},
+		"regex":      map[string]any{"type": "boolean", "description": "search: true to treat query as a case-insensitive regular expression."},
+		"since":      externalString("search: time window start (e.g. 24h, 7d, today [start of caller local calendar day, DST-aware], 2026-12-01, or RFC3339). Defaults to 24h when browsing without query, 7d when searching with query."),
+		"until":      externalString("search: optional time window end (date, age, today, or RFC3339)."),
+		"network":    externalString("search with crew_id=\"all\" on Mac: optional company name when connected to several servers."),
+		"digest_op":  map[string]any{"type": "string", "enum": []any{"status", "run", "cancel"}, "description": "Read past Team digests (status), run once, or cancel. For recurring personal updates use Catch up and Repeat."},
 
 		"timezone": externalString("search and online schedules: IANA timezone, for example Asia/Kolkata (default UTC)."),
 
@@ -71,7 +71,46 @@ func externalCrewTeamSyncDefinition(add func(string, string, bool, bool, map[str
 		"note":             map[string]any{"type": "string", "maxLength": crewAgentForkNoteMaxRunes, "description": "fork_send: optional first note shown to the teammate when they open the fork (required when note_only is true)."},
 		"note_only":        map[string]any{"type": "boolean", "description": "fork_send: true starts a fresh paired chat for the teammate with only your note, skipping this chat's history."},
 		"helper":           externalString("work_answer with Ask my agent: which of your agents handles it (id or name)."),
-	}, true))), "action")
+	}, true)))), "action")
+}
+
+// Advertise only fields understood by the shared agent-rule path. In particular,
+// a mixed-version client must never retry a named grant as Team-wide sharing.
+func externalAgentAccessEnabled() bool {
+	return unifiedShareEnabled() && slices.Contains(crewTerminalRuleKeys, "access_changes")
+}
+
+func withExternalAgentAccess(props map[string]any) map[string]any {
+	if externalAgentAccessEnabled() {
+		props["access_changes"] = crewAccessChangesToolSchema()
+	}
+	return props
+}
+
+func externalAgentRuleArgs(args map[string]any, enabled bool) (map[string]any, bool) {
+	in := map[string]any{"agent_key": externalArg(args, "agent_key")}
+	// Do not strip a narrowing field and forward just the broader legacy rule.
+	for _, key := range []string{"ask_people", "pair_access", "org_shared", "org_ask_teams", "org_ask_people", "pair_timer"} {
+		if _, supplied := args[key]; supplied {
+			return nil, false
+		}
+	}
+	changes, scoped := args["access_changes"]
+	if scoped {
+		if !enabled || changes == nil {
+			return nil, false
+		}
+		in["access_changes"] = changes
+	}
+	for _, key := range []string{"pair", "share", "people", "when_others_ask", "purpose"} {
+		if value, ok := args[key]; ok {
+			if scoped {
+				return nil, false
+			}
+			in[key] = value
+		}
+	}
+	return in, true
 }
 
 func (api *StreamingAPI) externalCrewTeamSyncCall(w http.ResponseWriter, r *http.Request, args map[string]any) {
@@ -422,11 +461,11 @@ func (api *StreamingAPI) externalCrewTeamSyncCall(w http.ResponseWriter, r *http
 		api.handleCrewTeamDashboardsTab(w, mux.SetURLVars(req.WithContext(context.WithValue(r.Context(), UserContextKey, claims)), map[string]string{"project": project}))
 		return
 	case "agent_rule":
-		in := map[string]any{"agent_key": externalArg(args, "agent_key")}
-		for _, key := range []string{"pair", "share", "people", "when_others_ask", "purpose"} {
-			if value, ok := args[key]; ok {
-				in[key] = value
-			}
+		in, valid := externalAgentRuleArgs(args, externalAgentAccessEnabled())
+		if !valid {
+			log.Printf("[CREW_TEAM] event=agent_rule_refused reason=invalid_access_patch")
+			externalError(w, http.StatusBadRequest, "invalid_access_patch", "Send access_changes alone to a server that supports recipient sharing.")
+			return
 		}
 		body, _ := json.Marshal(in)
 		req := httptest.NewRequest(http.MethodPost, "/api/crew-teams/"+url.PathEscape(project)+"/agent-rule", bytes.NewReader(body))
