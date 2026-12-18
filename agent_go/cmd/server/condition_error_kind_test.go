@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 	"github.com/slack-go/slack"
@@ -36,5 +37,39 @@ func TestWatcherErrorReconnectOnlyForSignIn(t *testing.T) {
 	}
 	if watcherCheckSuperseded(slack.SlackErrorResponse{Err: "invalid_auth"}) {
 		t.Fatal("a real sign-in failure must stay a failure")
+	}
+}
+
+// Owner, 18 Dec: five failed checks in a row (a short DNS drop) switched ongoing watchers off for good. A failing
+// watcher now stays on and waits longer between timed checks; Run now always checks.
+func TestWatcherFailureBackoffKeepsTrying(t *testing.T) {
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	job := func(failures int, ago time.Duration) productScheduleJob {
+		var j productScheduleJob
+		j.State.ConsecutiveFailures = failures
+		j.State.LastAttemptAt = now.Add(-ago).Format(time.RFC3339)
+		return j
+	}
+	cases := []struct {
+		failures int
+		ago      time.Duration
+		source   string
+		skip     bool
+	}{
+		{1, 30 * time.Second, "cron", false}, // one failure: normal cadence
+		{3, 2 * time.Minute, "cron", true},   // 4 min wait not over
+		{3, 4 * time.Minute, "cron", false},  // due again
+		{12, 20 * time.Minute, "cron", true}, // capped wait, still waiting
+		{12, 30 * time.Minute, "cron", false},
+		{12, time.Minute, "manual", false}, // Run now always checks
+	}
+	for _, tc := range cases {
+		wait, skip := watcherFailureBackoff(job(tc.failures, tc.ago), tc.source, now)
+		if skip != tc.skip {
+			t.Fatalf("failures=%d ago=%s source=%s: skip=%t want %t (wait %s)", tc.failures, tc.ago, tc.source, skip, tc.skip, wait)
+		}
+		if wait > watcherBackoffMax {
+			t.Fatalf("failures=%d: wait %s over the cap", tc.failures, wait)
+		}
 	}
 }
