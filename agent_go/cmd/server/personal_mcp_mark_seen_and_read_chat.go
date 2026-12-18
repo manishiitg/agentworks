@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -56,7 +57,28 @@ var (
 	personalMCPReceipts   = map[string]personalMCPSeenReceipt{}
 	personalMCPCursorsMu  sync.Mutex
 	personalMCPCursors    = map[string]personalMCPReadCursor{}
+
+	personalMCPBareSecretPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----`),
+		regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b`),
+		regexp.MustCompile(`\bxox[bpas]-[A-Za-z0-9-]{10,}\b`),
+		regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
+	}
 )
+
+// personalMCPScrubSecrets runs standard redaction.Text and additionally scrubs bare
+// provider tokens (GitHub PATs, Slack tokens, AWS key IDs, PEM private keys) that may
+// appear inline in chat text without a KEY=value prefix.
+func personalMCPScrubSecrets(s string) string {
+	if s == "" {
+		return ""
+	}
+	out := redaction.Text(s)
+	for _, re := range personalMCPBareSecretPatterns {
+		out = re.ReplaceAllString(out, "[REDACTED]")
+	}
+	return out
+}
 
 func personalMCPNewOpaqueToken(prefix string) string {
 	var raw [16]byte
@@ -512,8 +534,8 @@ func (api *StreamingAPI) personalMCPReadChat(ctx context.Context, claims *UserCl
 			Turn:  entry.num,
 			At:    at,
 			From:  from,
-			Asked: redaction.Text(entry.turn.asked),
-			Reply: redaction.Text(entry.turn.reply),
+			Asked: personalMCPScrubSecrets(entry.turn.asked),
+			Reply: personalMCPScrubSecrets(entry.turn.reply),
 			Tools: toolsStr,
 		})
 	}
