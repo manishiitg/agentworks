@@ -10,7 +10,7 @@ import (
 // Knowledge Bases (Brain) across Project, Team, and Organization layers.
 const brainSkillContent = `# Brain (GitHub-backed Knowledge Bases)
 
-Brain ("Knowledge Base") stores durable team and company knowledge in normal **GitHub repositories**, mirrored locally in a shared cache (` + "`~/.agentworks/brain-repos/<owner>__<repo>/repo/`" + ` on Mac, never inside a project folder) with automatic 60-second sync, SQLite FTS5 full-text search, and optional vector embeddings. **GitHub repository permissions are the sole ACL** — AgentWorks never maintains separate folder ACLs.
+Brain ("Knowledge Base") stores durable team and company knowledge in normal **GitHub repositories**, mirrored locally in a shared cache (` + "`~/.agentworks/brain-repos/<owner>__<repo>/repo/`" + ` on Mac, never inside a project folder) with automatic 60-second sync and SQLite FTS5 full-text search. **GitHub repository permissions are the sole ACL** — AgentWorks never maintains separate folder ACLs.
 
 ## Three layers & how overlaps work
 
@@ -27,10 +27,10 @@ Knowledge Bases attach at three layers and merge automatically into every chat:
 
 ## Tools
 
-- **Set up / inspect / sync (Project):** ` + "`brain_repos`" + ` with ` + "`action=list`" + ` (shows effective repos across all 3 layers, clone paths, sync time, and FTS5/embedding index status), ` + "`action=add repo=\"owner/repo\"`" + `, ` + "`action=remove repo=\"owner/repo\"`" + `, ` + "`action=sync repo=\"owner/repo\"`" + `.
+- **Set up / inspect / sync (Project):** ` + "`brain_repos`" + ` with ` + "`action=list`" + ` (shows effective repos across all 3 layers, clone paths, sync time, and FTS5 index status), ` + "`action=add repo=\"owner/repo\"`" + `, ` + "`action=remove repo=\"owner/repo\"`" + `, ` + "`action=sync repo=\"owner/repo\"`" + `.
 - **Set up (Team):** ` + "`team_sync action=context`" + ` (to get ` + "`version`" + ` and ` + "`brain_repos`" + `), then ` + "`team_sync action=context_save context_version=<v> team_brain_repo=\"owner/repo\"`" + ` (pass ` + "`\"\"`" + ` to clear).
 - **Set up (Organization, admins only):** ` + "`brain`" + ` with ` + "`action=company_brain_list|company_brain_targets|company_brain_add|company_brain_set_access|company_brain_remove`" + ` (standalone ` + "`company_brain`" + ` uses ` + "`action=list|list_targets|add|set_access|remove`" + `).
-- **Read & search (native-first):** Read, list, and grep files **directly on the local mirror path** listed under Knowledge Bases in ` + "`## Connected here`" + ` using your native tools (` + "`Read`" + `, ` + "`Glob`" + `, ` + "`Grep`" + `/` + "`rg`" + `, ` + "`ls`" + `) — mirrors are granted read-only on both Mac and Online Projects and refreshed automatically in the background (60s cooldown). Use ` + "`brain_search`" + ` as a secondary option when you want ranked FTS5 + semantic embedding results across larger repos. Always cite ` + "`repo`" + `, ` + "`source`" + `, and ` + "`path`" + `.
+- **Read & search (native-first):** Read, list, and grep files **directly on the local mirror path** listed under Knowledge Bases in ` + "`## Connected here`" + ` using your native tools (` + "`Read`" + `, ` + "`Glob`" + `, ` + "`Grep`" + `/` + "`rg`" + `, ` + "`ls`" + `) — mirrors are granted read-only on both Mac and Online Projects and refreshed automatically in the background (60s cooldown). Use ` + "`brain_search`" + ` as a secondary option when you want ranked FTS5 full-text results across larger repos. Always cite ` + "`repo`" + `, ` + "`source`" + `, and ` + "`path`" + `.
 
 ## Default Knowledge Base repository structure
 

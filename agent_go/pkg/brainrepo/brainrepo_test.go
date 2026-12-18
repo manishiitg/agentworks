@@ -2,14 +2,11 @@ package brainrepo
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,10 +14,10 @@ import (
 
 func TestNormalizeRepoSlug(t *testing.T) {
 	valid := map[string]string{
-		"example-org/docs":                     "example-org/docs",
-		"https://github.com/example-org/docs":  "example-org/docs",
+		"example-org/docs":                        "example-org/docs",
+		"https://github.com/example-org/docs":     "example-org/docs",
 		"https://github.com/example-org/docs.git": "example-org/docs",
-		"git@github.com:example-org/docs.git":  "example-org/docs",
+		"git@github.com:example-org/docs.git":     "example-org/docs",
 	}
 	for in, want := range valid {
 		got, err := NormalizeRepoSlug(in)
@@ -33,26 +30,6 @@ func TestNormalizeRepoSlug(t *testing.T) {
 			t.Fatalf("NormalizeRepoSlug(%q) expected error, got nil", bad)
 		}
 	}
-}
-
-type fakeEmbedder struct{}
-
-func (f fakeEmbedder) Model() string { return "test:fake-v1" }
-
-func (f fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
-	out := make([][]float32, len(texts))
-	for i, txt := range texts {
-		lower := strings.ToLower(txt)
-		vec := []float32{0.01, 0.01, 0.01}
-		if strings.Contains(lower, "session expiry") || strings.Contains(lower, "login timeout") {
-			vec[0] = 1.0
-		}
-		if strings.Contains(lower, "billing") || strings.Contains(lower, "invoice") {
-			vec[1] = 1.0
-		}
-		out[i] = vec
-	}
-	return out, nil
 }
 
 func runTestGit(t *testing.T, dir string, args ...string) {
@@ -70,7 +47,7 @@ func runTestGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func TestMirrorSyncIncrementalIndexAndHybridSearch(t *testing.T) {
+func TestMirrorSyncIncrementalIndexAndFTSSearch(t *testing.T) {
 	tmp := t.TempDir()
 	originDir := filepath.Join(tmp, "origin")
 	if err := os.MkdirAll(originDir, 0o755); err != nil {
@@ -89,7 +66,7 @@ func TestMirrorSyncIncrementalIndexAndHybridSearch(t *testing.T) {
 	runTestGit(t, originDir, "add", ".")
 	runTestGit(t, originDir, "commit", "-m", "initial docs")
 
-	mgr := NewManager(filepath.Join(tmp, "mirrors"), fakeEmbedder{})
+	mgr := NewManager(filepath.Join(tmp, "mirrors"))
 	mgr.RemoteURLOverride = func(string) string { return originDir }
 
 	ctx := context.Background()
@@ -97,20 +74,20 @@ func TestMirrorSyncIncrementalIndexAndHybridSearch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("initial Sync failed: %v", err)
 	}
-	if !st.Synced || st.HeadSHA == "" {
-		t.Fatalf("expected synced status with SHA, got %+v", st)
+	if !st.Synced || st.HeadSHA == "" || st.FTSDocCount != 3 {
+		t.Fatalf("expected synced status with SHA and 3 docs, got %+v", st)
 	}
 	if want := "Architecture decisions, runbooks, and service guides for the platform."; st.ReadmeSummary != want {
 		t.Fatalf("ReadmeSummary = %q, want %q", st.ReadmeSummary, want)
 	}
 
-	// Semantic search ("login timeout") should find auth.md ("Session expiry") via fakeEmbedder.
-	hits, err := mgr.Search(ctx, []string{"example-org/handbook"}, "", "login timeout", 5)
+	// FTS5 search ("session expiry") should find auth.md with mode "fts".
+	hits, err := mgr.Search(ctx, []string{"example-org/handbook"}, "", "session expiry", 5)
 	if err != nil {
 		t.Fatalf("Search failed: %v", err)
 	}
-	if len(hits) == 0 || hits[0].Path != "auth.md" {
-		t.Fatalf("expected auth.md as top semantic hit, got %+v", hits)
+	if len(hits) == 0 || hits[0].Path != "auth.md" || hits[0].Mode != "fts" {
+		t.Fatalf("expected auth.md FTS hit, got %+v", hits)
 	}
 
 	// Delete old.md and add billing.md, then force sync to verify incremental update + deletion.
@@ -189,123 +166,5 @@ func TestAccessCheckerPermissionsAndCache(t *testing.T) {
 	resBob := checker.Check(ctx, "bob", "tok-bob", "example-org/private-docs")
 	if resBob.Pull || resBob.Reason != "github_404" {
 		t.Fatalf("expected bob github_404, got %+v", resBob)
-	}
-}
-
-type flakyBatchEmbedder struct {
-	mu          sync.Mutex
-	failSubstr  string
-	failOnce    bool
-	failed      bool
-	batchSizes  []int
-	totalCalls  int
-}
-
-func (e *flakyBatchEmbedder) Model() string { return "test:batch-v1" }
-
-func (e *flakyBatchEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.totalCalls++
-	e.batchSizes = append(e.batchSizes, len(texts))
-	if e.failOnce && !e.failed && e.failSubstr != "" {
-		for _, txt := range texts {
-			if strings.Contains(txt, e.failSubstr) {
-				e.failed = true
-				return nil, errors.New("simulated cpu timeout")
-			}
-		}
-	}
-	out := make([][]float32, len(texts))
-	for i := range texts {
-		out[i] = []float32{0.5, 0.5, 0.5}
-	}
-	return out, nil
-}
-
-func TestEmbedBatchingAndSameSHABackfill(t *testing.T) {
-	tmp := t.TempDir()
-	originDir := filepath.Join(tmp, "origin")
-	if err := os.MkdirAll(originDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runTestGit(t, originDir, "init")
-
-	// Create one small doc and one large multi-chunk doc (> embedBatchSize chunks).
-	if err := os.WriteFile(filepath.Join(originDir, "small.md"), []byte("# Small\n\nShort guide.\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var large strings.Builder
-	large.WriteString("# Large Architecture Guide\n\n")
-	for i := 0; i < 12; i++ {
-		large.WriteString("BACKFILL_MARKER ")
-		large.WriteString(strings.Repeat("Detailed technical paragraph covering distributed scheduling and storage guarantees. ", 18))
-		large.WriteString("\n\n")
-	}
-	if err := os.WriteFile(filepath.Join(originDir, "large.md"), []byte(large.String()), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runTestGit(t, originDir, "add", ".")
-	runTestGit(t, originDir, "commit", "-m", "initial docs")
-
-	emb := &flakyBatchEmbedder{failSubstr: "BACKFILL_MARKER", failOnce: true}
-	mgr := NewManager(filepath.Join(tmp, "mirrors"), emb)
-	mgr.RemoteURLOverride = func(string) string { return originDir }
-	ctx := context.Background()
-
-	// 1. Initial sync: small.md embeds, large.md fails once.
-	st1, err := mgr.Sync(ctx, "example-org/docs", "", true)
-	if err != nil {
-		t.Fatalf("first Sync failed: %v", err)
-	}
-	if st1.FTSDocCount != 2 {
-		t.Fatalf("first Sync FTSDocCount = %d, want 2", st1.FTSDocCount)
-	}
-	if st1.EmbeddingChunkCount != 1 {
-		t.Fatalf("first Sync EmbeddingChunkCount = %d, want 1 (only small.md)", st1.EmbeddingChunkCount)
-	}
-
-	// 2. Second sync at the SAME HEAD SHA must backfill large.md in <= embedBatchSize batches without re-embedding small.md.
-	emb.mu.Lock()
-	callsAfterFirst := emb.totalCalls
-	emb.batchSizes = nil
-	emb.mu.Unlock()
-
-	st2, err := mgr.Sync(ctx, "example-org/docs", "", true)
-	if err != nil {
-		t.Fatalf("second Sync (backfill) failed: %v", err)
-	}
-	if st2.HeadSHA != st1.HeadSHA {
-		t.Fatalf("expected same HEAD SHA during backfill")
-	}
-	if st2.EmbeddingChunkCount <= st1.EmbeddingChunkCount+embedBatchSize {
-		t.Fatalf("expected multi-chunk backfill on large.md, got EmbeddingChunkCount=%d", st2.EmbeddingChunkCount)
-	}
-	emb.mu.Lock()
-	backfillBatches := append([]int(nil), emb.batchSizes...)
-	callsAfterSecond := emb.totalCalls
-	emb.mu.Unlock()
-	if callsAfterSecond <= callsAfterFirst {
-		t.Fatalf("expected backfill Embed calls, got %d -> %d", callsAfterFirst, callsAfterSecond)
-	}
-	for _, sz := range backfillBatches {
-		if sz > embedBatchSize {
-			t.Fatalf("batch size %d exceeded embedBatchSize %d", sz, embedBatchSize)
-		}
-	}
-
-	// 3. Third sync at the SAME HEAD SHA must skip cleanly with zero Embed calls.
-	st3, err := mgr.Sync(ctx, "example-org/docs", "", true)
-	if err != nil {
-		t.Fatalf("third Sync failed: %v", err)
-	}
-	if st3.EmbeddingChunkCount != st2.EmbeddingChunkCount {
-		t.Fatalf("third Sync EmbeddingChunkCount = %d, want %d", st3.EmbeddingChunkCount, st2.EmbeddingChunkCount)
-	}
-	emb.mu.Lock()
-	callsAfterThird := emb.totalCalls
-	emb.mu.Unlock()
-	if callsAfterThird != callsAfterSecond {
-		t.Fatalf("expected 0 Embed calls once fully backfilled, got %d -> %d", callsAfterSecond, callsAfterThird)
 	}
 }

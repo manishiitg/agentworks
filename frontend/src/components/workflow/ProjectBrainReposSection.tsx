@@ -261,7 +261,7 @@ export function ProjectBrainReposSection({ workspacePath, projectId, disabled = 
       </div>
 
       <p className="text-muted-foreground">
-        GitHub repositories mirrored locally with FTS5 and optional embedding search. Organization and Team repos are inherited automatically; every agent in this project shares them.
+        GitHub repositories mirrored locally with FTS5 full-text search. Organization and Team repos are inherited automatically; every agent in this project shares them.
       </p>
 
       {notice && (

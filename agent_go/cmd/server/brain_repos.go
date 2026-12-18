@@ -254,9 +254,6 @@ func teamBrainUIItems(ctx context.Context, person, teamBrainRepo string) []brain
 			LastSyncedAt:        st.LastSyncedAt,
 			Synced:              st.Synced,
 			FTSDocCount:         st.FTSDocCount,
-			EmbeddingChunkCount: st.EmbeddingChunkCount,
-			EmbeddingModel:      st.EmbeddingModel,
-			EmbeddingConfigured: st.EmbeddingConfigured,
 			GitHubURL:           "https://github.com/" + st.Repo,
 			Source:           eff.Source,
 			Sources:          eff.Sources,
@@ -320,7 +317,7 @@ func brainRepoManager() (*brainrepo.Manager, error) {
 	defer brainRepoInstance.Unlock()
 	if brainRepoInstance.manager == nil || brainRepoInstance.baseDir != dir {
 		brainRepoInstance.baseDir = dir
-		brainRepoInstance.manager = brainrepo.NewManager(dir, brainrepo.AutoEmbedderFromEnv())
+		brainRepoInstance.manager = brainrepo.NewManager(dir)
 	}
 	return brainRepoInstance.manager, nil
 }
@@ -575,7 +572,7 @@ func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string
 			"action": map[string]interface{}{
 				"type":        "string",
 				"enum":        []string{"list", "add", "remove", "sync"},
-				"description": "list: show effective Knowledge Base repos (Organization, Team, Project) with local clone paths and FTS5/embedding index status; add: attach a GitHub repo (owner/repo) to this project and sync it; remove: detach a project-level repo; sync: force-pull and re-index a repo now.",
+				"description": "list: show effective Knowledge Base repos (Organization, Team, Project) with local clone paths and FTS5 index status; add: attach a GitHub repo (owner/repo) to this project and sync it; remove: detach a project-level repo; sync: force-pull and re-index a repo now.",
 			},
 			"repo": map[string]interface{}{
 				"type":        "string",
@@ -625,9 +622,6 @@ func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string
 					LastSyncedAt:        st.LastSyncedAt,
 					Synced:              st.Synced,
 					FTSDocCount:         st.FTSDocCount,
-					EmbeddingChunkCount: st.EmbeddingChunkCount,
-					EmbeddingModel:      st.EmbeddingModel,
-					EmbeddingConfigured: st.EmbeddingConfigured,
 					GitHubURL:           "https://github.com/" + st.Repo,
 					Source:              eff.Source,
 					Sources:             eff.Sources,
@@ -749,7 +743,7 @@ func createBrainRepoTools(userID, workspace string) ([]llmtypes.Tool, map[string
 		Type: "function",
 		Function: &llmtypes.FunctionDefinition{
 			Name:        toolBrainSearch,
-			Description: "Search attached GitHub Knowledge Base repositories using hybrid full-text (FTS5) and semantic embedding search. Returns ranked file paths (including local mirror paths you can read directly or search with rg) and snippets.",
+			Description: "Search attached GitHub Knowledge Base repositories using SQLite FTS5 full-text search. Returns ranked file paths (including local mirror paths you can read directly or search with rg) and snippets.",
 			Parameters:  params,
 		},
 	}
@@ -840,7 +834,7 @@ func connectedBrainReposPromptLine(ctx context.Context, person, workspacePath st
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("- **Knowledge Bases** (GitHub-backed local mirrors, synced automatically in the background — inspect and search files directly on the local path with your native Read/Glob/Grep/`rg`/`ls` tools first; use `brain_search` as a secondary option for ranked/semantic search, and propose edits via `git`/GitHub PRs):")
+	b.WriteString("- **Knowledge Bases** (GitHub-backed local mirrors, synced automatically in the background — inspect and search files directly on the local path with your native Read/Glob/Grep/`rg`/`ls` tools first; use `brain_search` as a secondary option for ranked FTS5 search, and propose edits via `git`/GitHub PRs):")
 	for _, eff := range repos {
 		st, err := mgr.Status(eff.Repo)
 		if err != nil {
@@ -872,12 +866,9 @@ type brainRepoUIItem struct {
 	ReadmeSummary    string                 `json:"readme_summary,omitempty"`
 	HeadSHA             string                 `json:"head_sha,omitempty"`
 	LastSyncedAt        string                 `json:"last_synced_at,omitempty"`
-	Synced              bool                   `json:"synced"`
-	FTSDocCount         int                    `json:"fts_doc_count,omitempty"`
-	EmbeddingChunkCount int                    `json:"embedding_chunk_count,omitempty"`
-	EmbeddingModel      string                 `json:"embedding_model,omitempty"`
-	EmbeddingConfigured bool                   `json:"embedding_configured"`
-	GitHubURL           string                 `json:"github_url"`
+	Synced           bool                   `json:"synced"`
+	FTSDocCount      int                    `json:"fts_doc_count,omitempty"`
+	GitHubURL        string                 `json:"github_url"`
 	Source           string                 `json:"source,omitempty"`
 	Sources          []string               `json:"sources,omitempty"`
 	Audience         string                 `json:"audience,omitempty"`
@@ -930,9 +921,6 @@ func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request
 				LastSyncedAt:        st.LastSyncedAt,
 				Synced:              st.Synced,
 				FTSDocCount:         st.FTSDocCount,
-				EmbeddingChunkCount: st.EmbeddingChunkCount,
-				EmbeddingModel:      st.EmbeddingModel,
-				EmbeddingConfigured: st.EmbeddingConfigured,
 				GitHubURL:           "https://github.com/" + st.Repo,
 				Source:              eff.Source,
 				Sources:             eff.Sources,
@@ -1145,7 +1133,7 @@ func externalBrainReposDefinition(add func(string, string, bool, bool, map[strin
 		"action": map[string]any{
 			"type":        "string",
 			"enum":        []any{"list", "add", "remove", "sync"},
-			"description": "list: show effective repos across Organization/Team/Project with clone paths and FTS5/embedding index status; add: attach owner/repo to this project and sync; remove: detach a project-level repo; sync: force-pull and re-index now.",
+			"description": "list: show effective repos across Organization/Team/Project with clone paths and FTS5 index status; add: attach owner/repo to this project and sync; remove: detach a project-level repo; sync: force-pull and re-index now.",
 		},
 		"repo": externalString("GitHub repository (owner/repo or https://github.com/owner/repo). Required for add, remove, and sync."),
 	}, "crew_id", "action")
@@ -1211,9 +1199,6 @@ func (api *StreamingAPI) externalBrainReposCall(w http.ResponseWriter, r *http.R
 				LastSyncedAt:        st.LastSyncedAt,
 				Synced:              st.Synced,
 				FTSDocCount:         st.FTSDocCount,
-				EmbeddingChunkCount: st.EmbeddingChunkCount,
-				EmbeddingModel:      st.EmbeddingModel,
-				EmbeddingConfigured: st.EmbeddingConfigured,
 				GitHubURL:           "https://github.com/" + st.Repo,
 				Source:              eff.Source,
 				Sources:             eff.Sources,
@@ -1311,7 +1296,7 @@ func (api *StreamingAPI) externalBrainReposCall(w http.ResponseWriter, r *http.R
 
 // externalBrainSearchDefinition registers brain_search in the external MCP / CLI bridge catalog.
 func externalBrainSearchDefinition(add func(string, string, bool, bool, map[string]any, ...string)) {
-	add(toolBrainSearch, "Search attached GitHub Knowledge Base repositories (Organization, Team, Project) using hybrid full-text (FTS5) and semantic embedding search. Returns ranked file paths (including local mirror paths you can read directly or search with rg) and snippets.", false, false, map[string]any{
+	add(toolBrainSearch, "Search attached GitHub Knowledge Base repositories (Organization, Team, Project) using SQLite FTS5 full-text search. Returns ranked file paths (including local mirror paths you can read directly or search with rg) and snippets.", false, false, map[string]any{
 		"crew_id": externalString("Project ID."),
 		"query":   externalString("Search query (keywords or natural-language question)."),
 		"repo":    externalString("Optional owner/repo filter to restrict search to one attached Knowledge Base repo."),
