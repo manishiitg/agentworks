@@ -52,7 +52,8 @@ func TestCrewRelayStreamSettlesOnTurnEndAndMacDisconnect(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 
-	owner, project, conv := "owner-settle", "proj-settle", "conv-settle-1"
+	owner, project, conv := "owner-settle", "11111111-1111-4111-8111-111111111111", "conv-settle-1"
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner-settle","username":"owner","role":"member","products":["work"]}]}`)
 	t.Cleanup(func() {
 		crewRelayStreams.forget(owner, project)
 		crewRelaySubmissions.clearProject(owner, project)
@@ -164,6 +165,9 @@ func TestCrewRelayStreamSettlesOnTurnEndAndMacDisconnect(t *testing.T) {
 	}
 
 	// 5. Reconnecting SSE stream while Mac is off emits snapshot with session_status=inactive (and cache replay emits status=inactive).
+	if err := saveRemoteRoute(remoteControlRoute{ID: project, OwnerID: owner, Title: "Mac Project"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: crewProfileID, Folder: project, OwnerID: owner, ProjectID: project}); err != nil {
 		t.Fatal(err)
 	}
@@ -182,6 +186,9 @@ func TestCrewRelayStreamSettlesOnTurnEndAndMacDisconnect(t *testing.T) {
 	select {
 	case <-rec.flushed:
 		cancel()
+	case <-done:
+		cancel()
+		t.Fatalf("serveCrewMacEvents exited before flushing Mac-off snapshot: status=%d body=%s", rec.Code, rec.Body.String())
 	case <-time.After(2 * time.Second):
 		cancel()
 		t.Fatal("serveCrewMacEvents never flushed Mac-off snapshot")
@@ -203,7 +210,7 @@ func TestCrewRelayOwnerTabsCacheAndPrivateOnlineSiblingIsolation(t *testing.T) {
 		{"id":"member","username":"priya","role":"member","products":["work"]}
 	]}`)
 
-	macProj := "mac-relay-proj"
+	macProj := "22222222-2222-4222-8222-222222222222"
 	onlineMineProj := "online-mine-proj"
 	clearOwners := func() { crewOwners.mu.Lock(); crewOwners.entries = map[string]crewOwnerEntry{}; crewOwners.mu.Unlock() }
 	clearOwners()
@@ -213,6 +220,9 @@ func TestCrewRelayOwnerTabsCacheAndPrivateOnlineSiblingIsolation(t *testing.T) {
 		clearOwners()
 	})
 
+	if err := saveRemoteRoute(remoteControlRoute{ID: macProj, OwnerID: "owner", Title: "Relay Team"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := defaultProjectOwners().Register(projectOwnerRecord{
 		Product: crewProfileID, Folder: macProj, OwnerID: "owner", ProjectID: macProj, Users: []string{"member"},
 	}); err != nil {
@@ -223,8 +233,13 @@ func TestCrewRelayOwnerTabsCacheAndPrivateOnlineSiblingIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	macManifest := `{"schema_version":1,"product":"work","id":"` + macProj + `","title":"Relay Team"}`
+	onlineManifest := `{"schema_version":1,"product":"work","id":"` + onlineMineProj + `","title":"Relay Team · Just me"}`
 	env.mock.mu.Lock()
-	env.mock.files["Crew/"+onlineMineProj+"/product.json"] = `{"schema_version":1,"product":"work","id":"` + onlineMineProj + `","title":"Relay Team · Just me"}`
+	env.mock.files["Crew/"+macProj+"/product.json"] = macManifest
+	env.mock.files["_users/owner/Crew/"+macProj+"/product.json"] = macManifest
+	env.mock.files["Crew/"+onlineMineProj+"/product.json"] = onlineManifest
+	env.mock.files["_users/owner/Crew/"+onlineMineProj+"/product.json"] = onlineManifest
 	env.mock.mu.Unlock()
 	if err := crewroot.WriteSync(macProj, crewroot.SyncBinding{
 		Side: "server", Editing: "local", Mode: "relay", PairID: "pair-owner", PeerProjectID: "mac-local-proj",
