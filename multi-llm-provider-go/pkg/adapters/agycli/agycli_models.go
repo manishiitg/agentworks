@@ -21,8 +21,8 @@ type knownAgyModel struct {
 	base string
 }
 
-// The agy slugs listed by Antigravity's `agy models` (2026-12-12): Google
-// Gemini 4 / Orchestrator, Anthropic Claude 5.5, and legacy Gemini 3.8 Flash.
+// The agy slugs listed by Antigravity's `agy models` (2026-12-18): Google
+// Gemini 4 / Helium / Orchestrator, Anthropic Claude 5.5, and legacy Gemini 3.8 Flash.
 // Live `agy models` remains authoritative per account when available; this
 // catalog backs manifest/fallback views and pricing/context metadata.
 var knownAgyCLIModels = []knownAgyModel{
@@ -30,6 +30,10 @@ var knownAgyCLIModels = []knownAgyModel{
 	{id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)", base: vertex.ModelGemini4Neon},
 	{id: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)", base: vertex.ModelGemini4Neon},
 	{id: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)", base: vertex.ModelGemini4Neon},
+	{id: "gemini-helium-xhigh", name: "Gemini Helium (Extra High)", base: vertex.ModelGeminiHelium},
+	{id: "gemini-helium-high", name: "Gemini Helium (High)", base: vertex.ModelGeminiHelium},
+	{id: "gemini-helium-medium", name: "Gemini Helium (Medium)", base: vertex.ModelGeminiHelium},
+	{id: "gemini-helium-low", name: "Gemini Helium (Low)", base: vertex.ModelGeminiHelium},
 	{id: "gemini-4-hydrogen-xhigh", name: "Gemini 4 Hydrogen (Extra High)", base: vertex.ModelGemini4Hydrogen},
 	{id: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)", base: vertex.ModelGemini4Hydrogen},
 	{id: "gemini-4-hydrogen-medium", name: "Gemini 4 Hydrogen (Medium)", base: vertex.ModelGemini4Hydrogen},
