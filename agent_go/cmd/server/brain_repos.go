@@ -816,7 +816,7 @@ func createBrainRepoTools(userID, sessionID, workspace string, workflowMode bool
 		Type: "function",
 		Function: &llmtypes.FunctionDefinition{
 			Name:        toolBrainSearch,
-			Description: "Search attached GitHub Knowledge Base repositories using SQLite FTS5 full-text search. Returns ranked file paths (including local mirror paths you can read directly or search with rg) and snippets. Personal Brain repositories are included only in strictly private chats.",
+			Description: "Search attached GitHub Knowledge Base repositories using SQLite FTS5 full-text search. Returns ranked file paths (including local mirror paths you can read directly or search with rg) and snippets. Cite matches as [Title](#brain/owner/repo/relative/path) (repo-relative path segments URL-encoded) in answers. Personal Brain repositories are included only in strictly private chats; never use personal excerpts in shared replies, shared chat history, or Team proposals.",
 			Parameters:  params,
 		},
 	}
@@ -965,6 +965,11 @@ func (api *StreamingAPI) handleBrainRepos(w http.ResponseWriter, r *http.Request
 	claims := GetUserFromContext(r.Context())
 	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
 		externalError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Sign in required.")
+		return
+	}
+	if ok, reason := brainViewerPanelClaimsAllowed(r, claims); !ok {
+		log.Printf("[BRAIN_REPO] event=viewer_panel_refused surface=http method=%s person=%s reason=%s", r.Method, logUsernameForUserID(claims.UserID), reason)
+		externalError(w, http.StatusForbidden, "FORBIDDEN", "Brain panel endpoints require a signed-in viewer session; agents must use brain_repos or brain_search tools.")
 		return
 	}
 	person := claims.UserID
@@ -1175,6 +1180,11 @@ func (api *StreamingAPI) handleBrainReposSearch(w http.ResponseWriter, r *http.R
 	claims := GetUserFromContext(r.Context())
 	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
 		externalError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Sign in required.")
+		return
+	}
+	if ok, reason := brainViewerPanelClaimsAllowed(r, claims); !ok {
+		log.Printf("[BRAIN_REPO] event=viewer_panel_refused surface=http method=POST_SEARCH person=%s reason=%s", logUsernameForUserID(claims.UserID), reason)
+		externalError(w, http.StatusForbidden, "FORBIDDEN", "Brain panel search requires a signed-in viewer session; agents must use brain_search.")
 		return
 	}
 	var req struct {
@@ -1440,7 +1450,7 @@ func (api *StreamingAPI) externalBrainReposCall(w http.ResponseWriter, r *http.R
 
 // externalBrainSearchDefinition registers brain_search in the external MCP / CLI bridge catalog.
 func externalBrainSearchDefinition(add func(string, string, bool, bool, map[string]any, ...string)) {
-	add(toolBrainSearch, "Search attached GitHub Knowledge Base repositories (Organization, Team, Project) using SQLite FTS5 full-text search. Returns ranked file paths (including local mirror paths you can read directly or search with rg) and snippets.", false, false, map[string]any{
+	add(toolBrainSearch, "Search attached GitHub Knowledge Base repositories (Organization, Team, Project) using SQLite FTS5 full-text search. Returns ranked file paths (including local mirror paths you can read directly or search with rg) and snippets. Cite matches as [Title](#brain/owner/repo/relative/path) (repo-relative path segments URL-encoded) in answers; never use personal excerpts in shared replies or Team proposals.", false, false, map[string]any{
 		"crew_id": externalString("Project ID."),
 		"query":   externalString("Search query (keywords or natural-language question)."),
 		"repo":    externalString("Optional owner/repo filter to restrict search to one attached Knowledge Base repo."),
