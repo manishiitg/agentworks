@@ -2,7 +2,7 @@
 name: panel-dashboard
 description: "Build and share Apps, Artifacts, callable functions, publishing, and backups."
 metadata:
-  version: 2.3.3
+  version: 2.3.4
   panel-tools:
     work:
     - functions
@@ -26,7 +26,7 @@ Build and share project apps, offer functions, answer an incoming function call,
 
 ## Choose the destination
 
-For “build an app” or “make a sales dashboard”, use the `dashboard` tool for a project App. A dashboard is one kind of app. For motion, create an app with playback. Keep explicit source-code work in the requested repository. For service setup, direct administrators to Company → Connections.
+App or Artifact? Ask one question: does the page need live project data or actions (tables, SQL, functions, workflows that keep it current)? Yes → an App, used again and again. No → an Artifact: a finished page handed to someone (report, proposal, mockup, explainer, self-contained demo), shared one page at a time. A report of this week's numbers written once is an Artifact; numbers that update by themselves are an App. For “build an app” or “make a sales dashboard”, use the `dashboard` tool for a project App. A dashboard is one kind of app. For motion, create an app with playback. Keep explicit source-code work in the requested repository. For service setup, direct administrators to Company → Connections.
 
 Saving updates the current app, not a copy on another server. Treat “share this app with my Team/company and send the URL” as one request. Find the exact app, put it online if needed, check access there and return the verified link. For just a URL, use `dashboard action=link` without changing access; identify Mac-only links. For audience choices and public links read `panel-access` → `references/sharing/SKILL.md`.
 
