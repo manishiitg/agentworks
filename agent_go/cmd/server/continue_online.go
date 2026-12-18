@@ -111,11 +111,12 @@ type continueOnlinePlan struct {
 	Setup       []continueOnlineFile `json:"setup"`
 	Skipped     []string             `json:"skipped"`
 	// FilesVia is how work files move with Online Agents v1: "github" (pushed branches) or "none".
-	FilesVia string   `json:"files_via,omitempty"`
-	loose    []string // v1: files the chat wrote outside any Git folder; they go into one new private repository
-	apps     []string // v1: the agent's own apps (appsUsedByAgent); they move with it after the handoff
-	Problem  string   `json:"problem,omitempty"`
-	Ready    bool     `json:"ready"`
+	FilesVia     string   `json:"files_via,omitempty"`
+	loose        []string // v1: files the chat wrote outside any Git folder; they go into one new private repository
+	apps         []string // v1: the agent's own apps (appsUsedByAgent); they move with it after the handoff
+	workersMoved int      // v1: workers started online under the new main chat (moveWorkers)
+	Problem      string   `json:"problem,omitempty"`
+	Ready        bool     `json:"ready"`
 	// The online project's GITHUB_TOKEN: whether the person may add it (owner or co-owner), else who to ask.
 	CanAddKey bool   `json:"can_add_key,omitempty"`
 	OwnerName string `json:"owner_name,omitempty"`
@@ -1325,6 +1326,8 @@ type continuationInput struct {
 	Branches     []continueOnlineMetaRepo  `json:"branches"`
 	Message      string                    `json:"message"`
 	History      []llmtypes.MessageContent `json:"history"`
+	// ForkedFrom: v1 worker move — the online main chat this new chat works under (checked by continuedWorkerParent).
+	ForkedFrom string `json:"forked_from,omitempty"`
 }
 
 // handleContinueFromMac is POST /crew-teams/{team}/continue-from-mac on the server. Without chat_id it opens the
@@ -1512,6 +1515,17 @@ func (api *StreamingAPI) startContinuedChat(w http.ResponseWriter, r *http.Reque
 				crewTeamWakeSoon()
 			} else {
 				log.Printf("[CONTINUE_ONLINE] event=card_copy_failed project=%s chat=%s reason=identity_save", project, chatID)
+			}
+		}
+		if in.ForkedFrom != "" {
+			if parent, ok := continuedWorkerParent(doc, project, in.ForkedFrom); ok {
+				if _, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, claims.UserID, crewProfileID, key, chatContextChange{ForkedFrom: &parent}, claims.UserID); err != nil {
+					logOnlineAgent("worker_placed", "project", project, "agent", chatID, "outcome", "failed", "reason", "save_failed")
+				} else {
+					logOnlineAgent("worker_placed", "project", project, "agent", chatID, "parent", parent, "outcome", "placed")
+				}
+			} else {
+				logOnlineAgent("worker_placed", "project", project, "agent", chatID, "outcome", "refused", "reason", "parent_not_own_chat")
 			}
 		}
 		needsPurpose := strings.TrimSpace(identity.Purpose) == ""

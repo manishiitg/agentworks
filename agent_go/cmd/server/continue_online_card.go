@@ -940,6 +940,10 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	done := &continueOnlineDone{Project: plan.ProjectID, ProjectName: plan.ProjectName, Agent: reply.Name, ChatID: reply.ChatID, Reply: reply.Reply, StillWorking: reply.StillWorking, Address: reply.Address}
 	if !plan.Machine {
 		markContinuedOnlineSibling(ctx, userID, plan.sourceKey, reply)
+		if featureflags.On("online_agents_v1") && reply.TurnState != "failed" {
+			moved, workerProblems := api.moveWorkers(ctx, userID, conn, plan, reply.ChatID, metaBranches)
+			update(func() { plan.workersMoved, plan.Skipped = moved, append(plan.Skipped, workerProblems...) })
+		}
 	}
 	text := "Online agent started"
 	if plan.Machine {
