@@ -26,12 +26,15 @@ When the user runs `/brain` or asks to set up Knowledge Bases:
 2. **Help pick single vs. multiple Knowledge Bases:**
    - **Start with 1 repo** when a project or team shares one coherent domain (most teams start with 1 Team repo).
    - **Attach multiple repos** when audiences or lifecycles differ — e.g. `company/handbook` at **Organization** scope + `team/eng-brain` at **Team** scope + `project/specs` or `partner/api-docs` at **Project** scope. Multiple repos can be attached at Project and Organization layers without duplicating content; `effectiveBrainRepos` deduplicates automatically.
-3. **Existing repo vs. new private repo:** Offer to attach an existing GitHub repo (`owner/repo`) OR create a new private repo pre-seeded with the default structure below (always confirm the GitHub org/owner and visibility before creating).
-4. **Wire project agents automatically:** Every existing agent in the project automatically inherits attached repos via `## Connected here` — no separate Brain tab/agent needed. Optionally add a concise 2–3 line rule to `PROJECT_INSTRUCTIONS.md` stating which repo holds project decisions and to propose updates as GitHub PRs after showing a draft.
+3. **Existing repo vs. new private repo (optional folder structure):** Offer to attach an existing GitHub repo (`owner/repo`) OR create a new private repo pre-seeded with the recommended structure below. Always frame the folder structure as a **recommended optional starting layout** — users can rename, simplify, or use any folder layout they prefer. Always confirm the GitHub org/owner and visibility before creating a repo.
+4. **Shared instructions line (`PROJECT_INSTRUCTIONS.md` / `TEAM_INSTRUCTIONS.md`):** Every existing agent automatically sees attached repos in `## Connected here` (no separate Brain tab/agent needed). Best practice is to add a short shared block in `PROJECT_INSTRUCTIONS.md` (or `TEAM_INSTRUCTIONS.md` for a Team repo) stating **how and when** agents should read and update Brain, and **which repository to use for what** when multiple repos are attached.
+5. **Weekly maintenance schedule + ad-hoc agent updates:** Best practice is to combine both:
+   - **Ongoing updates:** Agents proactively propose a short draft + GitHub PR whenever they settle a durable decision, incident fix, architecture change, or runbook.
+   - **Weekly check schedule:** Offer to create a weekly schedule (read `panel-automations` first, use `schedules`) that reviews recent commits/PRs/chats each week, checks the Brain for gaps or stale docs, and proposes a clean PR update.
 
-## Default repository structure
+## Optional recommended repository structure
 
-When initializing or organizing a Knowledge Base repository:
+A clean starting layout when initializing or organizing a Knowledge Base repository (optional — users can adapt or use any structure they want):
 - `README.md` — concise map of what this Knowledge Base covers (its opening lines are injected into agent prompts so agents know when to search it).
 - `decisions/` — one markdown file per decision (`YYYY-MM-DD-topic.md`: context, decision, rationale, status `active` / `superseded`).
 - `runbooks/` — step-by-step operational procedures, deploys, and debugging guides.
