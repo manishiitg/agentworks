@@ -71,7 +71,7 @@ func TestExternalBridgeRefusalReasonLogs(t *testing.T) {
 			},
 		},
 	)
-	msgStore.Expired = append(msgStore.Expired, agentExpiredConversation{
+	msgStore.Expired = append(msgStore.Expired, expiredAgentConversation{
 		ID:        "inbox-expired-old",
 		ExpiredAt: now.Add(-agentConversationIdleKeep - time.Hour),
 		Endpoints: [2]agentMessageEndpoint{
