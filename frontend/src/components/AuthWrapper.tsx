@@ -118,7 +118,7 @@ export function AuthWrapper({ children }: AuthWrapperProps) {
       }
 
       // Short dashboard link: /d/<code>, resolved after sign-in. The address stays /d/<code>: it is the share link.
-      const shortLink = /^\/d\/([2-9a-hj-km-np-z]{10})$/.exec(path);
+      const shortLink = /^\/d\/([2-9a-hj-km-np-z]{10}|s[A-Za-z0-9_-]{22})$/.exec(path);
       if (shortLink) {
         setDashboardCode(shortLink[1]);
         return;

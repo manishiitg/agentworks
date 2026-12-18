@@ -24,6 +24,8 @@ import (
 func TestDashboardMCPAuthoringAndTeamRead(t *testing.T) {
 	f := newExternalToolsFixture(t)
 	registry := withProjectOwnerRegistry(t)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true,"products":["work","agentworks"]},{"id":"reader","username":"reader","can_create":false,"products":["agentworks"]},{"id":"readonly-owner","username":"readonly-owner","role":"member","products":["agentworks"]},{"id":"outsider","username":"outsider","can_create":true,"products":["agentworks"]}]}`)
+
 	t.Setenv("AGENTWORKS_MCP_BUILDER_ENABLED", "true")
 	t.Setenv("PUBLIC_URL", "https://example.com")
 	owner := &UserClaims{UserID: "owner", Username: "owner", AccessToken: &accesstokens.Token{ID: "dashboard-writer", Scopes: []string{"dashboards:read", "workflows:read", "files:read", "runs:execute", "builder:chat", "crews:write"}, WorkflowIDs: []string{"invoices"}, AllCrews: true}}
@@ -44,6 +46,9 @@ func TestDashboardMCPAuthoringAndTeamRead(t *testing.T) {
 	}
 	spec := callRemoteTool(t, ctx, cli, externalMCPToolSpec, map[string]any{"names": []any{"dashboard", "share"}})
 	requireRemoteSuccess(t, spec, "dashboard schemas")
+	if shares := call("share", map[string]any{"action": "artifact", "mode": "list"}); shares["shares"] == nil {
+		t.Fatal("missing Artifact share inventory")
+	}
 	for _, retired := range []string{"create_dashboard", "get_dashboard_catalog", "get_report_link", "share_dashboard"} {
 		result := callRemoteTool(t, ctx, cli, externalMCPToolCall, map[string]any{"name": retired, "arguments": map[string]any{}})
 		requireRemoteError(t, result, "retired dashboard entry point", "unknown_tool")

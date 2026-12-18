@@ -209,7 +209,7 @@ func logCrewSetupLockRefusal(root, userID, op string) {
 var crewSetupLockedExternalTools = map[string]bool{
 	"install_skill": true, "import_skill": true, "uninstall_skill": true, "set_skill_place": true, "import_native_skill": true,
 	"attach_work_folder": true, "detach_work_folder": true,
-	"update_crew": true, "share_dashboard": true,
+	"update_crew": true, "manage_artifact_share": true, "share_dashboard": true,
 	"manage_triggers": true, "manage_condition_triggers": true,
 	"crew_execution": true,
 }

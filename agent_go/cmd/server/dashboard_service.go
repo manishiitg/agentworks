@@ -438,6 +438,8 @@ func dashboardError(w http.ResponseWriter, err error) {
 func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request) {
 	var args struct {
 		appPublishOptions
+		ShareID               string            `json:"share_id"`
+		ShareVersion          int               `json:"share_version"`
 		CommentID             string            `json:"comment_id"`
 		Text                  string            `json:"text"`
 		ExportID              string            `json:"export_id"`
@@ -488,6 +490,10 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 			logDashboardShareRefusal(claims, dashboardTarget{Root: args.Workspace}, args.Access, "scope", dashboardFailure(403, "dashboard access and project authoring consent required"), nil)
 		}
 		externalError(w, 403, "insufficient_scope", "dashboard access or explicit dashboard consent required; preview and exports additionally require runs:execute")
+		return
+	}
+	if args.Action == "artifact_share" {
+		api.artifactShareCall(w, r, claims, args.Workspace, artifactGrantRequest{ID: args.ShareID, Version: args.ShareVersion, Page: args.ID, Mode: args.Mode, Revision: args.Revision, Access: args.Access, Emails: args.Emails})
 		return
 	}
 	if args.Action == "receive_app" {

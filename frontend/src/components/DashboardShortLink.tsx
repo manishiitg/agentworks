@@ -7,7 +7,7 @@ import { ReportPage } from '../pages/ReportPage'
 import { TeamArtifactCopy } from './TeamArtifactCopy'
 
 type Resolved = { root: string; document_path: string; mac_project?: string }
-type TeamCopy = { team_copy: true; title: string; shared_by?: string; html: string }
+type TeamCopy = { team_copy: true; snapshot?: boolean; title: string; shared_by?: string; html: string }
 
 /** Opens /d/<code>: asks the server which dashboard the code names (it answers
  * only for a signed-in person who can already open it), then shows it with the
@@ -68,7 +68,7 @@ export function DashboardShortLink({ code }: { code: string }) {
         </nav>
       )}
       {copy && <>
-        <h1 className="sr-only">{copy.title} · Shared with the Team{copy.shared_by && ` by ${copy.shared_by}`}</h1>
+        <h1 className="sr-only">{copy.title} · {copy.snapshot ? 'Shared Artifact' : 'Shared with the Team'}{copy.shared_by && ` by ${copy.shared_by}`}</h1>
         <TeamArtifactCopy code={code} html={copy.html} />
       </>}
       {copy ? null : failed

@@ -29,9 +29,19 @@ func (api *StreamingAPI) deleteDashboard(w http.ResponseWriter, r *http.Request,
 	stage = "definition_read"
 	check := req
 	check.Action = "get"
-	if _, err := dashboardWorkspaceRequest(r.Context(), check); err != nil {
+	current, err := dashboardWorkspaceRequest(r.Context(), check)
+	if err != nil {
 		dashboardError(w, err)
 		return
+	}
+	if IsLocalMode() && target.Kind == "crew" && current.Snapshot != nil && current.Snapshot.Artifact {
+		stage = "retire_artifact_links"
+		artifactGrantMu.Lock()
+		defer artifactGrantMu.Unlock()
+		if err := api.retireArtifactGrants(r.Context(), GetUserFromContext(r.Context()), target, req.ID); err != nil {
+			dashboardError(w, err)
+			return
+		}
 	}
 	dashboardPublicMu.Lock()
 	defer dashboardPublicMu.Unlock()

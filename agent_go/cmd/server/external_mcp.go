@@ -277,7 +277,7 @@ func externalMCPCallLogLine(name string, args map[string]any, result *mcp.CallTo
 // log context supplies the caller; these selectors do not claim admission.
 func externalMCPWorkspaceSelectors(tool string, args map[string]any) string {
 	switch tool {
-	case "workspace", "files", "share", "dashboard", "read_crew_file", "list_crew_files", "search_crew_files", "write_crew_file", "share_dashboard", "get_dashboard_share":
+	case "workspace", "files", "share", "dashboard", "read_crew_file", "list_crew_files", "search_crew_files", "write_crew_file", "manage_artifact_share", "share_dashboard", "get_dashboard_share":
 	default:
 		return ""
 	}

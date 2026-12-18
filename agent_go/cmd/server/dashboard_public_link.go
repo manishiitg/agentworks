@@ -418,6 +418,10 @@ func (api *StreamingAPI) handleDashboardPublicPage(w http.ResponseWriter, r *htt
 	dashboardPublicLimiter.fail(ip)
 	vars := mux.Vars(r)
 	code, name := vars["code"], vars["file"]
+	if name == "" && artifactShareCode.MatchString(code) {
+		serveArtifactGrant(w, r, code, true, false)
+		return
+	}
 	dir, err := dashboardPublicDir()
 	if err != nil || !validDashboardPublicCode(code) {
 		http.NotFound(w, r)
