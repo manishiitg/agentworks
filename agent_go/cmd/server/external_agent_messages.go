@@ -13,28 +13,36 @@ import (
 
 func (api *StreamingAPI) externalMessagePeerForCaller(ctx context.Context, claims *UserClaims, caller triggerLinkCaller, inboxID string, send bool) (peer agentMessageEndpoint, retErr error) {
 	check := "thread_identity"
+	reason := "inbox_not_found"
 	defer func() {
 		if send && retErr != nil {
-			log.Printf("[AGENT_REPLY] check=%s status=refused inbox=%s agent=%s", check, inboxID, caller.NamedAgentID)
+			log.Printf("[AGENT_REPLY] check=%s status=refused reason=%s inbox=%s agent=%s", check, reason, inboxID, caller.NamedAgentID)
 		}
 	}()
 	store, err := readAgentMessageSnapshot(ctx)
 	if err != nil {
+		reason = "store_error"
 		return agentMessageEndpoint{}, err
 	}
 	for _, conversation := range store.Conversations {
-		if conversation.ID != inboxID || !bridgeOrProductConversation(conversation) {
+		if conversation.ID != inboxID {
+			continue
+		}
+		if !bridgeOrProductConversation(conversation) {
+			reason = "not_bridge_conversation"
 			continue
 		}
 		for side, endpoint := range conversation.Endpoints {
 			if endpoint.External && messageEndpointMatches(endpoint, claims.UserID, caller) {
 				check = "contact_admission"
 				if err := recheckAgentConversationContact(ctx, conversation); err != nil {
+					reason = "contact_refused"
 					return agentMessageEndpoint{}, err
 				}
 				peer := conversation.Endpoints[1-side]
 				peer, err = publishedAgentAuthorizationPeer(ctx, peer)
 				if err != nil {
+					reason = "published_peer_refused"
 					return agentMessageEndpoint{}, err
 				}
 				peerClaims := claims
@@ -46,6 +54,7 @@ func (api *StreamingAPI) externalMessagePeerForCaller(ctx context.Context, claim
 				}
 				check = "peer_authorization"
 				if err := api.externalAuthorizeConversationPeer(ctx, peerClaims, conversation, side, send && peerClaims == claims); err != nil {
+					reason = "peer_refused"
 					return agentMessageEndpoint{}, err
 				}
 				if peerClaims != claims {
@@ -54,18 +63,31 @@ func (api *StreamingAPI) externalMessagePeerForCaller(ctx context.Context, claim
 				return peer, nil
 			}
 		}
+		reason = "caller_mismatch"
 	}
 	for _, conversation := range store.Expired {
-		if conversation.ID != inboxID || time.Since(conversation.ExpiredAt) > agentConversationIdleKeep {
+		if conversation.ID != inboxID {
+			continue
+		}
+		if time.Since(conversation.ExpiredAt) > agentConversationIdleKeep {
+			if reason == "inbox_not_found" {
+				reason = "inbox_expired"
+			}
 			continue
 		}
 		for side, endpoint := range conversation.Endpoints {
 			if endpoint.External && messageEndpointMatches(endpoint, claims.UserID, caller) {
 				if err := api.externalAuthorizeMessagePeer(ctx, claims, conversation.Endpoints[1-side], send); err != nil {
+					check = "peer_authorization"
+					reason = "peer_refused"
 					return agentMessageEndpoint{}, err
 				}
+				reason = "inbox_expired"
 				return agentMessageEndpoint{}, fmt.Errorf("%w: inbox was removed by retention or capacity cleanup; start a new conversation", errCommunicationExpired)
 			}
+		}
+		if reason == "inbox_not_found" {
+			reason = "caller_mismatch"
 		}
 	}
 	return agentMessageEndpoint{}, fmt.Errorf("conversation unavailable or access denied")
