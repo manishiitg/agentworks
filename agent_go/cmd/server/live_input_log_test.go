@@ -54,3 +54,24 @@ func TestNativeResumeUnavailableReason(t *testing.T) {
 		t.Fatalf("saved handle seed failed got %q, want runtime_seed_failed", got)
 	}
 }
+
+// PLAT-746-2041: the "runtime fingerprint is unavailable" line printed the raw read error and did not say whether the
+// record was missing or unreadable. It now logs one bounded reason.
+func TestRetainedLiveInputRuntimeMissingReason(t *testing.T) {
+	cases := []struct {
+		runtime *ChatHistoryAgentRuntime
+		found   bool
+		err     error
+		want    string
+	}{
+		{nil, false, errors.New("open /example/path: permission denied"), "read_failed"},
+		{nil, false, nil, "no_saved_runtime"},
+		{nil, true, nil, "empty_runtime"},
+		{&ChatHistoryAgentRuntime{}, true, nil, ""},
+	}
+	for _, tc := range cases {
+		if got := retainedLiveInputRuntimeMissingReason(tc.runtime, tc.found, tc.err); got != tc.want {
+			t.Fatalf("reason(found=%t err=%v) = %q, want %q", tc.found, tc.err, got, tc.want)
+		}
+	}
+}
