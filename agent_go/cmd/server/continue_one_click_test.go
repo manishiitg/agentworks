@@ -1,6 +1,9 @@
 package server
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // Online Agents v1 (#9057, owner 18 Dec 19:25): Run online is one click. A chat shared with the Team goes to the
 // Team's online project (created when it has none); a private chat, or one whose Team can't take it, goes to the
@@ -46,5 +49,41 @@ func TestRunOnlinePlacesByChatStatus(t *testing.T) {
 		if got := tabs.chatIsTeam(tab); got != want {
 			t.Fatalf("chatIsTeam(%s) = %t, want %t", tab, got, want)
 		}
+	}
+}
+
+// Owner 18 Dec 19:25: one click moves the chat's running schedules and Slack Watchers with no question. A paused
+// job stays on the Mac: after a first move the Mac copy is paused, so moving again never makes a second online job.
+func TestMoveSwitchesSchedulesInOneStep(t *testing.T) {
+	p := &continueOnlinePlan{}
+	running := p.option(transferSchedules, "timer", "daily", "Daily", "")
+	running.running = true
+	paused := p.option(transferSchedules, "timer", "moved-before", "Weekly", "")
+	watch := p.option("Slack Watchers", slackWatchKind, "w1", "Watch", "")
+	watch.running = true
+	key := p.option(transferSecrets, "key", "API", "API", "")
+	if n := p.moveRunningJobs(); n != 2 {
+		t.Fatalf("moveRunningJobs = %d, want 2", n)
+	}
+	if !p.wants("timer", "daily") || !p.wants(slackWatchKind, "w1") || paused.Selected || !key.Selected {
+		t.Fatalf("selection: daily=%t watch=%t paused=%t key=%t", running.Selected, watch.Selected, paused.Selected, key.Selected)
+	}
+
+	// Not ready: every job stays on the Mac and the card says so; nothing is staged online.
+	session := "one-click-schedules"
+	cardKey := continueOnlineCardKey("maker", session)
+	p.macProject, p.ProjectID, p.Status = "mac", "srv", "moved"
+	p.Done = &continueOnlineDone{ChatID: "new", SetupState: "missing"}
+	continueOnlineCards.Lock()
+	continueOnlineCards.plans[cardKey] = p
+	continueOnlineCards.Unlock()
+	defer func() {
+		continueOnlineCards.Lock()
+		delete(continueOnlineCards.plans, cardKey)
+		continueOnlineCards.Unlock()
+	}()
+	result := new(StreamingAPI).finishContinuationReview(context.Background(), "maker", session, "mac", "srv", "new")
+	if result["failed"] != 2 || result["slack_watchers_moved"] != 0 || p.timers["daily"] {
+		t.Fatalf("not ready result = %+v", result)
 	}
 }
