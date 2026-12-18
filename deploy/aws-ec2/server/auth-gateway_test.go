@@ -972,6 +972,16 @@ func TestDashboardPublicLinkReachesAgentWithoutIdentity(t *testing.T) {
 		if calls != 2 {
 			t.Fatalf("sso=%t: a runtime file did not reach the agent", sso)
 		}
+		// A public Artifact share's code is "s" plus 22; pages also have an update check and a cover picture (#8990).
+		for _, path := range []string{"/p/sAAAAAAAAAAAAAAAAAAAAAA", "/p/AAAAAAAAAAAAAAAAAAAAAA/version", "/p/sAAAAAAAAAAAAAAAAAAAAAA/image"} {
+			calls = 2
+			res = httptest.NewRecorder()
+			g.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
+			if calls != 3 {
+				t.Fatalf("sso=%t: %s did not reach the agent", sso, path)
+			}
+		}
+		calls = 2
 		for _, path := range []string{"/p/../x", "/p/%2e%2e/x", "/p/..%2fapi%2fhealth", "/p/short", "/p/AAAAAAAAAAAAAAAAAAAAAA/record.json", "/p/AAAAAAAAAAAAAAAAAAAAAA/", "/p/"} {
 			res = httptest.NewRecorder()
 			g.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
