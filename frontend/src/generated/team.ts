@@ -848,6 +848,7 @@ export interface TeamTabView {
   team: Team;
   team_panel?: TeamPanelView;
   trackers?: TeamTracker[];
+  unified_share?: boolean;
 }
 export interface TeamConfirm {
   button: string;
