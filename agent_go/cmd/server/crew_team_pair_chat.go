@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -138,8 +139,11 @@ func crewPairChatPrompt(senderName, message string) string {
 	return crewPairPromptWithAttachments(senderName, message, nil, "")
 }
 
-// crewPairOwnLine is the sender's own When <person> asks line on this agent, never the general rule.
+// crewPairOwnLine is the sender's own When <person> asks line on this agent, never the general rule (Online Agents v1).
 func crewPairOwnLine(a crewTeamRegisteredAgent, sender string) string {
+	if !featureflags.On("online_agents_v1") {
+		return "" // live pairing carries no limits (29 Nov, #4863) until the flag reaches everyone
+	}
 	return strings.TrimSpace(a.Rule.WhenAsks[strings.TrimSpace(sender)])
 }
 
@@ -233,6 +237,9 @@ type crewPairAdmitted struct {
 	ownerName  string
 	senderID   string
 	senderName string
+	// outsider: a company member outside the Team chosen on this agent's Pairing list (Online Agents v1). They see only
+	// this agent: no other projects or agents in the # picker, and no project or agent tags on send.
+	outsider bool
 }
 
 func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitted, int, string, string) {
@@ -246,7 +253,7 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 	}
 	t, err := readCrewTeam(project)
 	var a crewTeamRegisteredAgent
-	var ok bool
+	var ok, outsider bool
 	if err == nil && t.On && t.member(caller) {
 		a, ok = t.Agents[agentID]
 		if !ok || a.ID == "" {
@@ -255,7 +262,7 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 	} else if st, sa, _, found := crewServerPairAgent(r.Context(), project, caller, agentID); found {
 		t, a, ok = st, sa, true
 	} else if ca, found := t.Agents[agentID]; err == nil && found && crewPairChosenOutsider(t, t.withProjectRecord(ca), caller) {
-		a, ok = ca, true
+		a, ok, outsider = ca, true, true
 		logOnlineAgent("pair_admitted", "project", project, "agent", ca.ID, "viewer", teamLogID(caller), "scope", "chosen_outside_team")
 	} else {
 		return crewPairAdmitted{}, http.StatusForbidden, "team_forbidden", "This Team is not available to you."
@@ -298,7 +305,7 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 	}
 	logOnChange("team_send|"+project+"|"+a.ID+"|"+caller, "[CREW_TEAM] event=team_send project=%s agent=%s sender=%s audience=%s outcome=allowed", project, a.ID, logUsernameForUserID(caller), shared.audience())
 	senderName := firstNonEmptyTrimmed(crewPersonShortName(caller), claims.Username, caller)
-	return crewPairAdmitted{team: t, agent: a, ownerID: owner, ownerName: ownerName, senderID: caller, senderName: senderName}, 0, "", ""
+	return crewPairAdmitted{team: t, agent: a, ownerID: owner, ownerName: ownerName, senderID: caller, senderName: senderName, outsider: outsider}, 0, "", ""
 }
 
 func crewPairMacSocket(t crewTeam, project, ownerID string) *crewMacSocket {

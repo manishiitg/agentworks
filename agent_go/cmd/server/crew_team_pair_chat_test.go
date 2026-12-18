@@ -693,6 +693,16 @@ func TestPairingAdmitsChosenCompanyMemberOutsideTeam(t *testing.T) {
 	if ok, why := projectAgentTypeAccess(team, "pair-out", "agent-a", "outsider"); !ok {
 		t.Fatalf("type access for chosen outsider: %s", why)
 	}
+	// Review Focus 1 (final review): the outsider sees only this agent. Tagging another project or agent is refused
+	// before the owner's reach is checked; a Team member is not marked outside.
+	out, _, _, _ := admitCrewPairChat(reqAs("outsider"), "pair-out", "agent-a")
+	rec := httptest.NewRecorder()
+	if _, _, ok := (&StreamingAPI{}).crewPairRefsFromRequest(rec, reqAs("outsider"), "pair-out", out, nil, []agentContextRef{{Target: "agent:owner/other"}}, ""); ok || rec.Code != 403 || !strings.Contains(rec.Body.String(), "not_in_scope") {
+		t.Fatalf("outsider tagging another agent: ok=%t status=%d body=%s, want 403 not_in_scope", ok, rec.Code, rec.Body.String())
+	}
+	if mate, status, _, _ := admitCrewPairChat(reqAs("priya"), "pair-out", "agent-a"); status != 0 || mate.outsider {
+		t.Fatalf("Team member admitted as outsider=%t status=%d", mate.outsider, status)
+	}
 
 	// Taken off the list while a message waited: the start-time check refuses it.
 	a.People = []string{"priya"}
@@ -720,6 +730,12 @@ func TestPairingAdmitsChosenCompanyMemberOutsideTeam(t *testing.T) {
 func TestPairSendCarriesSenderAndPerPersonLine(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	// Flag off (customer servers): pairing still carries no limits at all (29 Nov, #4863).
+	t.Setenv(featureflags.RingEnv, featureflags.RingCustomer)
+	if got := crewPairOwnLine(crewTeamRegisteredAgent{Rule: crewTeamAgentRule{WhenAsks: map[string]string{"sam": "x"}}}, "sam"); got != "" {
+		t.Fatalf("flag off: own line = %q, want none", got)
+	}
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
 	a := crewTeamRegisteredAgent{ID: "agent-a", OwnerID: "owner", Tab: "a", Rule: crewTeamAgentRule{
 		WhenOthersAsk: "Never share prices.",
 		WhenAsks:      map[string]string{"sam": "Only release questions"},
