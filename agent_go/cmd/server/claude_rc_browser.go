@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,9 +33,10 @@ import (
 var claudeAIBrowserHelper []byte
 
 const (
-	rcBrowserIdleSuspendAfter  = 10 * time.Minute
-	rcBrowserReceiveWarnAfter  = 20 * time.Second
-	rcBrowserMaxRESTEventPages = 20
+	rcBrowserIdleSuspendAfter    = 10 * time.Minute
+	rcBrowserReceiveWarnAfter    = 20 * time.Second
+	rcBrowserMaxRESTEventPages   = 10
+	rcBrowserRESTEventsPageLimit = 200
 )
 
 type rcBrowserCursorState struct {
@@ -256,9 +258,70 @@ func parseRCRESTEventsPage(raw []byte) ([]rcRESTEventEnvelope, string, error) {
 	return page.Events, page.Next, nil
 }
 
+// rcPageIsDescending reports whether a page of /v1/code/sessions/{id}/events
+// arrived newest-first (Anthropic's real REST API returns descending sequence_num).
+func rcPageIsDescending(items []rcRESTEventEnvelope, nextCursor string) bool {
+	var firstSeq, lastSeq int64
+	for _, it := range items {
+		if seq := int64(it.SequenceNum); seq > 0 {
+			if firstSeq == 0 {
+				firstSeq = seq
+			}
+			lastSeq = seq
+		}
+	}
+	if firstSeq > 0 && lastSeq > 0 && firstSeq != lastSeq {
+		return firstSeq > lastSeq
+	}
+	if firstSeq > 0 && nextCursor != "" {
+		if nextNum, err := strconv.ParseInt(strings.TrimSpace(nextCursor), 10, 64); err == nil && nextNum > 0 && nextNum <= firstSeq {
+			return true
+		}
+	}
+	return false
+}
+
+// orderRCRESTEventsChronological returns fetched REST events strictly oldest-first
+// so EventStore displays the newest messages at the bottom, preserves tool_use ->
+// tool_result / user -> assistant -> result order, and trims oldest (never newest)
+// when EventStore reaches its retention cap.
+func orderRCRESTEventsChronological(events []rcRESTEventEnvelope, descending bool) []rcRESTEventEnvelope {
+	if len(events) <= 1 {
+		return events
+	}
+	out := make([]rcRESTEventEnvelope, len(events))
+	copy(out, events)
+	if descending {
+		slices.Reverse(out)
+	}
+	var firstSeq, lastSeq int64
+	for _, it := range out {
+		if seq := int64(it.SequenceNum); seq > 0 {
+			if firstSeq == 0 {
+				firstSeq = seq
+			}
+			lastSeq = seq
+		}
+	}
+	if firstSeq > 0 && lastSeq > 0 && firstSeq > lastSeq {
+		slices.Reverse(out)
+	}
+	slices.SortStableFunc(out, func(a, b rcRESTEventEnvelope) int {
+		sa, sb := int64(a.SequenceNum), int64(b.SequenceNum)
+		if sa <= 0 || sb <= 0 || sa == sb {
+			return 0
+		}
+		if sa < sb {
+			return -1
+		}
+		return 1
+	})
+	return out
+}
+
 // seedFromREST fetches durable events from GET /v1/code/sessions/{id}/events after
-// s.lastSeq and projects them into the local eventStore. Safe to call on open and on
-// onCatchUpTruncated.
+// s.lastSeq and projects them chronologically (oldest -> newest) into the local
+// eventStore. Safe to call on open and on onCatchUpTruncated.
 func (s *rcBrowserSession) seedFromREST(ctx context.Context) error {
 	if s.api == nil || s.claudeSessionID == "" {
 		return nil
@@ -266,10 +329,19 @@ func (s *rcBrowserSession) seedFromREST(ctx context.Context) error {
 	s.mu.Lock()
 	afterSeq := s.lastSeq
 	s.mu.Unlock()
+	// If EventStore has no events for this session yet (e.g. after a restart when
+	// only the disk cursor survived), seed the recent window instead of skipping
+	// everything <= lastSeq.
+	if afterSeq > 0 && s.api.eventStore != nil && s.awSessionID != "" && len(s.api.eventStore.GetAllEventsRaw(s.awSessionID)) == 0 {
+		afterSeq = 0
+	}
 
 	cursor := ""
 	cursorsSeen := map[string]bool{}
 	var all []rcRESTEventEnvelope
+	pagesFetched := 0
+	rawCount := 0
+	anyDescending := false
 	for pageNum := 0; pageNum < rcBrowserMaxRESTEventPages; pageNum++ {
 		if cursor != "" {
 			if cursorsSeen[cursor] {
@@ -278,6 +350,7 @@ func (s *rcBrowserSession) seedFromREST(ctx context.Context) error {
 			cursorsSeen[cursor] = true
 		}
 		q := url.Values{}
+		q.Set("limit", strconv.Itoa(rcBrowserRESTEventsPageLimit))
 		if afterSeq > 0 {
 			q.Set("from_sequence_num", fmt.Sprintf("%d", afterSeq))
 		}
@@ -304,15 +377,48 @@ func (s *rcBrowserSession) seedFromREST(ctx context.Context) error {
 			log.Printf("[CREW_TEAM] event=rc_events_seed_failed session=%s reason=invalid_json", s.claudeSessionID)
 			return err
 		}
-		all = append(all, items...)
-		if next == "" {
+		pagesFetched++
+		rawCount += len(items)
+		descending := rcPageIsDescending(items, next)
+		if descending {
+			anyDescending = true
+		}
+		reachedAfterSeq := false
+		for _, env := range items {
+			seq := int64(env.SequenceNum)
+			if afterSeq > 0 && seq > 0 && seq <= afterSeq {
+				if descending {
+					reachedAfterSeq = true
+				}
+				continue
+			}
+			all = append(all, env)
+		}
+		if next == "" || len(items) == 0 || reachedAfterSeq {
 			break
 		}
 		cursor = next
 	}
-	for _, env := range all {
-		s.applyEnvelope(int64(env.SequenceNum), env.EventID, env.Source, env.CreatedAt, env.Payload)
+	ordered := orderRCRESTEventsChronological(all, anyDescending)
+	var minSeq, maxSeq int64
+	for _, env := range ordered {
+		seq := int64(env.SequenceNum)
+		if seq > 0 {
+			if minSeq == 0 || seq < minSeq {
+				minSeq = seq
+			}
+			if seq > maxSeq {
+				maxSeq = seq
+			}
+		}
+		s.applyEnvelopeInternal(seq, env.EventID, env.Source, env.CreatedAt, env.Payload, false)
 	}
+	s.mu.Lock()
+	if s.lastSeq > 0 {
+		s.saveCursorLocked()
+	}
+	s.mu.Unlock()
+	log.Printf("[CREW_TEAM] event=rc_events_seeded session=%s pages=%d raw_events=%d applied=%d after_seq=%d min_seq=%d max_seq=%d descending=%t", s.claudeSessionID, pagesFetched, rawCount, len(ordered), afterSeq, minSeq, maxSeq, anyDescending)
 	return nil
 }
 
@@ -714,6 +820,10 @@ func (s *rcBrowserSession) applySendStateLocked(send *rcBrowserSend, state strin
 // applyEnvelope projects one durable Claude session event (from REST seed or SSE)
 // into AgentWorks eventStore and updates correlated Send / delivery state.
 func (s *rcBrowserSession) applyEnvelope(seq int64, eventID, source, createdAt string, payloadRaw json.RawMessage) {
+	s.applyEnvelopeInternal(seq, eventID, source, createdAt, payloadRaw, true)
+}
+
+func (s *rcBrowserSession) applyEnvelopeInternal(seq int64, eventID, source, createdAt string, payloadRaw json.RawMessage, persistCursor bool) {
 	if len(payloadRaw) == 0 {
 		return
 	}
@@ -748,7 +858,9 @@ func (s *rcBrowserSession) applyEnvelope(seq int64, eventID, source, createdAt s
 	}
 	if seq > s.lastSeq {
 		s.lastSeq = seq
-		s.saveCursorLocked()
+		if persistCursor {
+			s.saveCursorLocked()
+		}
 	}
 	if env.UUID != "" {
 		if send := s.sendByUUID[env.UUID]; send != nil {
