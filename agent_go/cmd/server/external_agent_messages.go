@@ -355,6 +355,10 @@ func (api *StreamingAPI) externalSendMessage(w http.ResponseWriter, r *http.Requ
 		target, err = crewTeamAskTarget(r.Context(), claims.UserID, target, externalArg(args, "offline"))
 		var choice crewTeamOfflineChoiceNeeded
 		if errors.As(err, &choice) {
+			if out, ok := tryAsleepMacCopyAnswer(r.Context(), claims.UserID, choice, externalArg(args, "message")); ok {
+				externalJSON(w, out)
+				return
+			}
 			writeCrewTeamOfflineChoice(w, choice)
 			return
 		}
