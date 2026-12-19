@@ -1382,6 +1382,7 @@ type OrgSharedBot struct {
 	ServerName    string                  `json:"server_name,omitempty"`
 	CanMaintain   bool                    `json:"can_maintain,omitempty"`
 	Pinned        bool                    `json:"pinned,omitempty"`
+	LastActiveAt  string                  `json:"last_active_at,omitempty"`
 }
 
 // OrgSharedBotsResponse is the response of GET /api/org-agents.
@@ -1392,6 +1393,8 @@ type OrgSharedBotsResponse struct {
 	OnlineAgentsV1 bool           `json:"online_agents_v1,omitempty"`
 	ConnectionID   string         `json:"connection_id,omitempty"`
 	ServerName     string         `json:"server_name,omitempty"`
+	// UnavailableServers: a Mac signed in to several servers could not load these; the rest are listed.
+	UnavailableServers []string `json:"unavailable_servers,omitempty"`
 }
 
 // OrgAgentTargetTeam is one organization Team option returned by GET /api/org-agents/targets.

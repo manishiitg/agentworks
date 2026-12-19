@@ -192,8 +192,16 @@ export function buildGroupsFromMentionPicker(
     groups.push({ key: 'team_agents', title: 'Shared agents', items: teamAgentItems })
   }
 
+  // The person's own online agents from their other projects come in the same list, marked own_agent.
+  const ownOnlineItems = (payload.org_agents || [])
+    .filter(item => item.kind === 'own_agent' && matches(item, 'Your online agents'))
+    .map(item => ({ ...toRef(item, 'team', { groupTitle: 'Your online agents' }), badge: item.project_name || 'Online' }))
+  if (ownOnlineItems.length > 0) {
+    groups.push({ key: 'own_online_agents', title: 'Your online agents', items: ownOnlineItems })
+  }
+
   const orgAgentItems = (payload.org_agents || [])
-    .filter(item => matches(item, 'Organization'))
+    .filter(item => item.kind !== 'own_agent' && matches(item, 'Organization'))
     .map(item => toRef(item, 'team', { groupTitle: 'Organization' }))
   if (orgAgentItems.length > 0) {
     groups.push({ key: 'org_agents', title: 'Organization', items: orgAgentItems })

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -664,6 +665,7 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 				Functions:     orgBotFunctionsFromOffered(fnTarget, loadProjectOffered(), a, isDefault),
 				CanMaintain:   canManage || maintains,
 				Pinned:        pinned[agentPin{ProjectID: rec.ProjectID, ChatKey: a.ChatKey}],
+				LastActiveAt:  conv.UpdatedAt,
 			}
 			// Never leak scoped org allowlists to non-managers (#8903).
 			if canManage {
@@ -986,58 +988,94 @@ func (api *StreamingAPI) handleOrgAgentTargetsRemote(w http.ResponseWriter, r *h
 	externalJSON(w, parsed)
 }
 
+// handleListOrgAgentsRemote lists the agents of every company server this Mac is signed in to (or the one asked for).
+// A server that can't answer is named and never hides the others.
 func (api *StreamingAPI) handleListOrgAgentsRemote(w http.ResponseWriter, r *http.Request, person string) {
-	conn, ok, reason := orgAgentsRemoteServerFor(person, r.URL.Query().Get("connection_id"))
-	if !ok {
-		w.Header().Set("Cache-Control", "no-store")
-		if reason == "no_server" || reason == "no_owner" {
-			externalJSON(w, orgSharedBotsResponse{Bots: []orgSharedBotRow{}, CanShareOnline: false, UnifiedShare: unifiedShareEnabled()})
+	w.Header().Set("Cache-Control", "no-store")
+	var conns []desktopConnection
+	if id := strings.TrimSpace(r.URL.Query().Get("connection_id")); id != "" {
+		conn, ok, _ := orgAgentsRemoteServerFor(person, id)
+		if !ok {
+			externalError(w, http.StatusServiceUnavailable, "org_server_unavailable", "Sign in to your organization server to view organization agents.")
 			return
 		}
-		externalError(w, http.StatusServiceUnavailable, "org_server_unavailable", "Sign in to your organization server to view organization agents.")
+		conns = []desktopConnection{conn}
+	} else {
+		all, err := teamServerConnections(person)
+		if err != nil {
+			externalError(w, http.StatusServiceUnavailable, "org_server_unavailable", "Could not read your signed-in servers. Try again.")
+			return
+		}
+		conns = all
+	}
+	if len(conns) == 0 {
+		externalJSON(w, orgSharedBotsResponse{Bots: []orgSharedBotRow{}, CanShareOnline: false, UnifiedShare: unifiedShareEnabled()})
 		return
 	}
+	results := make([]orgSharedBotsResponse, len(conns))
+	errs := make([]error, len(conns))
+	var wg sync.WaitGroup
+	for i, conn := range conns {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i], errs[i] = fetchOrgAgentsFrom(r.Context(), person, conn, r.URL.Query().Get("query"))
+		}()
+	}
+	wg.Wait()
+	out := orgSharedBotsResponse{Bots: []orgSharedBotRow{}}
+	for i, conn := range conns {
+		if errs[i] != nil {
+			out.UnavailableServers = append(out.UnavailableServers, conn.Name)
+			logOnChange("org_agents_remote|"+conn.ID, "[ORG_BOT] event=list_remote connection=%s outcome=failed reason=%q", conn.ID, errs[i])
+			continue
+		}
+		logOnChange("org_agents_remote|"+conn.ID, "[ORG_BOT] event=list_remote connection=%s outcome=ok agents=%d online_agents_v1=%t servers=%d", conn.ID, len(results[i].Bots), results[i].OnlineAgentsV1, len(conns))
+		out.Bots = append(out.Bots, results[i].Bots...)
+		out.CanShareOnline = out.CanShareOnline || results[i].CanShareOnline
+		out.UnifiedShare = out.UnifiedShare || results[i].UnifiedShare
+		out.OnlineAgentsV1 = out.OnlineAgentsV1 || results[i].OnlineAgentsV1
+	}
+	if len(out.UnavailableServers) == len(conns) {
+		externalError(w, http.StatusBadGateway, "proxy_failed", "Could not reach your organization server. Try again.")
+		return
+	}
+	if len(conns) == 1 {
+		out.ConnectionID, out.ServerName = conns[0].ID, conns[0].Name
+	}
+	externalJSON(w, out)
+}
+
+func fetchOrgAgentsFrom(ctx context.Context, person string, conn desktopConnection, query string) (orgSharedBotsResponse, error) {
+	var parsed orgSharedBotsResponse
 	route := "/api/org-agents"
-	if q := strings.TrimSpace(r.URL.Query().Get("query")); q != "" {
+	if q := strings.TrimSpace(query); q != "" {
 		route += "?query=" + url.QueryEscape(q)
 	}
-	reqCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, strings.TrimRight(conn.Server, "/")+route, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(conn.Server, "/")+route, nil)
 	if err != nil {
-		externalError(w, http.StatusBadGateway, "proxy_failed", "Could not contact the organization server.")
-		return
+		return parsed, errors.New("bad_address")
 	}
-	resp, err := desktopServerDo(crewTeamHTTPClient(reqCtx), person, conn, req)
+	resp, err := desktopServerDo(crewTeamHTTPClient(ctx), person, conn, req)
 	if err != nil {
-		externalError(w, http.StatusBadGateway, "proxy_failed", "Could not reach the organization server.")
-		return
+		return parsed, errors.New("unreachable")
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		externalError(w, http.StatusBadGateway, "proxy_failed", "Could not read organization bots.")
-		return
+	if resp.StatusCode == http.StatusNotFound { // an older server has no organization agents
+		return parsed, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(resp.StatusCode)
-		_, _ = w.Write(body)
-		return
+		return parsed, fmt.Errorf("status_%d", resp.StatusCode)
 	}
-	var parsed orgSharedBotsResponse
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		externalError(w, http.StatusBadGateway, "proxy_failed", "Organization server returned an invalid bots response.")
-		return
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&parsed); err != nil {
+		return orgSharedBotsResponse{}, errors.New("bad_response")
 	}
-	parsed.ConnectionID = conn.ID
-	parsed.ServerName = conn.Name
 	for i := range parsed.Bots {
-		parsed.Bots[i].ConnectionID = conn.ID
-		parsed.Bots[i].ServerName = conn.Name
+		parsed.Bots[i].ConnectionID, parsed.Bots[i].ServerName = conn.ID, conn.Name
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	externalJSON(w, parsed)
+	return parsed, nil
 }
 
 func (api *StreamingAPI) proxyOrgAgentPostRemote(w http.ResponseWriter, r *http.Request, person, route string, payload any) {

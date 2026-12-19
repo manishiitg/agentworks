@@ -618,6 +618,36 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			agents = append(agents, row)
 		}
 	}
+	// The person's own online agents in their other projects, so # and a message reach them from any project (#9057).
+	// A turn limited to some projects keeps its limit.
+	if !IsLocalMode() && reach == nil && claims != nil && crewTeamAccountActive(claims.UserID) {
+		listed := map[string]bool{}
+		for _, row := range agents {
+			listed[stringField(row["target"])] = true
+		}
+		for _, bot := range listOrgSharedBots(ctx, claims.UserID) {
+			if !bot.Mine || bot.Address == "" {
+				continue
+			}
+			if listed[bot.Address] {
+				for _, row := range agents {
+					if stringField(row["target"]) == bot.Address && row["yours"] == true {
+						row["own_online"] = true
+					}
+				}
+				continue
+			}
+			agents = append(agents, map[string]interface{}{
+				"kind": "connected_agent", "own_online": true, "yours": true,
+				"id": bot.Address, "target": bot.Address, "agent_id": bot.ID,
+				"owner_id": bot.MakerID, "owner": bot.MakerName,
+				"chat_id": bot.ChatKey, "crew_id": bot.ProjectID, "crew_name": bot.ProjectName,
+				"name": bot.Name, "purpose": bot.Purpose, "examples": bot.Examples,
+				"online": true, "can_message": true, "presence": "Online 24/7", "delivery_mode": "on_request",
+				"reach": "messages action=send(target=<id>); it answers in the returned inbox_id",
+			})
+		}
+	}
 	namedMS := time.Since(tNamed).Milliseconds()
 	localOnly := directoryLocalOnly(ctx)
 	var networkError string

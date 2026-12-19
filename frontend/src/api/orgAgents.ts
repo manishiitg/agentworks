@@ -55,6 +55,7 @@ export const orgAgentsApi = {
         online_agents_v1: res.data?.online_agents_v1 === true,
         connection_id: res.data?.connection_id,
         server_name: res.data?.server_name,
+        unavailable_servers: res.data?.unavailable_servers,
       }))
       .finally(() => {
         if (inflightList.get(key) === promise) inflightList.delete(key)
@@ -106,5 +107,6 @@ export const orgAgentsApi = {
       {},
       { params, skipSessionContext: true },
     )
+    window.dispatchEvent(new Event(ONLINE_AGENTS_CHANGED_EVENT))
   },
 }
