@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Building2, Check, ChevronDown, Copy, Eye, EyeOff, KeyRound, Laptop, MoreHorizontal, Plug, Plus } from 'lucide-react'
+import { Building2, Check, ChevronDown, Copy, Eye, EyeOff, KeyRound, Laptop, MoreHorizontal, Pencil, Plug, Plus } from 'lucide-react'
 import {
   copyPersonalSecretToProjectVault,
   loadProjectVault,
@@ -112,6 +112,8 @@ export function ProjectVaultPanel({
   const [addingKey, setAddingKey] = useState(false)
   const [newKeyName, setNewKeyName] = useState('')
   const [newKeyValue, setNewKeyValue] = useState('')
+  const [editingKeyId, setEditingKeyId] = useState<string | null>(null)
+  const [editingKeyValue, setEditingKeyValue] = useState('')
   const [addingApp, setAddingApp] = useState(false)
   const [newAppName, setNewAppName] = useState('')
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
@@ -141,6 +143,10 @@ export function ProjectVaultPanel({
     setRevealing({})
     setCopied('')
     setAddingKey(false)
+    setNewKeyName('')
+    setNewKeyValue('')
+    setEditingKeyId(null)
+    setEditingKeyValue('')
     setAddingApp(false)
     setConfirmRemove(null)
     setNotice('')
@@ -291,6 +297,32 @@ export function ProjectVaultPanel({
       }
     }
 
+    const saveEditedKey = async (item: ProjectVaultItem) => {
+      if (!canEdit || !editingKeyValue.trim()) return
+      const at = scopeRef.current
+      setBusy(true)
+      setError('')
+      setNotice('')
+      try {
+        const { encrypted } = await secretsApi.encrypt(editingKeyValue, workspacePath)
+        await secretsApi.storeWorkflowSecret(workspacePath, item.name, encrypted)
+        if (scopeRef.current !== at) return
+        setEditingKeyId(null)
+        setEditingKeyValue('')
+        setRevealed(old => { const next = { ...old }; delete next[item.id]; return next })
+        if (copied === item.id) setCopied('')
+        setNotice(`Updated ${item.name} in the Project vault.`)
+        window.dispatchEvent(new Event(PROJECT_SECRETS_REFRESH_EVENT))
+        await refresh()
+      } catch (cause) {
+        if (scopeRef.current === at) {
+          setError(errorMessage(cause, `Could not update ${item.name} in the Project vault.`))
+        }
+      } finally {
+        if (scopeRef.current === at) setBusy(false)
+      }
+    }
+
     const handleRemoveProjectItem = async (item: ProjectVaultItem) => {
       if (!canEdit || !data.crew_id) return
       setBusy(true)
@@ -300,6 +332,10 @@ export function ProjectVaultPanel({
         if (item.kind === 'shared_secret') {
           await removeProjectVaultSecret(data.crew_id, item.name)
           setRevealed(old => { const next = { ...old }; delete next[item.id]; return next })
+          if (editingKeyId === item.id) {
+            setEditingKeyId(null)
+            setEditingKeyValue('')
+          }
           setNotice(`Removed ${item.name} from the Project vault.`)
           window.dispatchEvent(new Event(PROJECT_SECRETS_REFRESH_EVENT))
         } else {
@@ -417,12 +453,12 @@ export function ProjectVaultPanel({
             {canEdit && (
               <div className="flex shrink-0 items-center gap-1.5">
                 {showApps && (
-                  <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => { setAddingApp(v => !v); setAddingKey(false) }}>
+                  <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => { setAddingApp(v => !v); setAddingKey(false); setEditingKeyId(null); setEditingKeyValue('') }}>
                     <Plus className="h-3 w-3" />App
                   </Button>
                 )}
                 {showKeys && (
-                  <Button type="button" size="xs" variant="default" disabled={busy} onClick={() => { setAddingKey(v => !v); setAddingApp(false) }}>
+                  <Button type="button" size="xs" variant="default" disabled={busy} onClick={() => { setAddingKey(v => !v); setAddingApp(false); setEditingKeyId(null); setEditingKeyValue('') }}>
                     <Plus className="h-3 w-3" />Key
                   </Button>
                 )}
@@ -468,6 +504,7 @@ export function ProjectVaultPanel({
 
             {projectKeys.map(item => {
               const shownValue = revealed[item.id]
+              const isEditing = editingKeyId === item.id
               return (
                 <div key={`shared_secret:${item.id}`} data-item-kind="shared_secret" data-item-id={item.id} className="flex min-h-12 flex-wrap items-center gap-2.5 px-3.5 py-2">
                   <KeyRound className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -492,6 +529,33 @@ export function ProjectVaultPanel({
                     ) : (
                       <span className="rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">Shared by project</span>
                     )}
+                    {canEdit && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={busy}
+                        aria-label={`Edit ${item.name}`}
+                        aria-expanded={isEditing}
+                        onClick={() => {
+                          if (isEditing) {
+                            setEditingKeyId(null)
+                            setEditingKeyValue('')
+                          } else {
+                            setEditingKeyId(item.id)
+                            setEditingKeyValue('')
+                            setConfirmRemove(null)
+                            setAddingKey(false)
+                            setAddingApp(false)
+                            setError('')
+                            setNotice('')
+                          }
+                        }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span className="ml-1">Edit</span>
+                      </Button>
+                    )}
                     {canEdit && item.can_remove && (
                       confirmRemove === item.id ? (
                         <>
@@ -499,10 +563,46 @@ export function ProjectVaultPanel({
                           <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => setConfirmRemove(null)}>Cancel</Button>
                         </>
                       ) : (
-                        <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => setConfirmRemove(item.id)}>Remove</Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => {
+                            setConfirmRemove(item.id)
+                            if (isEditing) {
+                              setEditingKeyId(null)
+                              setEditingKeyValue('')
+                            }
+                          }}
+                        >
+                          Remove
+                        </Button>
                       )
                     )}
                   </div>
+                  {canEdit && isEditing && (
+                    <form
+                      aria-label={`Edit secret ${item.name}`}
+                      className="basis-full space-y-2 rounded-md border border-border bg-muted/30 px-3 py-2.5"
+                      onSubmit={event => { event.preventDefault(); void saveEditedKey(item) }}
+                    >
+                      <SecretField
+                        label={`New value for ${item.name}`}
+                        value={editingKeyValue}
+                        onChange={setEditingKeyValue}
+                        placeholder="Enter new secret value"
+                        disabled={busy}
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs text-muted-foreground">Replaces the saved value for everyone working in this project.</span>
+                        <div className="flex items-center gap-1.5">
+                          <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => { setEditingKeyId(null); setEditingKeyValue('') }}>Cancel</Button>
+                          <Button type="submit" size="xs" disabled={busy || !editingKeyValue.trim()}>Save changes</Button>
+                        </div>
+                      </div>
+                    </form>
+                  )}
                   {shownValue !== undefined && (
                     <div className="flex basis-full items-center gap-2 rounded-md border border-border bg-muted/50 px-2.5 py-1.5">
                       <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">{shownValue}</code>
