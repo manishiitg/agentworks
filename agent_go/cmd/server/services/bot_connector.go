@@ -1847,7 +1847,7 @@ func (m *BotConversationManager) startFollowUpTurn(active *activeBotSession, msg
 		platform := active.Platform
 		active.mu.Unlock()
 		withBotSender(&msg)
-		err := m.followUpSession(followCtx, m.turnRequestForActive(active, withThreadCatchup(catchup, m.withBotRuntimeState(active, msg.Text)), userID, platform, threadID), sessionID, userID)
+		err := m.followUpSession(followCtx, m.turnRequestForActive(active, withThreadCatchup(catchup, m.withBotRuntimeState(active, msg.Text)), userID, platform, threadID, msg), sessionID, userID)
 		if err != nil {
 			log.Printf("[BOT_MANAGER] Follow-up failed: %v", err)
 			if connector := m.GetConnector(platform); connector != nil {
@@ -1906,7 +1906,7 @@ func (m *BotConversationManager) handleBlockingResponse(active *activeBotSession
 				go func() {
 					followCtx, followCancel := context.WithTimeout(context.Background(), 5*time.Minute)
 					defer followCancel()
-					err := m.followUpSession(followCtx, m.turnRequestForActive(active, "Approved. Execute the plan.", uid, platform, threadID), sid, uid)
+					err := m.followUpSession(followCtx, m.turnRequestForActive(active, "Approved. Execute the plan.", uid, platform, threadID, msg), sid, uid)
 					if err != nil {
 						log.Printf("[BOT_MANAGER] Plan approval follow-up failed: %v", err)
 					}
@@ -1924,7 +1924,7 @@ func (m *BotConversationManager) handleBlockingResponse(active *activeBotSession
 			go func() {
 				followCtx, followCancel := context.WithTimeout(context.Background(), 5*time.Minute)
 				defer followCancel()
-				err := m.followUpSession(followCtx, m.turnRequestForActive(active, msg.Text, uid, platform, threadID), sid, uid)
+				err := m.followUpSession(followCtx, m.turnRequestForActive(active, msg.Text, uid, platform, threadID, msg), sid, uid)
 				if err != nil {
 					log.Printf("[BOT_MANAGER] Plan feedback follow-up failed: %v", err)
 				}
@@ -1943,7 +1943,7 @@ func (m *BotConversationManager) handleBlockingResponse(active *activeBotSession
 			go func() {
 				followCtx, followCancel := context.WithTimeout(context.Background(), 5*time.Minute)
 				defer followCancel()
-				err := m.followUpSession(followCtx, m.turnRequestForActive(active, msg.Text, uid, platform, threadID), sid, uid)
+				err := m.followUpSession(followCtx, m.turnRequestForActive(active, msg.Text, uid, platform, threadID, msg), sid, uid)
 				if err != nil {
 					log.Printf("[BOT_MANAGER] Blocking response follow-up failed: %v", err)
 				}
@@ -1994,7 +1994,7 @@ func (m *BotConversationManager) handleBlockingResponseSync(ctx context.Context,
 			log.Printf("[BOT_MANAGER] HandleMessageSync: plan approved for session %s", sid)
 			m.clearBlockingState(active)
 			if m.followUpSession != nil {
-				err := m.followUpSession(ctx, m.turnRequestForActive(active, "Approved. Execute the plan.", uid, platform, activeThreadID), sid, uid)
+				err := m.followUpSession(ctx, m.turnRequestForActive(active, "Approved. Execute the plan.", uid, platform, activeThreadID, msg), sid, uid)
 				if err != nil {
 					return nil, fmt.Errorf("plan approval follow-up failed: %w", err)
 				}
@@ -2018,7 +2018,7 @@ func (m *BotConversationManager) handleBlockingResponseSync(ctx context.Context,
 		}
 		// Not a clear approve/reject — send as feedback
 		if m.followUpSession != nil {
-			err := m.followUpSession(ctx, m.turnRequestForActive(active, msg.Text, uid, platform, activeThreadID), sid, uid)
+			err := m.followUpSession(ctx, m.turnRequestForActive(active, msg.Text, uid, platform, activeThreadID, msg), sid, uid)
 			if err != nil {
 				return nil, fmt.Errorf("plan feedback follow-up failed: %w", err)
 			}
@@ -2044,7 +2044,7 @@ func (m *BotConversationManager) handleBlockingResponseSync(ctx context.Context,
 		log.Printf("[BOT_MANAGER] HandleMessageSync: responding to %s for session %s", blockingEvt, sid)
 		m.clearBlockingState(active)
 		if m.followUpSession != nil {
-			err := m.followUpSession(ctx, m.turnRequestForActive(active, msg.Text, uid, platform, activeThreadID), sid, uid)
+			err := m.followUpSession(ctx, m.turnRequestForActive(active, msg.Text, uid, platform, activeThreadID, msg), sid, uid)
 			if err != nil {
 				return nil, fmt.Errorf("blocking response follow-up failed: %w", err)
 			}
@@ -2401,7 +2401,7 @@ func (m *BotConversationManager) HandleMessageSync(ctx context.Context, msg BotI
 		if m.followUpSession != nil {
 			log.Printf("[BOT_MANAGER] HandleMessageSync: injecting follow-up into session %s text_bytes=%d", sessionID, len(msg.Text))
 			m.resetActiveForNewTurn(active)
-			err := m.followUpSession(ctx, m.turnRequestForActive(active, msg.Text, uid, msg.Platform, threadID), sessionID, uid)
+			err := m.followUpSession(ctx, m.turnRequestForActive(active, msg.Text, uid, msg.Platform, threadID, msg), sessionID, uid)
 			if err != nil {
 				return nil, fmt.Errorf("follow-up failed: %w", err)
 			}
@@ -3431,7 +3431,7 @@ func (m *BotConversationManager) buildQueryRequestForActive(active *activeBotSes
 // conversation (so every turn carries that profile), else the generic bot
 // request. If the profile builder cannot serve the turn the generic request
 // is the fallback, logged, rather than dropping the message.
-func (m *BotConversationManager) turnRequestForActive(active *activeBotSession, query, userID, platform string, threadID ThreadID) map[string]interface{} {
+func (m *BotConversationManager) turnRequestForActive(active *activeBotSession, query, userID, platform string, threadID ThreadID, incoming BotIncomingMessage) map[string]interface{} {
 	if active != nil && m.profileTurn != nil {
 		active.mu.Lock()
 		isProfileTurn := active.profileTurn
@@ -3443,6 +3443,13 @@ func (m *BotConversationManager) turnRequestForActive(active *activeBotSession, 
 		if isProfileTurn {
 			// A DM thread keeps running in its sender's own chat.
 			msg := BotIncomingMessage{Platform: platform, WorkspaceUserID: userID, ChannelID: threadID.ChannelID, ThreadTS: threadID.ThreadTS, Text: query, IsMention: true, PresetProfile: profileRoute, ResumeSessionID: sessionID, DirectMessage: directMessage && platform == "slack"}
+			// Take the sender from this admitted event, never the last writer
+			// of active.Metadata (a Slack thread can have several senders).
+			slackEvent := platform == "slack" && !msg.DirectMessage && os.Getenv("AGENTWORKS_ASK_THREADS") == "1"
+			if slackEvent {
+				msg.UserID, msg.UserName, msg.UserEmail = incoming.UserID, incoming.UserName, incoming.UserEmail
+				msg.ConnectionID, msg.MessageTS = incoming.ConnectionID, incoming.MessageTS
+			}
 			req, _, handled, err := m.profileTurn(context.Background(), userID, msg, threadID)
 			if err == nil && handled {
 				active.mu.Lock()
@@ -3456,6 +3463,9 @@ func (m *BotConversationManager) turnRequestForActive(active *activeBotSession, 
 						WorkspaceUserID: profileRoute.WorkspaceUserID,
 						BotGrant:        routeGrant,
 					}, platform)
+				}
+				if slackEvent {
+					botMeta = botMetaFromMsg(msg, threadID)
 				}
 				applyBotQueryRequestMetadata(req, botMeta)
 				return req

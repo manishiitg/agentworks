@@ -13,12 +13,19 @@ type askExecution struct {
 	TailTurns int
 }
 
-// Only a persisted, admitted inbox message supplies identity. The dispatcher
+// Only an admitted inbox message or a trusted Slack connector supplies identity. The dispatcher
 // owns idempotency; this resolver never starts a turn or sends any message.
 func (api *StreamingAPI) resolveAskThread(ctx context.Context, agent agentMessageEndpoint, source, sourceKey, caller, idempotencyKey string) (thread askExecution, reason string, err error) {
 	refuse := func(r string) (askExecution, string, error) {
 		log.Printf("[ASK_THREAD] event=refused reason=%s", r)
 		return askExecution{}, r, admissionRefused("The Ask thread is unavailable.")
+	}
+	if source == "slack" {
+		result, why := resolveSlackAsk(ctx, agent, sourceKey, caller, idempotencyKey)
+		if why != "" {
+			return refuse(why)
+		}
+		return result, "", nil
 	}
 	if !askThreadsEnabled() || IsLocalMode() || caller == "" || sourceKey == "" || idempotencyKey == "" || agent.PublishedAsker != caller || agent.ReplyInbox != sourceKey || caller == agent.UserID {
 		return refuse("invalid_binding")

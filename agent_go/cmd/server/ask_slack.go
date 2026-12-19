@@ -27,56 +27,114 @@ func slackAskRoot(owner string, main ProductConversationRecord) (string, error) 
 	p, e := askSyncPath(owner, main)
 	return p + ".slack", e
 }
-func indexSlackAsk(ctx context.Context, owner string, profile agentprofiles.Profile, side ProductConversationRecord, msg services.BotIncomingMessage, thread services.ThreadID) {
-	if !slackAskCandidate(msg, thread) || profile.ID != crewProfileID {
-		return
+
+// Only botProfileTurn constructs this binding. A caller-provided mailbox or
+// a chat key alone must never be enough to read a Slack background.
+type slackAskContextKey struct{}
+type slackAskInput struct {
+	msg           services.BotIncomingMessage
+	thread        services.ThreadID
+	profile       agentprofiles.Profile
+	binding       productConversationBinding
+	owner, caller string
+}
+
+func (in slackAskInput) matches(agent agentMessageEndpoint, key, caller, event string) bool {
+	m, t := in.msg, in.thread
+	return in.owner != "" && agent.UserID == in.owner && in.caller == caller && caller != "" && caller != in.owner &&
+		m.Platform == "slack" && !m.DirectMessage && m.PresetProfile != nil && m.PresetProfile.ConversationKey == agent.PublishedAgent &&
+		m.UserID != "" && m.UserEmail != "" && m.ChannelID == t.ChannelID && t.ChannelID != "" && t.ThreadTS != "" &&
+		m.ConnectionID == t.ConnectionID && event != "" && m.MessageTS == event && in.profile.ID == crewProfileID &&
+		key == slackThreadConversationKey(agent.PublishedAgent, t) && key == in.binding.ConversationKey
+}
+
+// An empty execution without a refusal leaves a non-Ask (including pre-flag
+// threads and maintainers) on the connector's original route.
+func resolveSlackAsk(ctx context.Context, agent agentMessageEndpoint, key, caller, event string) (askExecution, string) {
+	in, ok := ctx.Value(slackAskContextKey{}).(slackAskInput)
+	var empty askExecution
+	if !ok || !askThreadsEnabled() || IsLocalMode() || !in.matches(agent, key, caller, event) {
+		return empty, "slack_binding"
 	}
-	caller, ok := slackDMUserForEmail(msg.UserEmail)
-	if !ok || caller == owner {
-		return
-	}
-	route := msg.PresetProfile.ConversationKey
-	if side.ConversationKey != slackThreadConversationKey(route, thread) {
-		return
-	}
+	owner, profile, msg := in.owner, in.profile, in.msg
+	lane := lockAgentMessageLane("slack-ask:" + owner + ":" + key)
+	defer lane.Unlock()
 	store := defaultProductConversationRegistryStore()
+	side, _, exists, e := store.lookupEntryWithIdentity(ctx, owner, profile.ID, key)
+	if e != nil {
+		return empty, "slack_registry"
+	}
+	var bg askBackground
+	if exists {
+		bg, e = readAskBackground(owner, key, side.SessionID)
+		if os.IsNotExist(e) {
+			return empty, ""
+		}
+		if e != nil || bg.Source != "slack" || bg.Inbox != key || (msg.ResumeSessionID != "" && msg.ResumeSessionID != side.SessionID) {
+			return empty, "slack_resume"
+		}
+	} else if !slackAskCandidate(msg, in.thread) {
+		return empty, ""
+	}
+	route := agent.PublishedAgent
 	binding, e := resolveProductConversationBinding(ctx, owner, profile, route)
 	if e != nil {
-		return
+		if !exists {
+			return empty, ""
+		}
+		return empty, "slack_route"
 	}
 	binding, e = store.resolveProjectMainAddress(ctx, owner, profile, binding)
 	if e != nil {
-		return
+		if !exists {
+			return empty, ""
+		}
+		return empty, "slack_main"
 	}
 	main, _, ok, e := store.lookupEntryWithIdentity(ctx, owner, crewProfileID, binding.ConversationKey)
-	if e != nil || !ok || main.SessionID == side.SessionID || main.SessionID == "" {
-		return
+	if e != nil || !ok || main.SessionID == "" || main.ConversationKey == key {
+		if exists {
+			return empty, "slack_target_changed"
+		}
+		return empty, ""
+	}
+	if exists && (bg.MainSession != main.SessionID || bg.MainKey != main.ConversationKey || side.SessionID == main.SessionID) {
+		return empty, "slack_target_changed"
 	}
 	for _, row := range listOrgSharedBots(ctx, caller) {
-		if row.MakerID != owner || row.ChatKey != main.ConversationKey || row.CanMaintain || row.ProjectID != crewResourceProjectID(route) {
+		if row.MakerID != owner || row.ChatKey != main.ConversationKey || row.ProjectID != crewResourceProjectID(route) {
 			continue
+		}
+		if row.CanMaintain {
+			return empty, ""
+		}
+		if exists {
+			log.Printf("[ASK_THREAD] event=reused source=slack thread_id=%s", key)
+			return askExecution{side, main, false, len(bg.Tail)}, ""
+		}
+		side, e = store.resolveOrCreate(ctx, owner, profile, in.binding, "")
+		if e != nil || side.SessionID == "" || side.SessionID == main.SessionID || side.ConversationKey != key {
+			return empty, "slack_session"
 		}
 		dir, e := slackAskRoot(owner, main)
 		if e != nil || os.MkdirAll(dir, 0700) != nil {
-			log.Print("[ASK_THREAD] event=refused source=slack reason=index_storage")
-			return
+			return empty, "index_storage"
 		}
-		b := askBackground{Owner: owner, Key: side.ConversationKey, Session: side.SessionID, Source: "slack", Asker: caller, Inbox: side.ConversationKey}
-		n, e := ensureAskBackground(b, main, nil)
+		bg = askBackground{Owner: owner, Key: key, Session: side.SessionID, Source: "slack", Asker: caller, Inbox: key}
+		n, e := ensureAskBackground(bg, main, nil)
 		if e != nil {
-			log.Print("[ASK_THREAD] event=refused source=slack reason=background_storage")
-			return
+			return empty, "background_storage"
 		}
 		link := slackAskLink{side.ConversationKey, side.SessionID, firstNonEmptyTrimmed(safeAskProse(crewPersonShortName(caller)), "Teammate"), firstNonEmptyTrimmed(safeAskProse(msg.Text), "Question omitted"), time.Now().UTC()}
 		data, _ := json.Marshal(link)
 		path, _ := askBackgroundPath(owner, side.ConversationKey, side.SessionID)
 		if os.WriteFile(filepath.Join(dir, filepath.Base(path)), data, 0600) != nil {
-			log.Print("[ASK_THREAD] event=refused source=slack reason=index_write")
-			return
+			return empty, "index_write"
 		}
 		log.Printf("[ASK_THREAD] event=created source=slack thread_id=%s tail_turns=%d", side.ConversationKey, n)
-		return
+		return askExecution{side, main, true, n}, ""
 	}
+	return empty, ""
 }
 func slackAskPrompt(ctx context.Context, owner, key, session string, req *QueryRequest) string {
 	if req.BotPlatform != "slack" || req.BotThreadTS == "" || req.BotChannelID == "" || !askThreadsEnabled() || IsLocalMode() {
@@ -93,8 +151,17 @@ func slackAskPrompt(ctx context.Context, owner, key, session string, req *QueryR
 	if e != nil || !ok || main.SessionID != b.MainSession {
 		return ""
 	}
+	// The opener owns the snapshot, not the right to speak for later senders.
+	claims := GetUserFromContext(ctx)
+	if claims == nil || claims.Provider != "bot_route" || req.BotUserID == "" {
+		return ""
+	}
+	caller, known := slackDMUserForEmail(req.BotUserEmail)
+	if !known || caller == owner {
+		return ""
+	}
 	admitted := false
-	for _, row := range listOrgSharedBots(ctx, b.Asker) {
+	for _, row := range listOrgSharedBots(ctx, caller) {
 		if row.MakerID == owner && row.ChatKey == b.MainKey && !row.CanMaintain && row.ProjectID == crewResourceProjectID(key) {
 			admitted = true
 			break

@@ -220,10 +220,18 @@ func (api *StreamingAPI) botProfileTurn(ctx context.Context, userID string, msg 
 	if err := initializeProductConversationWorkspace(ctx, workspaceUserID, profile, binding); err != nil {
 		return nil, "", false, err
 	}
-	newAsk := false
-	if askThreadsEnabled() && !IsLocalMode() && profile.ID == crewProfileID && slackAskCandidate(msg, threadID) && conversationKey == slackThreadConversationKey(msg.PresetProfile.ConversationKey, threadID) {
-		_, _, exists, lookupErr := defaultProductConversationRegistryStore().lookupEntryWithIdentity(ctx, workspaceUserID, profile.ID, conversationKey)
-		newAsk = lookupErr == nil && !exists
+	if askThreadsEnabled() && !IsLocalMode() && profile.ID == crewProfileID && msg.Platform == "slack" && msg.PresetProfile != nil && !msg.DirectMessage && msg.UserID != "" && msg.MessageTS != "" && threadID.ChannelID != "" && threadID.ThreadTS != "" && conversationKey == slackThreadConversationKey(msg.PresetProfile.ConversationKey, threadID) {
+		if caller, known := slackDMUserForEmail(msg.UserEmail); known && caller != workspaceUserID {
+			in := slackAskInput{msg, threadID, profile, binding, workspaceUserID, caller}
+			dest := agentMessageEndpoint{UserID: workspaceUserID, PublishedAgent: msg.PresetProfile.ConversationKey}
+			result, _, err := api.resolveAskThread(context.WithValue(ctx, slackAskContextKey{}, in), dest, "slack", conversationKey, caller, msg.MessageTS)
+			if err != nil {
+				return nil, "", false, err
+			}
+			if result.SessionID != "" {
+				return productBotTurnRequest(ctx, workspaceUserID, profile, result.ProductConversationRecord, msg, threadID)
+			}
+		}
 	}
 	conversation, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, workspaceUserID, profile, binding, "")
 	if err != nil {
@@ -234,9 +242,6 @@ func (api *StreamingAPI) botProfileTurn(ctx context.Context, userID string, msg 
 		if err != nil {
 			return nil, "", false, err
 		}
-	}
-	if newAsk {
-		indexSlackAsk(ctx, workspaceUserID, profile, conversation, msg, threadID)
 	}
 	return productBotTurnRequest(ctx, workspaceUserID, profile, conversation, msg, threadID)
 }
