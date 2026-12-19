@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,8 +83,9 @@ func TestMoveCreatesPrivateRepoWhenFolderHasNone(t *testing.T) {
 	}
 }
 
-// Review Focus 4: with no GitHub, only work files stay behind; setup and everything else still moves.
-func TestMoveWithoutGitHubSkipsWorkFilesOnly(t *testing.T) {
+// With no GitHub, work files are uploaded as copies (owner, 19 Dec): loose files, and a folder with no remote with
+// everything in Git plus the chat's own changes. Other changed files and key-like ones stay.
+func TestMoveWithoutGitHubUploadsWorkFiles(t *testing.T) {
 	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
 	files := t.TempDir()
 	if err := os.WriteFile(filepath.Join(files, "MEMORY.md"), []byte("m\n"), 0o600); err != nil {
@@ -93,13 +95,42 @@ func TestMoveWithoutGitHubSkipsWorkFilesOnly(t *testing.T) {
 	if err := os.WriteFile(loose, []byte("a,b\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	plan := &continueOnlinePlan{Chat: "Fix", Skipped: []string{}, history: chatWrote(loose)}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(dir, "app")
+	for name, body := range map[string]string{"main.py": "print(1)\n", "server.pem": "x\n"} {
+		if err := os.MkdirAll(app, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(app, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "start"}} {
+		if _, err := continueOnlineGitErr(app, 15*time.Second, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chatFile := filepath.Join(app, "chat.py")
+	for _, path := range []string{chatFile, filepath.Join(app, "other.py")} {
+		if err := os.WriteFile(path, []byte("print(2)\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan := &continueOnlinePlan{Chat: "Fix", Skipped: []string{}, history: chatWrote(loose, chatFile)}
 	continueOnlineCollectFiles(plan, crewroot.Roots{Files: files})
 	plan.settleFiles(nil)
-	if plan.FilesVia != "none" || len(plan.Files) != 0 || len(plan.loose) != 0 || len(plan.Repos) != 0 {
-		t.Fatalf("files=%q copied=%d loose=%d repos=%d, want none", plan.FilesVia, len(plan.Files), len(plan.loose), len(plan.Repos))
+	to := []string{}
+	for _, f := range plan.Files {
+		to = append(to, f.To)
 	}
-	if len(plan.Setup) != 1 || len(plan.Notices) != 1 {
-		t.Fatalf("setup=%d notices=%v, want setup kept and one Connect GitHub notice", len(plan.Setup), plan.Notices)
+	slices.Sort(to)
+	if plan.FilesVia != "direct" || len(plan.loose) != 0 || len(plan.Repos) != 0 || !slices.Equal(to, []string{"code/app/chat.py", "code/app/main.py", "from-mac/report.csv"}) {
+		t.Fatalf("via=%q loose=%v repos=%d files=%v", plan.FilesVia, plan.loose, len(plan.Repos), to)
+	}
+	if len(plan.Setup) != 1 || len(plan.Notices) != 0 || len(plan.Skipped) != 2 {
+		t.Fatalf("setup=%d notices=%v skipped=%v, want setup kept, no notice, the key file and the other change named", len(plan.Setup), plan.Notices, plan.Skipped)
 	}
 }

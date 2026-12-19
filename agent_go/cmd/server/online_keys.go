@@ -176,6 +176,13 @@ func (api *StreamingAPI) macGitHubToken(ctx context.Context, userID, root string
 			if token, err := githubReadCLIToken(ctx, accounts[0]); err == nil {
 				return token
 			}
+		} else if err == nil {
+			// Several logins: the one that reads this project's Knowledge Bases is the one its agent needs online.
+			for _, repo := range effectiveBrainRepoSlugs(movingBrainRepos(effectiveBrainRepos(ctx, userID, root))) {
+				if token, acc := resolveBrainRepoAuthWithCandidates(ctx, userID, repo, cachedLocalGHCLITokens(ctx), false); acc.Pull && token != "" {
+					return token
+				}
+			}
 		}
 	}
 	return ""

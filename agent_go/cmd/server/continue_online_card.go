@@ -565,6 +565,16 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			}
 		})
 	}
+	settleStep := func(n int, text string, ok bool) {
+		finish(n, text)
+		if !ok {
+			update(func() {
+				if plan.Status == "moving" && n < len(plan.Steps) {
+					plan.Steps[n].State = "failed"
+				}
+			})
+		}
+	}
 	fail := func(n int, reason, errDetail, text string) {
 		if ctx.Err() != nil {
 			return // stopped by user; keep the "Stopped by you." state
@@ -807,10 +817,10 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			repos, err = newRepos(ctx, githubTokenValue(rec), plan.Chat, plan.Repos, plan.loose)
 		}
 		if err != nil {
-			// §8: only the work files stay behind; setup, apps, schedules and workers still move.
+			// The files still go, as uploaded copies.
 			logOnlineAgent("repo_failed", "project", plan.macProject, "agent", plan.sourceKey, "reason", "github_repo_failed")
-			update(func() { plan.skipNewRepos("no private GitHub repository") })
-			finish(n, "Could not make a private GitHub repository ("+err.Error()+"); those files stay on this Mac")
+			update(func() { plan.uploadDirectly("github_repo_failed", nil) })
+			finish(n, "Could not make a private GitHub repository ("+err.Error()+"), so your files are uploaded as copies instead")
 		} else {
 			update(func() { plan.Repos, plan.loose = repos, nil })
 			finish(n, "Made a private GitHub repository for your files")
@@ -879,39 +889,68 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		}
 		finish(n, text)
 	}
-	if brains := projectBrainRepos(ctx, plan.macRoot); installSetup && (len(install) > 0 || len(brains) > 0) {
+	// What these two leave undone is checked again before the agent counts as ready (onlineSetupGaps), so it is told to
+	// the online agent and shown to the person but does not settle the outcome yet.
+	setupProblems := []string{}
+	if installSetup && len(install) > 0 {
 		if stopped() {
 			return
 		}
-		n := step("Installing the agent's setup")
+		n := step("Installing the agent's memory and skills")
 		installed, kept, err := installSetupInSpace(ctx, serverSpaceFiles{owner: userID, project: plan.ProjectID, conn: conn}, plan.Chat, install)
-		failed := ""
-		if err != nil {
-			failed = strings.ReplaceAll(err.Error(), "\n", "; ")
-			problems = append(problems, "setup: "+failed)
-		}
 		copied = append(copied, installed...)
-		for _, k := range kept {
-			problems = append(problems, k+": the online project already has a different skill with this name, so it was kept")
+		ready := []string{}
+		if slices.ContainsFunc(install, func(f continueOnlineFile) bool { return f.To == "MEMORY.md" && !f.Dropped }) {
+			ready = append(ready, "memory")
 		}
-		added := addSpaceBrainRepos(brains, func(repo string) error {
-			_, err := callServerTool(ctx, userID, conn, "brain_repos", map[string]any{"crew_id": plan.ProjectID, "action": "add", "repo": repo})
-			return err
-		})
-		logOnlineAgent("setup", "project", plan.macProject, "agent", plan.sourceKey, "instruction_copies", len(setup), "installed", len(installed), "kept", len(kept), "brain_repos", len(added), "brain_wanted", len(brains), "outcome", map[bool]string{true: "failed", false: "done"}[err != nil])
-		// The person sees what did not move, not only the online agent.
-		text := "Installed " + continueOnlineCount(len(installed), "setup file") + " and " + continueOnlineCount(len(added), "Brain repo")
+		if count := len(skillNames(install)) - len(kept); count > 0 {
+			ready = append(ready, continueOnlineCount(count, "skill"))
+		}
+		text := "Ready online: " + firstNonEmptyTrimmed(strings.Join(ready, " and "), "nothing new")
 		if len(kept) > 0 {
 			text += "; the project already had its own " + strings.Join(kept, ", ") + ", so it kept that"
+			update(func() {
+				for _, k := range kept {
+					plan.Skipped = append(plan.Skipped, k+" (the online project has a different one with this name)")
+				}
+			})
 		}
-		if failed != "" {
-			text += "; could not move " + failed
+		if err != nil {
+			failed := strings.ReplaceAll(err.Error(), "\n", "; ")
+			setupProblems = append(setupProblems, "setup: "+failed)
+			text = "Some memory or skills could not move: " + failed
 		}
-		update(func() {
-			if plan.Status == "moving" && n < len(plan.Steps) {
-				plan.Steps[n].State, plan.Steps[n].Text = map[bool]string{true: "failed", false: "done"}[failed != ""], text
+		logOnlineAgent("setup", "project", plan.macProject, "agent", plan.sourceKey, "instruction_copies", len(setup), "skills", len(skillNames(install)), "installed", len(installed), "kept", len(kept), "outcome", map[bool]string{true: "failed", false: "done"}[err != nil])
+		settleStep(n, text, err == nil)
+	}
+	if installSetup {
+		if stopped() {
+			return
+		}
+		wanted := movingBrainRepos(effectiveBrainRepos(ctx, userID, plan.macRoot))
+		n := -1
+		if len(wanted) > 0 {
+			n = step("Linking Knowledge Bases")
+		}
+		linked, missing, company := linkBrainRepos(wanted, serverBrain{owner: userID, project: plan.ProjectID, conn: conn}.calls(ctx))
+		update(func() { plan.brains = linked })
+		ok := len(missing) == 0
+		logOnlineAgent("brain", "project", plan.macProject, "agent", plan.sourceKey, "wanted", len(wanted), "linked", len(linked), "missing", len(missing), "company_unreadable", len(company))
+		missing = append(missing, company...)
+		setupProblems = append(setupProblems, missing...)
+		if n < 0 && len(missing) > 0 {
+			n = step("Linking Knowledge Bases")
+		}
+		if n >= 0 {
+			text := continueOnlineCount(len(linked), "Knowledge Base") + " linked: " + strings.Join(linked, ", ")
+			if len(linked) == 0 {
+				text = "No Knowledge Base linked"
 			}
-		})
+			if len(missing) > 0 {
+				text += "; " + strings.Join(missing, "; ")
+			}
+			settleStep(n, text, ok)
+		}
 	}
 	history := plan.history
 	for len(history) > 1 {
@@ -930,7 +969,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	}
 	n := step("Starting the online agent with the conversation")
 	var reply continueOnlineReply
-	message := continueOnlineFirstMessage(plan, branches, copied, problems)
+	message := continueOnlineFirstMessage(plan, branches, copied, append(slices.Clone(problems), setupProblems...))
 	var err error
 	if plan.Machine {
 		err = api.sendMachineHandoff(ctx, userID, plan.macProject, conn, plan.ProjectID, machineChatInput{Name: plan.Chat, Note: message, History: history}, &reply)
@@ -989,9 +1028,12 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			if !plan.Machine && reply.Address != "" {
 				route = fmt.Sprintf("using messages action=ask target=%q submission_id=%q", reply.Address, "setup-"+reply.ChatID)
 			}
-			done.FollowUp = fmt.Sprintf("Check the completed handoff. Send one setup check %s. Ask the new agent to verify its working folder, expected files and branches, available conversation context and required tools, then reply with what is ready or missing. No changes, credentials or private content. Do not repeat the move or try another destination. Report readiness only from its reply; if pending, say so.", route)
+			done.FollowUp = fmt.Sprintf("Check the completed handoff. Send one setup check %s. Ask the new agent to verify its working folder, expected files and branches, available conversation context and required tools, then reply with what is ready or missing. No changes except to its PROJECT_INSTRUCTIONS.md, no credentials or private content. Do not repeat the move or try another destination. Report readiness only from its reply; if pending, say so.", route)
 		} else {
 			done.FollowUp += " In the same answer ask it to confirm setup and report anything missing, without credentials."
+		}
+		if installSetup {
+			done.FollowUp += onlineSetupCheck(plan.ProjectID, len(setup) > 0, skillNames(install), plan.brains)
 		}
 		for _, app := range plan.movingApps() {
 			route := plan.ProjectID

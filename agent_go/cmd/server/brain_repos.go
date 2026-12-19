@@ -407,7 +407,8 @@ func cachedLocalGHCLITokens(ctx context.Context) []brainAuthCandidate {
 }
 
 // callerGitHubCandidatesForBrain collects ONLY the calling person's own GitHub auth candidates
-// in priority order: project GitHub account -> other saved GitHub accounts (OAuth/PAT) ->
+// in priority order: project GitHub account -> an online project's own GITHUB_TOKEN (the login Run online moves, which
+// everyone who works in the project already has in their turns) -> other saved GitHub accounts (OAuth/PAT) ->
 // local gh CLI accounts (single-user local host) -> local git/SSH fallback.
 func callerGitHubCandidatesForBrain(ctx context.Context, person, workspace string) (candidates []brainAuthCandidate, sources []string, localFallback bool) {
 	seenTok := map[string]bool{}
@@ -431,6 +432,7 @@ func callerGitHubCandidatesForBrain(ctx context.Context, person, workspace strin
 			if rec, err := projectGitHubConnection(ctx, person, workspace); err == nil && rec != nil {
 				addCand("project_github", githubTokenValue(rec))
 			}
+			addCand("project_vault", projectVaultGitHubToken(ctx, person, workspace))
 		}
 		// 2. Caller's other saved GitHub connections (OAuth or PAT).
 		for _, rec := range gitHubConnections(person) {
@@ -451,6 +453,28 @@ func callerGitHubCandidatesForBrain(ctx context.Context, person, workspace strin
 		}
 	}
 	return candidates, sources, localFallback
+}
+
+// projectVaultGitHubToken is the GITHUB_TOKEN in an online project's own Vault, for the people who work in the project
+// (owner, co-owner, User). "" on a Mac, for anyone else, and when the Vault has none.
+func projectVaultGitHubToken(ctx context.Context, person, workspace string) string {
+	project := serverCrewForPath(workspace)
+	if project == "" || runningServerAPI == nil {
+		return ""
+	}
+	switch crewRoleOf(workspace, person) {
+	case crewRoleOwner, crewRoleCoOwner, crewRoleUser:
+	default:
+		return ""
+	}
+	for _, name := range runningServerAPI.crewVaultSecretNames(ctx, project) {
+		if vaultSecretShortName(name) == onlineKeyGitHub {
+			if value, ok := managedGlobalValue(name); ok && strings.TrimSpace(value) != "" {
+				return value
+			}
+		}
+	}
+	return ""
 }
 
 // callerGitHubTokenForBrain resolves the caller's primary GitHub token and whether local

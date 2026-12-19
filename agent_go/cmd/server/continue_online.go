@@ -89,6 +89,8 @@ type continueOnlineRepo struct {
 	Fetch string `json:"fetch"`
 	// create: the folder has no remote; Online Agents v1 makes a private GitHub repository for it at move time.
 	create bool
+	// unborn: a folder with no commit yet, which no branch can carry; its files are uploaded.
+	unborn bool
 	// temp: Root is a temporary folder holding the loose files; removed once pushed.
 	temp bool
 }
@@ -112,7 +114,8 @@ type continueOnlinePlan struct {
 	Files       []continueOnlineFile `json:"files"`
 	Setup       []continueOnlineFile `json:"setup"`
 	Skipped     []string             `json:"skipped"`
-	// FilesVia is how work files move with Online Agents v1: "github" (pushed branches) or "none".
+	// FilesVia is how work files move with Online Agents v1: "github" (pushed branches), "direct" (uploaded copies, when
+	// the person has no GitHub) or "none".
 	FilesVia     string   `json:"files_via,omitempty"`
 	loose        []string // v1: files the chat wrote outside any Git folder; they go into one new private repository
 	apps         []string // v1: the agent's own apps (appsUsedByAgent); they move with it after the handoff
@@ -144,6 +147,7 @@ type continueOnlinePlan struct {
 	linkError       error
 	agentChecks     []string // unresolved task dependencies for the destination check
 	setupIncomplete bool
+	brains          []string        // Knowledge Bases the online agent can read, after the move linked them
 	timers          map[string]bool // protected by continueOnlineCards; at most one transfer per selected ID
 	requirements    agentRequirements
 	model           *destinationModel
@@ -319,6 +323,9 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 	}
 	if plan.Problem == "" {
 		api.reviewContinuation(ctx, userID, plan)
+		if !plan.Machine && featureflags.On("online_agents_v1") {
+			plan.collectUsedSkills(append(personalNativeSkills("claude-code", roots.Files), personalNativeSkills("codex-cli", roots.Files)...))
+		}
 	}
 	if plan.Machine {
 		for i := range plan.Repos {
@@ -820,7 +827,8 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 		}
 		repo.count()
 		if repo.create && repo.Head == "" {
-			plan.Skipped = append(plan.Skipped, repo.Name+" has no commits yet and stays on this Mac")
+			repo.unborn = true
+			plan.Repos = append(plan.Repos, *repo) // settleFiles uploads its files
 			continue
 		}
 		if len(repo.Files) > 0 || repo.Head != "" {
@@ -1285,6 +1293,11 @@ func continueOnlineFirstMessage(plan *continueOnlinePlan, branches []continueOnl
 			rules = append(rules, path)
 		case strings.HasPrefix(path, setupCopies):
 			setup = true
+		case skill == "" && strings.HasPrefix(path, "code/"):
+			folder := strings.Join(strings.SplitN(path, "/", 3)[:2], "/") + "/ (uploaded as copies, without Git)"
+			if !slices.Contains(files, folder) {
+				files = append(files, folder)
+			}
 		case skill == "":
 			files = append(files, path)
 		case !slices.Contains(skills, skill):
@@ -1299,6 +1312,9 @@ func continueOnlineFirstMessage(plan *continueOnlinePlan, branches []continueOnl
 	}
 	if len(skills) > 0 {
 		b.WriteString("\nSkills installed here with their files: " + strings.Join(skills, ", ") + "\n")
+	}
+	if len(plan.brains) > 0 {
+		b.WriteString("\nKnowledge Bases this agent can read here: " + strings.Join(plan.brains, ", ") + ". Look there first for company and project facts.\n")
 	}
 	b.WriteString(onlineInstructionsTask(plan.Chat, rules))
 	if also := alsoFirstMessageLines(plan); len(also) > 0 {
