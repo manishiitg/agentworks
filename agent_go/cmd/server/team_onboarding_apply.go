@@ -161,30 +161,108 @@ func onboardingItemMode(it teamOnboardingItem) string {
 
 func (api *StreamingAPI) fetchOnboardingBundleForWorkspace(ctx context.Context, claims *UserClaims, workspace, project string) (teamOnboardingBundleResponse, string, error) {
 	if IsLocalMode() {
-		paired, found, err := pairedServerCrewFor(claims.UserID, workspace)
-		if err != nil || !found || paired.crewID == "" {
-			return teamOnboardingBundleResponse{Enabled: false, Items: []teamOnboardingItem{}}, "", nil
+		if paired, found, err := pairedServerCrewFor(claims.UserID, workspace); err == nil && found && paired.crewID != "" {
+			var out teamOnboardingBundleResponse
+			route := "/api/crew-teams/" + url.PathEscape(paired.crewID) + "/checklists"
+			if err := crewTeamRemoteJSON(ctx, claims.UserID, paired.conn, http.MethodPost, route, map[string]any{"action": "onboarding_bundle"}, &out); err == nil {
+				return out, paired.crewID, nil
+			}
 		}
-		var out teamOnboardingBundleResponse
-		route := "/api/crew-teams/" + url.PathEscape(paired.crewID) + "/checklists"
-		if err := crewTeamRemoteJSON(ctx, claims.UserID, paired.conn, http.MethodPost, route, map[string]any{"action": "onboarding_bundle"}, &out); err != nil {
-			// Older server without onboarding_bundle or unreachable: stay quiet when flag is off or unsupported.
-			return teamOnboardingBundleResponse{Enabled: false, Items: []teamOnboardingItem{}}, paired.crewID, nil
+		// Project has no Team (or server Team is off): pull Organization-only Recommended bundle from the connected company server (#9057).
+		if conn, ok := companyKeysRemoteServerFor(claims.UserID, workspace); ok {
+			status, data, err := companyKeysRemoteDo(ctx, claims.UserID, conn, http.MethodGet, "/api/org-onboarding/bundle", nil)
+			if err == nil && status == http.StatusOK {
+				var out teamOnboardingBundleResponse
+				if json.Unmarshal(data, &out) == nil {
+					return out, "", nil
+				}
+			}
 		}
-		return out, paired.crewID, nil
+		if unifiedTeamOnboardingEnabled() {
+			return teamOnboardingBundleResponse{Enabled: true, Project: "", Items: []teamOnboardingItem{}}, "", nil
+		}
+		return teamOnboardingBundleResponse{Enabled: false, Items: []teamOnboardingItem{}}, "", nil
 	}
 	if project == "" {
 		project = crewPanelProjectForPath(workspace)
 	}
-	if project == "" {
-		return teamOnboardingBundleResponse{Enabled: false, Items: []teamOnboardingItem{}}, "", nil
+	if project != "" {
+		if team, err := readCrewTeam(project); err == nil && team.On && team.member(claims.UserID) {
+			resp, err := api.crewTeamOnboardingBundleView(ctx, team, claims.UserID)
+			return resp, project, err
+		}
+		if crewOnboardingProjectUser(project, claims.UserID) {
+			return teamOnboardingBundleResponse{Enabled: unifiedTeamOnboardingEnabled(), Project: project, ProjectUser: true, Items: []teamOnboardingItem{}}, project, nil
+		}
 	}
-	team, err := readCrewTeam(project)
-	if err != nil || !team.On || !team.member(claims.UserID) {
-		return teamOnboardingBundleResponse{Enabled: false, Items: []teamOnboardingItem{}}, project, nil
+	// Project has no Team: serve Organization-only Recommended items (#9057, 19 Dec decision).
+	resp, err := api.orgOnboardingBundleView(ctx, claims.UserID)
+	return resp, "", err
+}
+
+func companyAppOnboardingDescription(app personCompanyApp) string {
+	var base string
+	switch app.State {
+	case "connected":
+		if app.CompanyAccount {
+			base = "Connected · organization account"
+		} else {
+			base = "Connected"
+		}
+	case "ask_access":
+		base = "You don’t have access yet"
+	case "asked":
+		base = "Waiting for an admin"
+	case "use_here":
+		if app.CompanyAccount {
+			base = "Organization account, not used here yet"
+		} else {
+			base = "Connected, not used here yet"
+		}
+	case "sign_in_again":
+		base = "Signed out"
+	default:
+		base = "Not connected"
 	}
-	resp, err := api.crewTeamOnboardingBundleView(ctx, team, claims.UserID)
-	return resp, project, err
+	if strings.TrimSpace(app.LinkedKey) != "" {
+		return base + " · Key: " + strings.TrimSpace(app.LinkedKey)
+	}
+	return base
+}
+
+func buildCompanyAppOnboardingItem(id string, app personCompanyApp, desc, prov string, entry teamOnboardingLocalEntry) teamOnboardingResolvedItem {
+	ri := teamOnboardingResolvedItem{
+		teamOnboardingItem: teamOnboardingItem{
+			ID:             id,
+			Kind:           "connect_app",
+			Name:           app.Name,
+			Description:    desc,
+			Version:        app.State,
+			Digest:         "org_app:" + app.Name + ":" + app.State,
+			Audience:       "everyone",
+			AudienceLabel:  "Everyone",
+			Provenance:     prov,
+			ConnectScreen:  app.Opens,
+			AppState:       app.State,
+			CompanyAccount: app.CompanyAccount,
+			LinkedKey:      app.LinkedKey,
+			ForMe:          true,
+		},
+		Mode: "connect",
+	}
+	switch app.State {
+	case "connected":
+		ri.State = "available"
+		ri.AutoAvailable = true
+	case "asked":
+		ri.State = "waiting"
+	default:
+		ri.State = "new"
+		if entry.Skipped {
+			ri.State = "skipped"
+		}
+	}
+	return ri
 }
 
 func (api *StreamingAPI) resolveTeamOnboardingState(ctx context.Context, claims *UserClaims, workspace, project string) (teamOnboardingStateResponse, teamOnboardingLocalLedger, error) {
@@ -427,14 +505,23 @@ func (api *StreamingAPI) resolveTeamOnboardingState(ctx context.Context, claims 
 
 	steps.mark(&steps.itemsTime)
 
-	// Merge actionable Organization OAuth / Connect apps (replaces CompanyAppsChatNotice in the unified banner, #8766).
-	if !IsLocalMode() && workspace != "" {
-		if appsView, _, err := api.personCompanyApps(ctx, claims.UserID, workspace); err == nil && !appsView.PanelHidden {
+	// Merge all visible Organization apps (server + Mac, with or without a Team) with full CompanyAppsPanelRow state parity (#9057, 19 Dec decision).
+	if workspace != "" {
+		if appsView, err := api.companyAppsForWorkspace(ctx, claims.UserID, workspace); err == nil {
+			// Index existing app/vault_mcp/connect_app items by normalized name so an item recommended by both Org and Team shows once.
+			existingAppIdx := map[string]int{}
+			for i, ri := range resolved {
+				if ri.Kind == "app" || ri.Kind == "vault_mcp" || ri.Kind == "connect_app" {
+					existingAppIdx[strings.ToLower(strings.TrimSpace(ri.Name))] = i
+				}
+			}
 			for _, app := range appsView.Apps {
-				if !app.NeedsYou || app.Hidden {
+				if app.Hidden {
 					continue
 				}
-				if app.State != "connect" && app.State != "sign_in_again" && app.State != "use_here" {
+				switch app.State {
+				case "connect", "sign_in_again", "use_here", "ask_access", "asked", "connected":
+				default:
 					continue
 				}
 				id := "org_app:" + app.Name
@@ -442,39 +529,33 @@ func (api *StreamingAPI) resolveTeamOnboardingState(ctx context.Context, claims 
 					continue
 				}
 				seen[id] = true
-				entry := ledger.Entries[id]
-				ri := teamOnboardingResolvedItem{
-					teamOnboardingItem: teamOnboardingItem{
-						ID:            id,
-						Kind:          "connect_app",
-						Name:          app.Name,
-						Description:   "Organization app · Sign in with your own account",
-						Version:       app.State,
-						Digest:        "org_app:" + app.Name + ":" + app.State,
-						Audience:      "everyone",
-						AudienceLabel: "Everyone",
-						Provenance:    "org",
-						ConnectScreen: app.Opens,
-						ForMe:         true,
-					},
-					Mode:  "connect",
-					State: "new",
+
+				desc := companyAppOnboardingDescription(app)
+				prov := "org"
+				if idx, dup := existingAppIdx[strings.ToLower(strings.TrimSpace(app.Name))]; dup {
+					if resolved[idx].Provenance == "team" || resolved[idx].Provenance == "org_team" {
+						prov = "org_team"
+					}
+					// Replace the generic Team Vault entry with the richer Organization app entry (preserving merged provenance).
+					resolved[idx] = buildCompanyAppOnboardingItem(id, app, desc, prov, ledger.Entries[id])
+					continue
 				}
-				if entry.Skipped {
-					ri.State = "skipped"
-				}
-				resolved = append(resolved, ri)
+				resolved = append(resolved, buildCompanyAppOnboardingItem(id, app, desc, prov, ledger.Entries[id]))
 			}
 		}
 	}
 
 	steps.mark(&steps.apps)
 
+	rev := bundle.Revision
+	if rev == 0 && len(resolved) > 0 {
+		rev = 1
+	}
 	out := teamOnboardingStateResponse{
-		Enabled:      true,
+		Enabled:            true,
 		SetupAllowed:       true,
 		Project:            bundle.Project,
-		Revision:           bundle.Revision,
+		Revision:           rev,
 		Items:              resolved,
 		People:             bundle.People,
 		PersonalMCPCatchUp: personalMCPCatchUpOn(),
@@ -674,7 +755,7 @@ func buildBatchedOnboardingPrompt(items []teamOnboardingResolvedItem) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("Complete the remaining Team Onboarding items in this project in one pass, verify each one, and summarize what is ready (never ask for or paste secret values in chat — keep keys in Vault):\n")
+	b.WriteString("Complete the remaining Recommended items in this project in one pass, verify each one, and summarize what is ready (never ask for or paste secret values in chat — keep keys in Vault):\n")
 	for i, it := range items {
 		fmt.Fprintf(&b, "\n%d. **%s** (%s)", i+1, it.Name, it.Kind)
 		if it.Description != "" {

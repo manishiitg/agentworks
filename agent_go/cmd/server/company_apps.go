@@ -894,6 +894,19 @@ func (api *StreamingAPI) handlePersonCompanyApps(w http.ResponseWriter, r *http.
 	writeUsersJSON(w, http.StatusOK, view)
 }
 
+// companyAppsForWorkspace resolves the Organization apps view for person in workspace across both
+// paired Mac projects (with Mac Google/Slack builtin overlay) and server/unpaired projects.
+func (api *StreamingAPI) companyAppsForWorkspace(ctx context.Context, person, workspace string) (personCompanyAppsView, error) {
+	if view, handled, result := api.pairedCompanyApps(ctx, person, workspace); handled {
+		if result != "ok" {
+			return personCompanyAppsView{}, errors.New("Your company server could not be reached")
+		}
+		return api.withMacBuiltins(ctx, person, workspace, view), nil
+	}
+	view, _, err := api.personCompanyApps(ctx, person, workspace)
+	return view, err
+}
+
 // logCompanyAppsShown records, when it changes, what the person's project panel and Connections show: how many company
 // apps, how many need them (the plug button's dot), and whether they hid the panel row.
 func logCompanyAppsShown(person, workspace, source string, view personCompanyAppsView) {
