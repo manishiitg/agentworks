@@ -15,9 +15,14 @@ import {
 } from './pairAccess'
 import type { CrewShareChatOption, TeamTabAgent, TeamTarget } from './teamApi'
 
-export function PairingAvailability({ agent, target }: { agent?: TeamTabAgent; target?: TeamTarget }) {
+/** An agent on the person's Mac answers only while that Mac is on; an online one, or one on an SSH machine, does not depend on it. */
+export function runsOnMac(agent?: TeamTabAgent, target?: TeamTarget): boolean {
   const onMac = agent?.place ? agent.place === 'mac' : Boolean(target?.localProject)
-  if (!onMac || target?.sshConnection || agent?.online_project) return null
+  return onMac && !target?.sshConnection && !agent?.online_project
+}
+
+export function PairingAvailability({ agent, target }: { agent?: TeamTabAgent; target?: TeamTarget }) {
+  if (!runsOnMac(agent, target)) return null
   return <p className="mb-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
     This agent runs on your Mac. It can’t reply when your Mac is asleep, off or offline.
   </p>

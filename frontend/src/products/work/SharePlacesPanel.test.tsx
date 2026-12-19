@@ -333,7 +333,7 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     expect(button('People').getAttribute('aria-pressed')).toBe('true')
     expect(document.body.textContent).toContain('Maya')
     expect(document.body.textContent).toContain('Co-owner · Inherited project access')
-    await act(async () => button('Places').click())
+    await act(async () => button('Slack & apps').click())
     expect(document.querySelector('[data-share-dest="team"]')).toBeNull()
     expect(document.querySelector('[data-share-dest="slack"]')).not.toBeNull()
     expect(document.body.textContent).toContain('Google Apps')

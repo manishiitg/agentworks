@@ -1,7 +1,7 @@
 import { requestTeamCard } from '../../utils/agentPurposeDraft'
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowLeftRight, ChevronDown, CircleHelp, GitFork, Plus, Share2, Users, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, CircleHelp, GitFork, MessageSquare, Pencil, Plus, Share2, Users, X } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { HeaderIconHint } from '../../components/chat/HeaderIconHint'
 import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
@@ -13,7 +13,7 @@ import { AudiencePeoplePicker } from './AudiencePeoplePicker'
 import { useClaudeAIMirroredViewers } from './ClaudeAILinkMenuItem'
 import { openCrewAccess } from './MacSharedAgents'
 import { SharePeoplePanel } from './SharePeoplePanel'
-import { buildShareStatusItems, type ShareAccessChange } from './shareAccessModel'
+import { buildShareStatusItems, sharePill, type ShareAccessChange } from './shareAccessModel'
 import { AgentFunctionList, SharePermissionsPanel } from './SharePermissionsPanel'
 import { ShareAskAgent, WRITE_PERMISSIONS_PROMPT } from './ShareAskAgent'
 import { UnifiedShare, placeSummary, useShareTime } from './UnifiedShare'
@@ -630,7 +630,8 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   })
   const summaryLabel = status.length ? status.join(' · ') : sharePlacesEnabled && !placeNames ? 'Check access' : 'Private'
   const preferenceKey = meId ? JSON.stringify([target?.connection, target?.sshConnection, target?.project, meId]) : undefined
-  const chipSize = unified && status.length ? 'h-6 min-w-6 max-w-48 gap-1 px-1.5 text-[11px] max-md:h-8' : mine ? 'size-6 shrink-0 justify-center max-md:size-8' : 'h-6 min-w-0 shrink gap-1 px-2 text-[11px] max-md:h-8'
+  const pill = sharePill(peopleSource, current, currentPeople.length)
+  const chipSize = unified && (pill.ask || pill.collaborate) ? 'h-6 min-w-6 shrink-0 gap-1.5 px-1.5 text-[11px] max-md:h-8' : mine ? 'size-6 shrink-0 justify-center max-md:size-8' : 'h-6 min-w-0 shrink gap-1 px-2 text-[11px] max-md:h-8'
   const chip = (on: boolean, tone: 'pair' | 'team', which: 'pair' | 'team') => `inline-flex ${chipSize} items-center rounded-full border leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${open === which ? 'ring-2 ring-primary/60' : ''} ${on
     ? tone === 'team' ? 'border-success/60 bg-success/10 text-success' : 'border-primary/60 bg-primary/10 text-primary'
     : 'border-border text-muted-foreground hover:border-primary hover:text-foreground'}`
@@ -872,10 +873,12 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
           onEndLegacySession={endLegacySession}
           onInvite={() => { setOpenPanel(null); openCrewAccess(projectId, '', 'team', 'people') }}
           placeNames={placeSummary(sharePlaces)}
-          onOpenPlaces={() => openTab('Places')}
+          onOpenApps={() => openTab('Slack & apps')}
+          rule={shownLines.when_others_ask}
+          onOpenPermissions={() => openTab('Permissions')}
         />
       )}
-      places={hasPlaces && (
+      apps={hasPlaces && (
         <SharePlacesPanel
           externalOnly
           preferenceKey={preferenceKey && 'team-share-place:' + preferenceKey}
@@ -920,9 +923,9 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
       : unified ? <HeaderIconHint label={'Share · ' + summaryLabel} description="Choose who can ask, who can read and reply here, and where this agent can respond.">
         <button ref={teamChip} type="button" data-testid="team-chip" data-chip="share" data-full-chat={current} aria-haspopup="dialog" aria-expanded={open === 'team'}
           onClick={() => setOpen(open === 'team' ? null : 'team')} className={chip(status.length > 0, 'team', 'team')}>
-          <Share2 aria-hidden="true" className="size-3.5 shrink-0" />
-          {status.length > 0 && <><span className="truncate max-sm:hidden">Share · {status[0]}</span>
-            {status.length > 1 && <span className="shrink-0 max-sm:hidden">+{status.length - 1}</span>}</>}
+          {pill.ask && <span data-testid="share-pill-ask" className="inline-flex items-center gap-1"><MessageSquare aria-hidden="true" className="size-3 shrink-0" />{pill.ask}</span>}
+          {pill.collaborate && <span data-testid="share-pill-collaborate" className="inline-flex items-center gap-1"><Pencil aria-hidden="true" className="size-3 shrink-0" />{pill.collaborate}</span>}
+          {!pill.ask && !pill.collaborate && <Share2 aria-hidden="true" className="size-3.5 shrink-0" />}
         </button>
       </HeaderIconHint> : <>
         <HeaderIconHint label={`Pairing · ${pairLabel}`}

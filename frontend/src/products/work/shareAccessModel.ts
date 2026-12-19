@@ -363,6 +363,15 @@ export function buildShareChangesForRecipients(
   })
 }
 
+/** The header pill (owner, 19 Dec): who can ask and how many can collaborate, each only when on. The rest is in the hover. */
+export function sharePill(source: ShareAccessSource | undefined, fullAudience: string, fullPeople: number): { ask: string; collaborate: string } {
+  const named = (source?.ask_people?.length || 0) + (source?.org_ask_teams?.length || 0) + (source?.org_ask_people?.length || 0)
+  return {
+    ask: source?.org_shared ? 'Org' : source?.shared ? 'Team' : named ? String(named) : '',
+    collaborate: fullAudience === 'whole_team' ? 'Team' : fullAudience === 'chosen' && fullPeople ? String(fullPeople) : '',
+  }
+}
+
 export function buildShareStatusItems({
   source,
   fullLabel,
