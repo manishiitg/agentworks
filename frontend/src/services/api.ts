@@ -1044,6 +1044,8 @@ export const agentApi = {
 
   // Stop session/agent execution (preserves conversation history)
   stopSession: async (sessionId: string, cancelAgents: boolean = false, preserveConversation: boolean = false): Promise<void> => {
+    // An empty ID would be filled in with the chat on screen, and stop that one instead.
+    if (!sessionId) return
     const params = new URLSearchParams()
     if (cancelAgents) params.set('cancelAgents', 'true')
     if (preserveConversation) params.set('preserveConversation', 'true')
@@ -1055,6 +1057,7 @@ export const agentApi = {
   // Cancel only the currently running LLM turn for a session.
   // force: close the agent's program for this chat when Stop did not end the turn (#3188).
   cancelCurrentTurn: async (sessionId: string, force = false): Promise<void> => {
+    if (!sessionId) return
     await api.post(force ? '/api/session/cancel-turn?force=true' : '/api/session/cancel-turn', {}, {
       headers: { 'X-Session-ID': sessionId }
     })
