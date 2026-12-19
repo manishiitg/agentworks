@@ -53,3 +53,21 @@ func TestAskBackgroundIsBoundAndWriteOnce(t *testing.T) {
 		t.Fatal("another owner could read snapshot")
 	}
 }
+
+func TestAskStampedTailRejectsOtherSpeakers(t *testing.T) {
+	var events []codeChatEventRecord
+	for _, source := range []string{"", "team_pair", "agent_message", "owner_app"} {
+		var q codeChatEventRecord
+		q.Type = "user_message"
+		q.ExecutionID = "turn" + source
+		q.Data.Data.Metadata.Source = source
+		q.Data.Data.Content = "Question"
+		a := q
+		a.Type = "unified_completion"
+		a.Data.Data.FinalResult = "Answer"
+		events = append(events, q, a)
+	}
+	if got := askStampedTail("owner", events); len(got) != 1 {
+		t.Fatal("wrong speakers")
+	}
+}

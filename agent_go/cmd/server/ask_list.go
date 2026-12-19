@@ -121,7 +121,7 @@ func (api *StreamingAPI) handleAskThreads(w http.ResponseWriter, r *http.Request
 		log.Printf("[ASK_THREAD] event=refused reason=%s", reason)
 		externalError(w, code, reason, "Asks are unavailable for this agent.")
 	}
-	if !askThreadsEnabled() || IsLocalMode() {
+	if (!askThreadsEnabled() && r.Method != http.MethodGet) || IsLocalMode() {
 		refuse(404, "feature_off")
 		return
 	}

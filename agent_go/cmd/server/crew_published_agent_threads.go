@@ -207,28 +207,18 @@ func (api *StreamingAPI) deliverPublishedAgentMessage(ctx context.Context, c age
 	}
 	main := conversation
 	tailTurns := 0
-	isolated := boundAskThread(dest) || startsAskThread(source, dest, m)
+	rollback := boundAskThread(dest) && !askThreadsEnabled()
+	isolated := !rollback && (boundAskThread(dest) || startsAskThread(source, dest, m))
 	if isolated {
-		key := askThreadKey(dest)
-		if key == "" || key == main.ConversationKey {
-			return "", admissionRefused("Invalid Ask binding.")
+		thread, reason, e := api.resolveAskThread(ctx, dest, askThreadSource(source), c.ID, publishedAsker(source), m.ID)
+		if e != nil {
+			log.Printf("[ASK_THREAD] event=refused reason=%s", reason)
+			return "", e
 		}
-		side := binding
-		side.ConversationKey, side.AuthoritativeSessionID, side.ProjectDefaultAgentKey, side.ProjectDefaultAddress = key, "", "", false
-		conversation, err = defaultProductConversationRegistryStore().resolveOrCreate(ctx, dest.UserID, profile, side, "")
-		if err != nil {
-			return "", agentDeliveryTransient(err)
+		if main.SessionID != thread.Main.SessionID {
+			return "", admissionRefused("This chat changed. Please retry.")
 		}
-		if conversation.ConversationKey != key || conversation.SessionID == main.SessionID || (boundAskThread(dest) && (dest.Session != conversation.SessionID || dest.AskMainSession != main.SessionID)) {
-			log.Printf("[ASK_THREAD] event=refused reason=session_binding")
-			return "", admissionRefused("This Ask thread was replaced.")
-		}
-		background := askBackground{Owner: dest.UserID, Key: key, Session: conversation.SessionID, Source: askThreadSource(source), Inbox: c.ID, Asker: publishedAsker(source)}
-		tailTurns, err = ensureAskBackground(background, main, c.Messages)
-		if err != nil {
-			log.Printf("[ASK_THREAD] event=refused reason=background_storage thread_id=%s", key)
-			return "", agentDeliveryTransient(fmt.Errorf("Ask background unavailable"))
-		}
+		conversation, tailTurns = thread.ProductConversationRecord, thread.TailTurns
 		ctx = context.WithValue(ctx, askThreadMainKey{}, main)
 	}
 	if api.agentMessageSessionClosed(conversation.SessionID) {
@@ -280,7 +270,10 @@ func (api *StreamingAPI) deliverPublishedAgentMessage(ctx context.Context, c age
 				if endpoint.PublishedAgent != dest.PublishedAgent || endpoint.PublishedAsker != dest.PublishedAsker || endpoint.UserID != dest.UserID || endpoint.ChatKey != dest.ChatKey || endpoint.Session != dest.Session {
 					break
 				}
-				endpoint.Session = conversation.SessionID
+				endpoint.AskRollback = rollback
+				if !rollback {
+					endpoint.Session = conversation.SessionID
+				}
 				if isolated {
 					endpoint.ChatKey = conversation.ConversationKey
 					endpoint.AskMainSession = main.SessionID

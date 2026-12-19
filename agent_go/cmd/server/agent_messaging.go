@@ -87,6 +87,7 @@ func (l *agentMessageLane) Unlock() {
 type productAskChannelKey struct{}
 
 type agentMessageEndpoint struct {
+	AskRollback    bool                 `json:"ask_rollback,omitempty"`
 	AskMainSession string               `json:"ask_main_session,omitempty"`
 	ProductAsk     bool                 `json:"product_ask,omitempty"` // Server product Ask service, never an agent-supplied identity.
 	Hosted         *hostedBridgeBinding `json:"hosted_chat,omitempty"`
@@ -398,7 +399,10 @@ func messageEndpointMatches(e agentMessageEndpoint, userID string, c triggerLink
 	// A published agent's endpoint is bound to its exact chat and session (one agent, one chat, #3469). That chat is
 	// also its owner's registered agent, so the caller may carry the owner's named identity; the exact binding decides.
 	if e.PublishedAgent != "" && !e.External {
-		return e.UserID == userID && e.ReplyInbox != "" && e.Session != "" && c.Chat != nil && c.Chat.Key == e.ChatKey && c.Chat.SessionID == e.Session
+		if e.UserID != userID || e.ReplyInbox == "" || e.Session == "" || c.Chat == nil {
+			return false
+		}
+		return c.Chat.Key == e.ChatKey && c.Chat.SessionID == e.Session || e.AskRollback && boundAskThread(e) && e.AskMainSession != "" && c.Chat.Key == e.PublishedAgent && c.Chat.SessionID == e.AskMainSession
 	}
 	if e.NamedAgentID != c.NamedAgentID {
 		return false

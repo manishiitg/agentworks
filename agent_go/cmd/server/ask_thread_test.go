@@ -39,11 +39,13 @@ func TestAskThreadLane(t *testing.T) {
 	d := dest
 	d.ReplyInbox, d.PublishedAgent, d.PublishedAsker = c.ID, d.ChatKey, source.UserID
 	d.ChatKey, d.Session = askThreadKey(d), "side"
+	d.AskMainSession = "main"
 	c.Endpoints[1] = d
 	t.Setenv("AGENTWORKS_ASK_THREADS", "0")
-	if askLaneDestination(c, m).Session != "side" {
-		t.Fatal("existing reply changed lanes")
+	if askLaneDestination(c, m).Session != "main" || c.Endpoints[1].Session != "side" {
+		t.Fatal("rollback lost binding or failed to use Main")
 	}
+	d.AskMainSession = "main"
 	c.Endpoints[1] = dest
 	if askLaneDestination(c, m).Session != "main" {
 		t.Fatal("flag off changed routing")
