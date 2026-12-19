@@ -34,7 +34,7 @@ function formatTime(value?: string): string {
 
 const CALLER_KIND: Record<string, string> = { crew: 'Project', workflow: 'Workflow', user: 'External connection' }
 
-const STATUS_LABEL: Record<string, string> = { queued: 'Queued', running: 'Running', completed: 'Done', failed: 'Failed' }
+const STATUS_LABEL: Record<string, string> = { awaiting_approval: 'Waiting for approval', queued: 'Queued', running: 'Running', completed: 'Done', failed: 'Failed' }
 
 function FieldTable({ label, schema }: { label: string; schema?: CrewFunctionSchema }) {
   const fields = schemaFields(schema)

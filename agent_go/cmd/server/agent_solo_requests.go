@@ -166,6 +166,31 @@ func soloNeedsForUser(ctx context.Context, viewer string) []soloWorkNeed {
 	return soloNeedsFromSnapshot(viewer, s)
 }
 
+func needRequestTargetsUser(dest agentMessageEndpoint, m agentMessage, userID string) bool {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return false
+	}
+	if dest.UserID == userID {
+		return true
+	}
+	return slices.Contains(m.RecipientUserIDs, userID)
+}
+
+func needRequestTargetUsers(dest agentMessageEndpoint, m agentMessage) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, id := range append([]string{dest.UserID}, m.RecipientUserIDs...) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
 func soloNeedsFromSnapshot(viewer string, s agentMessageStore) []soloWorkNeed {
 	out := []soloWorkNeed{}
 	if strings.TrimSpace(viewer) == "" {
@@ -174,17 +199,23 @@ func soloNeedsFromSnapshot(viewer string, s agentMessageStore) []soloWorkNeed {
 	now := time.Now().UTC()
 	for _, c := range s.Conversations {
 		dest := c.Endpoints[1]
-		if dest.Kind != agentSoloPersonKind || dest.UserID != viewer || len(c.Messages) == 0 {
+		if dest.Kind != agentSoloPersonKind || len(c.Messages) == 0 {
 			continue
 		}
 		m := c.Messages[0]
+		if !needRequestTargetsUser(dest, m, viewer) {
+			continue
+		}
 		state, _ := agentTaskState(c, m, now)
 		if state != "open" {
 			continue
 		}
 		asker := c.Endpoints[0]
 		links, files := agentTaskLinksAndFiles(c, m)
-		ownerLabel := firstNonEmptyTrimmed(dest.Label, shareOwnerLabel(viewer), "Owner")
+		ownerLabel := firstNonEmptyTrimmed(shareOwnerLabel(viewer), dest.Label, "Owner")
+		if len(m.RecipientUserIDs) == 0 {
+			ownerLabel = firstNonEmptyTrimmed(dest.Label, shareOwnerLabel(viewer), "Owner")
+		}
 		out = append(out, soloWorkNeed{
 			ID:        m.ID,
 			InboxID:   c.ID,
@@ -366,14 +397,18 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 	request := c.Messages[0]
 	now := time.Now().UTC()
 	before, _ := agentTaskState(*c, request, now)
-	if c.Endpoints[1].UserID != person {
+	if !needRequestTargetsUser(c.Endpoints[1], request, person) {
 		agentMessageMu.Unlock()
 		log.Printf("[NEEDS_YOU] event=answer_refused mode=solo reason=not_for_you request=%s person=%s", messageID, person)
 		return apicontract.NeedAnswerResponse{}, crewWorkRefusal{"not_for_you", "This request is for someone else, so only they can answer it"}
 	}
 	if before != "open" {
+		fnApprovalID := request.FunctionApprovalCallID
 		agentMessageMu.Unlock()
 		if _, hasReply := agentTaskLatestReply(*c, request); !hasReply && personNeedExpired(*c, request, now) {
+			if fnApprovalID != "" {
+				api.expireFunctionApprovalCall(lookupCrewFunctionCall(fnApprovalID))
+			}
 			log.Printf("[NEEDS_YOU] event=answer_refused mode=solo reason=expired request=%s person=%s", messageID, person)
 			return apicontract.NeedAnswerResponse{}, crewWorkRefusal{"not_waiting", "That request expired"}
 		}
@@ -391,7 +426,14 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 		}
 		choice = request.Buttons[at]
 	}
-	name := firstNonEmptyTrimmed(c.Endpoints[1].Label, shareOwnerLabel(person), "Owner")
+	if request.FunctionApprovalCallID != "" && !dismissed && !strings.EqualFold(choice, "Approve") && !strings.EqualFold(choice, "Deny") {
+		agentMessageMu.Unlock()
+		return apicontract.NeedAnswerResponse{}, fmt.Errorf("Answer with Approve or Deny")
+	}
+	name := firstNonEmptyTrimmed(shareOwnerLabel(person), c.Endpoints[1].Label, "Owner")
+	if len(request.RecipientUserIDs) == 0 {
+		name = firstNonEmptyTrimmed(c.Endpoints[1].Label, shareOwnerLabel(person), "Owner")
+	}
 	text := fmt.Sprintf("%s answered %q: %s. Carry on with that answer.", name, request.Title, choice)
 	switch {
 	case choice == "":
@@ -414,10 +456,15 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 		TaskReplyTo: request.ID,
 		Text:        text,
 	}
-	agentTeamDeliveryFor(&s, c, &reply)
+	if request.FunctionApprovalCallID != "" {
+		reply.Delivery, reply.DeliveredAt = "delivered", now
+	} else {
+		agentTeamDeliveryFor(&s, c, &reply)
+	}
 	c.Messages = append(c.Messages, reply)
 	conversation := *c
 	projectID := c.Endpoints[1].ID
+	recipients := needRequestTargetUsers(c.Endpoints[1], request)
 	err = saveAgentMessageStore(ctx, s)
 	agentMessageMu.Unlock()
 	if err != nil {
@@ -425,12 +472,23 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 	}
 	after, _ := agentTaskState(conversation, request, now)
 	logAgentTask(conversation, request, before, after, reply)
-	notifyCancelPhoneFallback(person, notifyTeamNeedSession(projectID, request.ID), "answered")
+	for _, recipient := range recipients {
+		notifyCancelPhoneFallback(recipient, notifyTeamNeedSession(projectID, request.ID), "answered")
+		livefeed.Default.PublishToUser(livefeed.NeedsYou, recipient, "")
+	}
 	log.Printf("[NEEDS_YOU] event=answered mode=solo inbox=%s request=%s button=%q note_chars=%d person=%s", conversation.ID, request.ID, choice, len([]rune(comment)), person)
 	if projectID != "" {
 		publishCrewPanelChanged(projectID)
 	}
-	livefeed.Default.PublishToUser(livefeed.NeedsYou, person, "")
+	if request.FunctionApprovalCallID != "" {
+		approved := strings.EqualFold(choice, "Approve") && !dismissed
+		note, _ := api.resolveFunctionApprovalDecision(ctx, request.FunctionApprovalCallID, person, approved, comment)
+		return apicontract.NeedAnswerResponse{
+			Answer:    firstNonEmptyTrimmed(choice, "Deny"),
+			Delivered: true,
+			Note:      note,
+		}, nil
+	}
 	api.kickAgentMessages(conversation.ID)
 	return apicontract.NeedAnswerResponse{
 		Answer:    firstNonEmptyTrimmed(choice, "note"),

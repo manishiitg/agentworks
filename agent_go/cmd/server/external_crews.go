@@ -90,7 +90,9 @@ func externalCrewCallResponse(ctx context.Context, call *crewFunctionCall, wait 
 		delete(target, "workspace_path")
 	}
 	addFunctionCallPending(out, call)
-	if status, _ := out["status"].(string); status != "completed" && status != "failed" {
+	if status, _ := out["status"].(string); status == crewFunctionStatusAwaitingApproval {
+		out["next"] = "Waiting for a maintainer to approve this function via Needs you. You will be told when it is approved, denied, or expires (or check with functions action=status)."
+	} else if status != "completed" && status != "failed" {
 		// A poll that waits is cheap: it returns the moment the call finishes (PLAT-837).
 		where := "in the project's chat"
 		if call.IsolatedExecution {
