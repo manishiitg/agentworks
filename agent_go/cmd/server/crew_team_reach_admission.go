@@ -268,7 +268,7 @@ func crewTeamBridgeDirectoryItemsWithLoader(reaches, own []crewTeamReachableAgen
 		if row.Online {
 			presence = "Online"
 		}
-		item := map[string]interface{}{"agent_name": row.Address, "name": row.Name, "purpose": row.Purpose, "examples": row.Examples, "label": row.Name, "id": row.Address, "target": row.Address, "agent_id": row.ID, "team_project_id": row.Team, "team_name": row.TeamName, "owner": row.Person, "kind": "team_agent", "type": "Shared agent", "shared": true, "place": row.Place, "terminal": row.Terminal, "online": row.Online, "presence": presence, "reach": "Ask or send through AgentBridge; replies stay in the original inbox."}
+		item := map[string]interface{}{"agent_name": row.Address, "name": row.Name, "purpose": row.Purpose, "examples": row.Examples, "label": row.Name, "id": row.Address, "target": row.Address, "agent_id": row.ID, "team_project_id": row.Team, "team_name": row.TeamName, "owner": row.Person, "kind": "team_agent", "type": "Shared agent", "shared": true, "place": row.Place, "machine_kind": row.MachineKind, "machine_name": row.MachineName, "terminal": row.Terminal, "online": row.Online, "presence": presence, "reach": "Ask or send through AgentBridge; replies stay in the original inbox."}
 		rule, teamOwnerID := agentMetaFor(row.Team, row.ID)
 		ownerID := firstNonEmptyTrimmed(row.PersonID, teamOwnerID)
 		if ownerID != "" {

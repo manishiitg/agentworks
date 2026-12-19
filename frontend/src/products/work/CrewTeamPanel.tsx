@@ -16,7 +16,7 @@ import { fillLastAgentDraft } from '../../utils/agentPurposeDraft'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import { useCrewAgentsStore } from '../../components/chat/AgentCard'
-import { SharedWithTeamRow } from './SharedWithTeamRow'
+import { OnlineAgentsSection } from './OnlineAgentsSection'
 import { isUnifiedShareEnabled, launchDirectAskAgent, pairExpiresAtFor, resolveSharedPinScope, teammateAccessLevel, type PinnedAskAgent } from './sharedAgentPins'
 import { teamPanelAgentToPinned } from './TeamRoutes'
 
@@ -52,7 +52,7 @@ export function CrewTeamPanel({ scope, projectId, team, selectedPerson, onPerson
   return admitted && crew.projectId !== projectId
  }, [coOwnerReadIds, crew.projectId, projectId])
  if(collapsed)return null
- if(team.error) return <p role="alert" className="px-1 text-[11px] text-muted-foreground">Could not load this Team. Try again.</p>
+ if(team.error) return <><p role="alert" className="px-1 text-[11px] text-muted-foreground">Could not load this Team. Try again.</p><OnlineAgentsSection/></>
  if(!enabled || !team.view) return null
  const roster=teamRoster(team.view)
  const unifiedShare = isUnifiedShareEnabled(team.view)
@@ -239,6 +239,5 @@ export function CrewTeamPanel({ scope, projectId, team, selectedPerson, onPerson
  }
  const openProject=(id:string)=>{const project=id.replace(/^project:/,'');if(target?.connection)openProjectInPlace(target.connection,{surface:'work',id:project},'team_panel');else window.open(`/projects/${encodeURIComponent(project)}`,'_blank','noopener')}
  const current=activeTabMeta.hasActiveTab ? openChatTeamAgent(team,projectId) : undefined
- const sharedRow = team.view.online_agents_v1 && team.view.panel_kind !== 'mac_team' ? <SharedWithTeamRow teamName={team.view.team.name} agents={team.view.shared_with_team || []} onAsk={agent => { if (target) launchDirectAskAgent(projectId, { project: agent.project_id, connection: target.connection }, { id: agent.id, address: agent.address, name: agent.name, purpose: agent.purpose, projectId: agent.project_id, projectName: agent.project_name, connection: target.connection, source: 'org' }) }} /> : null
- return <>{sharedRow}<TeamPanel viewerScope={JSON.stringify([server,user,target?.connection,target?.project])} overlaps={current?.overlaps} connection={target?.connection} target={target||undefined} teamName={team.view.team.name} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={team.view.panel_kind!=='online_team' && team.view.team.folder_access ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync}/> : undefined} panelKind={team.view.panel_kind} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} scope={scope} agents={rows} onAsk={ask} list={list} sectionDisplay={sectionDisplay} unifiedShare={unifiedShare} pinScope={pinScope} projectId={projectId} hasNoOwnChats={hasNoOwnChats} keepPin={keepPin} onlineAgentsV1={team.view.online_agents_v1===true}/></>
+ return <TeamPanel viewerScope={JSON.stringify([server,user,target?.connection,target?.project])} overlaps={current?.overlaps} connection={target?.connection} target={target||undefined} teamName={team.view.team.name} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} files={team.view.panel_kind!=='online_team' && team.view.team.folder_access ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync}/> : undefined} panelKind={team.view.panel_kind} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} scope={scope} agents={rows} onAsk={ask} list={list} sectionDisplay={sectionDisplay} unifiedShare={unifiedShare} pinScope={pinScope} projectId={projectId} hasNoOwnChats={hasNoOwnChats} keepPin={keepPin} onlineAgentsV1={team.view.online_agents_v1===true} sharedWithTeam={team.view.panel_kind!=='mac_team'?team.view.shared_with_team:undefined}/>
 }

@@ -10,17 +10,20 @@ import (
 
 // mentionPickerItem is a single server-decided row in the composer's # picker (#7862).
 type mentionPickerItem struct {
-	ID           string `json:"id"`
-	Target       string `json:"target"`
-	Kind         string `json:"kind"` // "own_agent" | "team_member" | "team_agent" | "linked_agent" | "org_agent"
-	Name         string `json:"name"`
-	Purpose      string `json:"purpose,omitempty"`
-	Owner        string `json:"owner,omitempty"`
-	OwnerID      string `json:"owner_id,omitempty"`
-	ProjectID    string `json:"project_id,omitempty"`
-	ProjectName  string `json:"project_name,omitempty"`
-	DeviceID     string `json:"device_id,omitempty"`
-	MachineName  string `json:"machine_name,omitempty"`
+	ID          string `json:"id"`
+	Target      string `json:"target"`
+	Kind        string `json:"kind"` // "own_agent" | "team_member" | "team_agent" | "linked_agent" | "org_agent"
+	Name        string `json:"name"`
+	Purpose     string `json:"purpose,omitempty"`
+	Owner       string `json:"owner,omitempty"`
+	OwnerID     string `json:"owner_id,omitempty"`
+	ProjectID   string `json:"project_id,omitempty"`
+	ProjectName string `json:"project_name,omitempty"`
+	DeviceID    string `json:"device_id,omitempty"`
+	MachineName string `json:"machine_name,omitempty"`
+	// Place and MachineKind say where the agent runs ("server", "mac"), for the row's icon.
+	Place        string `json:"place,omitempty"`
+	MachineKind  string `json:"machine_kind,omitempty"`
 	ChatID       string `json:"chat_id,omitempty"`
 	AgentID      string `json:"agent_id,omitempty"`
 	Online       bool   `json:"online,omitempty"`
@@ -117,6 +120,8 @@ func mentionRowToItem(row map[string]interface{}, kind, projectID, projectName, 
 		ProjectName: firstNonEmptyTrimmed(projectName, stringField(row["crew_name"]), stringField(row["team_name"])),
 		DeviceID:    firstNonEmptyTrimmed(deviceID, stringField(row["device_id"])),
 		MachineName: firstNonEmptyTrimmed(machineName, stringField(row["machine_name"])),
+		Place:       stringField(row["place"]),
+		MachineKind: stringField(row["machine_kind"]),
 		ChatID:      stringField(row["chat_id"]),
 		AgentID:     stringField(row["agent_id"]),
 		Online:      online,
@@ -561,6 +566,7 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 				kind = "own_agent"
 			}
 			item := mentionRowToItem(row, kind, "", "", "", "")
+			item.Place = "server" // both kinds are online agents
 			if mentionItemMatchesQuery(item, q) {
 				mp.OrgAgents = append(mp.OrgAgents, item)
 			}

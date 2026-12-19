@@ -48,7 +48,7 @@ function PlanEditor({ target, plan, onSaved, onCancel }: { target: TeamTarget; p
   </div>
 }
 
-// Team Agents and Brain already have their own destinations. Keep the first task
+// Agents and Brain already have their own destinations. Keep the first task
 // here without fetching either directory or changing previously featured agents.
 export function TeamOnboardingPlan({ target, projectId, children }: { target: TeamTarget; projectId: string; children?: ReactNode }) {
   const [{ view, error }, setView] = usePlan(target)

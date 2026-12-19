@@ -24,6 +24,10 @@ const state = vi.hoisted(() => ({
 }))
 
 vi.mock('../../services/clientEvents', () => ({ reportClientEvent: vi.fn() }))
+vi.mock('../../api/orgAgents', async importOriginal => ({
+  ...await importOriginal<typeof import('../../api/orgAgents')>(),
+  orgAgentsApi: { list: vi.fn(async () => ({ bots: [], can_share_online: false })), pin: vi.fn() },
+}))
 vi.mock('./TeamAgentAsk', () => ({ AgentAskThread: () => <div data-testid="legacy-inline-thread" /> }))
 vi.mock('../../components/chat/AgentCard', async importOriginal => ({
   ...await importOriginal<typeof import('../../components/chat/AgentCard')>(),
@@ -189,21 +193,21 @@ describe('Unified Share receiver UX (#8903, #9006)', () => {
       )
 
     try {
-      // Day 1 (0 own chats): auto-expands Team Agents with all 4 accessible teammate rows (each once, deduplicating dual-1).
+      // Day 1 (0 own chats): auto-expands Agents with all 4 accessible teammate rows (each once, deduplicating dual-1).
       await renderRoutes([namedAskNoPurpose, viewOnlyNoAddress, dualFullAndAsk, { ...dualFullAndAsk }, inheritedCoOwner], true)
-      const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Team Agents (4)"]')!
+      const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Agents (4)"]')!
       expect(toggle.getAttribute('aria-expanded')).toBe('true')
       const rows = host.querySelectorAll('[data-testid="team-agent-row"]')
       expect(rows).toHaveLength(4)
 
       const accessOf = (id: string) =>
-        host.querySelector(`[data-testid="team-agent-row"][data-id="${id}"] [data-testid="team-agent-access"] [role="img"]`)
-      expect(accessOf('ask-named')?.getAttribute('aria-label')).toBe('Shared · Ask only')
-      expect(accessOf('view-only-1')?.getAttribute('aria-label')).toBe('View only')
-      expect(accessOf('dual-1')?.getAttribute('aria-label')).toBe('Paired · Read & reply')
-      expect(accessOf('crew:chat:bob-inh')?.getAttribute('aria-label')).toBe('View only')
-      expect(accessOf('ask-named')?.querySelector('svg')).toBeTruthy()
-      expect(accessOf('dual-1')?.innerHTML).not.toBe(accessOf('ask-named')?.innerHTML)
+        host.querySelector(`[data-testid="team-agent-row"][data-id="${id}"] [data-testid="team-agent-access"]`)
+      expect(accessOf('ask-named')?.textContent).toBe('Ask')
+      expect(accessOf('ask-named')?.getAttribute('title')).toBe('Shared · Ask only')
+      expect(accessOf('view-only-1')?.textContent).toBe('View')
+      expect(accessOf('dual-1')?.textContent).toBe('Collaborate')
+      expect(accessOf('dual-1')?.getAttribute('title')).toBe('Paired · Read & reply')
+      expect(accessOf('crew:chat:bob-inh')?.textContent).toBe('View')
       const photo = host.querySelector<HTMLButtonElement>('[aria-label="View profile for Release bot"]')!
       expect(photo.title).toBe('Sam')
       expect(photo.textContent).toBe('S')
@@ -233,14 +237,14 @@ describe('Unified Share receiver UX (#8903, #9006)', () => {
       expect(openAskSpy).toHaveBeenCalledTimes(1)
       expect(openFullSpy).toHaveBeenCalledTimes(2)
 
-      // Unpin removes pin only — row remains visible in Team Agents on the right.
+      // Unpin removes pin only — row remains visible in Agents on the right.
       await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Unpin Audit log"]')!.click())
       expect(useSharedAgentPinsStore.getState().isPinned(pinScope, 'view-only-1')).toBe(false)
       expect(host.querySelector('[data-testid="team-agent-row"][data-id="view-only-1"]')).toBeTruthy()
 
-      // Once viewer creates an own chat, Team Agents collapses automatically with count.
+      // Once viewer creates an own chat, Agents collapses automatically with count.
       await renderRoutes([ownChat, namedAskNoPurpose, viewOnlyNoAddress, dualFullAndAsk, inheritedCoOwner], false)
-      expect(host.querySelector<HTMLButtonElement>('button[aria-label="Team Agents (4)"]')?.getAttribute('aria-expanded')).toBe('false')
+      expect(host.querySelector<HTMLButtonElement>('button[aria-label="Agents (4)"]')?.getAttribute('aria-expanded')).toBe('false')
 
       // Dual-access expiry: dual-1 falls back from Read & reply -> Ask while staying pinned; full revocation prunes pin.
       await renderRoutes([ownChat, { ...dualFullAndAsk, pair_expires_at: pastExpiry }], false)

@@ -1,0 +1,110 @@
+import { useEffect, useMemo, useState } from 'react'
+import { ONLINE_AGENTS_CHANGED_EVENT, orgAgentsApi, type OnlineAgentPinChange, type OrgSharedBot } from '../../api/orgAgents'
+import type { TeamPanelAgent } from './TeamPanel'
+import type { PinnedAskAgent } from './sharedAgentPins'
+
+const nameKey = (connection: string | undefined, project: string | undefined, person: string | undefined, name: string) =>
+  [connection || '', (project || '').replace(/^project:/, ''), person || '', name.trim().toLowerCase()].join('\n')
+
+/** The person's online agents: the ones they maintain, most recently used first, then the ones they pinned. Chats with the
+ * same name in one project show once, as the latest; the project lists them all. */
+export function onlineAgentRows(bots: OrgSharedBot[]): OrgSharedBot[] {
+  const maintained = bots.filter(bot => bot.can_maintain).sort((a, b) => (b.last_active_at || '').localeCompare(a.last_active_at || ''))
+  const pinned = bots.filter(bot => !bot.can_maintain && bot.pinned)
+  const seen = new Set<string>()
+  const latest = maintained.filter(bot => {
+    const key = nameKey(bot.connection_id, bot.project_id, bot.maker_id, bot.name)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return [...latest, ...pinned]
+}
+
+/** Whether a Team row and an online agent are the same agent: its chat or address, or its name, project and person. */
+export function sameAgent(row: TeamPanelAgent, bot: OrgSharedBot): boolean {
+  if (row.watch_key === bot.chat_key || row.id === bot.chat_key || (!!row.address && row.address === bot.address)) return true
+  return !!row.online_project && !!row.person_id && nameKey('', row.online_project, row.person_id, row.name) === nameKey('', bot.project_id, bot.maker_id, bot.name)
+}
+
+/** An online agent as a row of the one Agents list, with the same card as a Team agent. */
+export function onlineAgentRow(bot: OrgSharedBot): TeamPanelAgent {
+  return {
+    id: bot.id, watch_key: bot.chat_key, address: bot.address, name: bot.name, person: bot.maker_name, person_id: bot.maker_id,
+    connection: bot.connection_id, online_project: bot.project_id, mine: bot.mine, online: true, place: 'server',
+    can_message: true, shared: true, purpose: bot.purpose || undefined, examples: bot.examples,
+    when_others_ask: bot.when_others_ask, questions_only: bot.questions_only,
+  }
+}
+
+export function onlineAskTarget(bot: OrgSharedBot): PinnedAskAgent {
+  return {
+    id: bot.id,
+    address: bot.address,
+    name: bot.name,
+    ownerId: bot.maker_id,
+    ownerName: bot.maker_name,
+    purpose: bot.purpose || undefined,
+    examples: bot.examples,
+    questionsOnly: bot.questions_only,
+    functions: bot.functions,
+    online: bot.online,
+    projectId: bot.project_id,
+    projectName: bot.project_name,
+    connection: bot.connection_id,
+    source: 'org',
+  }
+}
+
+// Whether this screen has shown the list before: only then does a failed load say so instead of staying out of the way.
+const SEEN_KEY = 'agentworks:online-agents-seen'
+function seenBefore(): boolean {
+  try { return localStorage.getItem(SEEN_KEY) === '1' } catch { return false }
+}
+
+/** One read of the agents the person can reach online; a failed one is tried again every 30 seconds. A pin shows at once,
+ * on every screen that lists the agent. */
+export function useOnlineAgents() {
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [state, setState] = useState<{ v1: boolean; bots: OrgSharedBot[] } | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const load = () => {
+      orgAgentsApi
+        .list()
+        .then(resp => {
+          if (!alive) return
+          setFailed(false)
+          setState({ v1: resp.online_agents_v1 === true, bots: resp.bots })
+          try { localStorage.setItem(SEEN_KEY, resp.online_agents_v1 === true ? '1' : '0') } catch { /* this screen only */ }
+        })
+        .catch(() => {
+          if (!alive) return
+          setFailed(true)
+          setState(current => current ?? { v1: seenBefore(), bots: [] })
+          clearTimeout(timer)
+          timer = setTimeout(load, 30000)
+        })
+    }
+    const changed = (event: Event) => {
+      const change = (event as CustomEvent<OnlineAgentPinChange | null>).detail
+      if (!change) { load(); return }
+      setState(current => current && { ...current, bots: current.bots.map(bot =>
+        bot.project_id === change.projectId && bot.chat_key === change.chatKey ? { ...bot, pinned: change.pinned } : bot) })
+    }
+    load()
+    window.addEventListener(ONLINE_AGENTS_CHANGED_EVENT, changed)
+    return () => {
+      alive = false
+      clearTimeout(timer)
+      window.removeEventListener(ONLINE_AGENTS_CHANGED_EVENT, changed)
+    }
+  }, [attempt])
+
+  const bots = state?.bots
+  const rows = useMemo(() => onlineAgentRows(bots || []), [bots])
+  return { v1: state?.v1 === true, loaded: state !== null, bots: bots || [], rows, failed, retry: () => setAttempt(n => n + 1) }
+}

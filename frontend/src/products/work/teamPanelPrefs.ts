@@ -8,14 +8,14 @@ export const TEAM_PANEL_SECTIONS: readonly { key: TeamPanelSectionKey; label: st
   { key: 'catch_up', label: 'Catch up' },
   { key: 'onboarding', label: 'Onboarding' },
   { key: 'brain', label: 'Team Brain' },
-  { key: 'agents', label: 'Team Agents' },
+  { key: 'agents', label: 'Agents' },
 ]
 
 /** Available toggleable Team panel sections for this view (#8839, #9031).
  * Duplicate Team Brain is omitted once the unified Brain panel is available,
  * and retained only when the viewer has no access to the Brain panel (e.g. projectUser). */
 export function availableTeamPanelSections(
-  view: Pick<TeamTabView, 'team' | 'team_panel' | 'panel_kind' | 'agents' | 'reachable'> | undefined,
+  view: Pick<TeamTabView, 'team' | 'team_panel' | 'panel_kind' | 'agents' | 'reachable' | 'online_agents_v1'> | undefined,
   menuKeys?: readonly string[],
   options?: { includeBrain?: boolean },
 ): { key: TeamPanelSectionKey; label: string }[] {
@@ -26,6 +26,7 @@ export function availableTeamPanelSections(
     menuKeys?.includes('onboarding'),
   )
   const hasAgents = Boolean(
+    view.online_agents_v1 ||
     (view.agents || []).some(agent => Boolean(agent.id || agent.key) && (agent.mine ? agent.shared : Boolean(agent.can_message && agent.address && (agent.shared || (!agent.chat_invited && !agent.can_pair_write && !!agent.chat_private_line))))) ||
     (view.reachable || []).some(row => !row.worker && Boolean(row.agent_id) && Boolean(row.address)),
   )

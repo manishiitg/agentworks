@@ -16,6 +16,10 @@ import {
   useSharedAgentPinsStore,
   type PinnedAskAgent,
 } from '../sharedAgentPins'
+import { Avatar } from '../../../components/ui/Avatar'
+import { AgentCardOnHover } from '../AgentCardPreview'
+import { AgentPlaceIcon } from '../AgentPlaceIcon'
+import { onlineAgentRow, onlineAskTarget } from '../onlineAgents'
 import { openListedOwnAgent } from '../openOwnOnlineAgent'
 import { teamChanged } from '../teamApi'
 import { useCompanyPageStore } from './companyPageStore'
@@ -137,26 +141,6 @@ export function OrganizationAgentsPanel({
 
   const { isPinned, togglePin } = useSharedAgentPins(pinScope)
 
-  const toPinnedOrgAgent = useCallback(
-    (bot: OrgSharedBot): PinnedAskAgent => ({
-      id: bot.id,
-      address: bot.address,
-      name: bot.name,
-      ownerId: bot.maker_id,
-      ownerName: bot.maker_name,
-      purpose: bot.purpose || undefined,
-      examples: bot.examples,
-      questionsOnly: bot.questions_only,
-      functions: bot.functions,
-      online: bot.online,
-      projectId: bot.project_id,
-      projectName: bot.project_name,
-      connection: bot.connection_id,
-      source: 'org',
-    }),
-    [],
-  )
-
   useEffect(() => {
     if (typeof initialUnifiedShare === 'boolean') setUnifiedShare(initialUnifiedShare)
   }, [initialUnifiedShare])
@@ -185,13 +169,13 @@ export function OrganizationAgentsPanel({
       for (const bot of resp.bots) {
         liveIds.add(bot.id)
         if (bot.address) liveIds.add(bot.address)
-        const mapped = toPinnedOrgAgent(bot)
+        const mapped = onlineAskTarget(bot)
         updates.set(bot.id, mapped)
         if (bot.address) updates.set(bot.address, mapped)
       }
       useSharedAgentPinsStore.getState().reconcile(liveScope, liveIds, { source: 'org', updates })
     },
-    [authUserId, toPinnedOrgAgent],
+    [authUserId],
   )
 
   // Keep load's deps independent of unifiedShare/connections/callbacks so flipping unified_share
@@ -276,7 +260,7 @@ export function OrganizationAgentsPanel({
           selectedProjectId || bot.project_id,
           { project: bot.project_id, ...(bot.connection_id ? { connection: bot.connection_id } : {}) },
           {
-            ...toPinnedOrgAgent(bot),
+            ...onlineAskTarget(bot),
             initialQuestion: question,
           },
         )
@@ -313,7 +297,7 @@ export function OrganizationAgentsPanel({
 
   const togglePinned = (bot: OrgSharedBot, pinned: boolean) => {
     if (!onlineV1) {
-      togglePin(toPinnedOrgAgent(bot))
+      togglePin(onlineAskTarget(bot))
       return
     }
     setBots(current => current.map(b => (b.id === bot.id ? { ...b, pinned: !pinned } : b)))
@@ -327,15 +311,14 @@ export function OrganizationAgentsPanel({
     const pinned = onlineV1 ? bot.pinned === true : isPinned(bot.id) || isPinned(bot.address)
     return (
       <li key={bot.address || bot.id} className="flex items-center gap-1 rounded-lg pr-2 hover:bg-muted/60">
+        <AgentCardOnHover agent={onlineAgentRow(bot)} className="min-w-0 flex-1">
         <button
           type="button"
           aria-label={bot.mine ? `Open ${bot.name}` : `Ask ${bot.name}`}
           onClick={() => handleAsk(bot)}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex w-full min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <span aria-hidden="true" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-xs font-bold text-primary">
-            {bot.name.trim().slice(0, 2).toUpperCase() || 'AG'}
-          </span>
+          <Avatar name={bot.maker_name || bot.name} connection={bot.connection_id} className="h-8 w-8 shrink-0 rounded-full text-xs" />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium text-foreground">{bot.name}</span>
             <span className="block truncate text-xs text-muted-foreground">
@@ -346,13 +329,15 @@ export function OrganizationAgentsPanel({
           <span className="max-w-[35%] shrink-0 truncate text-xs text-muted-foreground">
             {bot.mine ? sharedWith(bot) : `From ${bot.maker_name}`}
           </span>
+          <AgentPlaceIcon agent={onlineAgentRow(bot)} />
         </button>
+        </AgentCardOnHover>
         {unifiedShare && !bot.mine && (
           <button
             type="button"
             aria-pressed={pinned}
             aria-label={pinned ? `Unpin ${bot.name}` : `Pin ${bot.name}`}
-            title={onlineV1 ? (pinned ? 'Remove from your Online agents' : 'Keep in your Online agents') : (pinned ? 'Remove from the left menu' : 'Keep in the left menu')}
+            title={pinned ? 'Unpin from left menu' : 'Pin to left menu'}
             onClick={() => togglePinned(bot, pinned)}
             className={`grid h-7 w-7 shrink-0 place-items-center rounded-md hover:bg-muted ${pinned ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}
           >

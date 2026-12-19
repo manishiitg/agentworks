@@ -302,7 +302,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   const homeSectionDisplay: TeamPanelSectionDisplay = {
     showAgents,
     showPeople: false,
-    onHideAgents: () => hideWithToast('agents', 'Team Agents'),
+    onHideAgents: () => hideWithToast('agents', 'Agents'),
   }
   return <div data-team-sidebar={inline ? "true" : undefined} className="mx-auto w-full min-w-0 max-w-md text-sm">
     {/* One title (owner, 19:38): in the sidebar the footer's Team row is the header and holds the ⚙ menu. */}
@@ -340,11 +340,10 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
                 action={<button type="button" aria-label="Hide Team Brain" title="Hide Team Brain into ⚙" onClick={() => hideWithToast('brain', 'Team Brain')}
                   className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">Hide</button>} />}
             </>}
-            {!team.on && view.panel_kind !== 'online_team' ? <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} />
+            {!team.on && view.panel_kind !== 'online_team' ? <><PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} /><OnlineAgentsSection /></>
               : inline ? inline.roster(catchUp, peopleList, homeSectionDisplay)
               : <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId} onPersonSelect={setPersonId} onCatchUp={catchUp} list={peopleList} sectionDisplay={homeSectionDisplay} />}
           </>}
-          <OnlineAgentsSection teamProjects={(view.online_projects || []).map(project => project.project_id)} />
         </>}
         {selected === 'catch_up' && <InlineTeamCatchUp key={activity.key ?? projectId} projectId={projectId} view={view} target={target} activity={activity} />}
         {selected === 'panel_agents' && (inline

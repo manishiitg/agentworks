@@ -386,7 +386,7 @@ function ensureStorageSync(): void {
   })
 }
 
-/** Single viewer/server/project/machine/folder-scoped pin hook shared across Left menu, Right Team Agents, Direct Ask header, and Org directory (#8903, #9006). */
+/** Single viewer/server/project/machine/folder-scoped pin hook shared across Left menu, Right Agents, Direct Ask header, and Org directory (#8903, #9006). */
 export function useSharedAgentPins(scope?: SharedPinScope | null) {
   const scopeKey = sharedPinScopeKey(scope)
   const viewer = scope?.viewer || ''
@@ -525,7 +525,7 @@ export function formatRemainingMinutes(expiresAt?: string, now = Date.now()): st
 }
 
 /**
- * Single opener for Direct Ask across Right -> Team Agents, Left -> Shared with you (pinned Ask),
+ * Single opener for Direct Ask across Right -> Agents, Left -> Shared with you (pinned Ask),
  * and Organization -> Agents (#8903), delegating directly to terminalConversationSelection.openAskAgent.
  */
 export function launchDirectAskAgent(projectId: string, target: TeamTarget, agent: terminalSelection.DirectAskAgent): void {

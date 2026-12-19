@@ -10,6 +10,10 @@ import type { TeamTabView } from './teamApi'
 import { TeamRoutes } from './TeamRoutes'
 import type { TeamPanelAgent } from './TeamPanel'
 
+vi.mock('../../api/orgAgents', async importOriginal => ({
+  ...await importOriginal<typeof import('../../api/orgAgents')>(),
+  orgAgentsApi: { list: vi.fn(async () => ({ bots: [], can_share_online: false })), pin: vi.fn() },
+}))
 vi.mock('./TeamAgentAsk', () => ({teamAgentMail:vi.fn()}))
 Object.assign(globalThis, {IS_REACT_ACT_ENVIRONMENT:true})
 
@@ -33,7 +37,7 @@ it('does not confuse Pairing with sharing an agent', async () => {
     root.render(<TeamRoutes agents={agents} scope="here" target={{project:'here'}} openOwn={vi.fn()}/>))
   try {
     await render(rows)
-    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Team Agents (2)"]')!
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Agents (2)"]')!
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(host.querySelector('[aria-label="Ask Guide"]')).toBeNull()
     await act(async () => toggle.click())
@@ -51,7 +55,7 @@ it('does not confuse Pairing with sharing an agent', async () => {
     const direct: TeamPanelAgent = {...base, id:'direct', shared:false, chat_readable:false,
       chat_private_line:'Ask only', mine:false, online:true, place:'server'}
     await render([direct, paired, {...direct,id:'denied',can_message:false}])
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Team Agents (1)"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Agents (1)"]')!.click())
     expect(host.querySelectorAll('[aria-label="Ask Release check"]')).toHaveLength(1)
     await render([{...direct,can_message:false}])
     expect(host.childElementCount).toBe(0)
@@ -67,7 +71,7 @@ it('lists my shared agents with Open, keeps private agents out, and pins a profi
   try {
     await act(async () => root.render(<TeamRoutes scope="team" agents={rows} target={{project:'team'}} openOwn={openOwn}/>))
     const click = (name: string) => act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="' + name + '"]')!.click())
-    await click('Team Agents (1)')
+    await click('Agents (1)')
     expect(host.querySelector('[aria-label="View profile for Reviewer"]')?.getAttribute('title')).toBe('You')
     expect(host.textContent).not.toContain('Private helper')
     expect(host.querySelector('[aria-label="Ask Reviewer"]')).toBeNull()
@@ -95,7 +99,7 @@ it('shows only profile details on Team Agent hover or focus, without sending an 
   vi.useFakeTimers()
   try {
     await act(async () => root.render(<TeamRoutes scope="team" agents={[agent]} target={{project:'team'}} openOwn={vi.fn()}/>))
-    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Team Agents (1)"]')!
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Agents (1)"]')!
     await act(async () => toggle.click())
     const ask = host.querySelector<HTMLButtonElement>('[aria-label="Ask Release helper"]')!
     expect(host.textContent).not.toContain('Maintainer')
