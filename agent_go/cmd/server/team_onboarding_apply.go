@@ -188,7 +188,13 @@ func (api *StreamingAPI) fetchOnboardingBundleForWorkspace(ctx context.Context, 
 }
 
 func (api *StreamingAPI) resolveTeamOnboardingState(ctx context.Context, claims *UserClaims, workspace, project string) (teamOnboardingStateResponse, teamOnboardingLocalLedger, error) {
+	// Step timing for slow answers only (team health 19 Dec: p50 461 / p95 927 ms with no step timing, so the slow
+	// step was blind). Fast answers stay quiet; a slow one logs at most once a minute per project and person.
+	var steps teamOnboardingSteps
+	steps.start(time.Now())
+	defer func() { steps.logIfSlow(project, claims.UserID) }()
 	bundle, teamProject, err := api.fetchOnboardingBundleForWorkspace(ctx, claims, workspace, project)
+	steps.mark(&steps.bundle)
 	if err != nil {
 		return teamOnboardingStateResponse{}, teamOnboardingLocalLedger{}, err
 	}
@@ -200,6 +206,7 @@ func (api *StreamingAPI) resolveTeamOnboardingState(ctx context.Context, claims 
 		return teamOnboardingStateResponse{Enabled: true, SetupAllowed: false, Project: bundle.Project, Revision: bundle.Revision, Items: []teamOnboardingResolvedItem{}}, teamOnboardingLocalLedger{Entries: map[string]teamOnboardingLocalEntry{}}, nil
 	}
 	ledger, err := readTeamOnboardingLedger(claims.UserID, workspace)
+	steps.mark(&steps.ledger)
 	if err != nil {
 		return teamOnboardingStateResponse{}, teamOnboardingLocalLedger{}, err
 	}
@@ -232,6 +239,8 @@ func (api *StreamingAPI) resolveTeamOnboardingState(ctx context.Context, claims 
 		}
 	}
 
+	steps.mark(&steps.plugins)
+
 	// Resolve project schedules once when any schedule item exists.
 	schedulesByID := map[string]productScheduleJob{}
 	localProjectID := firstNonEmptyTrimmed(crewPanelProjectForPath(workspace), project)
@@ -243,10 +252,13 @@ func (api *StreamingAPI) resolveTeamOnboardingState(ctx context.Context, claims 
 		}
 	}
 
+	steps.mark(&steps.schedules)
+
 	workspaceAPIURL := getWorkspaceAPIURL()
 	commandsPath := path.Join(workspace, commands.CustomCommandsSubPath)
 	seen := map[string]bool{}
 	resolved := make([]teamOnboardingResolvedItem, 0, len(bundle.Items))
+	steps.items = len(bundle.Items)
 
 	for _, it := range bundle.Items {
 		if !it.ForMe {
@@ -303,9 +315,11 @@ func (api *StreamingAPI) resolveTeamOnboardingState(ctx context.Context, claims 
 				slug = normalizeOnboardingSlug(it.Name)
 			}
 			edited, editErr := installedCompanySkillEdited(workspaceAPIURL, workspace, slug)
+			steps.skillChecks++
 			if entry.AppliedDigest == "" {
 				if editErr == nil && !edited {
 					// Already installed and matching marker.
+					steps.skillScans++
 					if inv, err := skills.DiscoverSkillsIn(workspaceAPIURL, workspace); err == nil && inv != nil {
 						found := false
 						for _, sk := range inv.Skills {
@@ -340,6 +354,7 @@ func (api *StreamingAPI) resolveTeamOnboardingState(ctx context.Context, claims 
 		case "command":
 			cmdName := firstNonEmptyTrimmed(entry.LocalCommandName, it.CommandName, normalizeOnboardingSlug(it.Name))
 			cmd, err := commands.GetCommandAt(workspaceAPIURL, commandsPath, cmdName)
+			steps.commandReads++
 			if err != nil || cmd == nil {
 				ri.State = "new"
 			} else if entry.AppliedDigest == it.Digest {
@@ -410,6 +425,8 @@ func (api *StreamingAPI) resolveTeamOnboardingState(ctx context.Context, claims 
 		})
 	}
 
+	steps.mark(&steps.itemsTime)
+
 	// Merge actionable Organization OAuth / Connect apps (replaces CompanyAppsChatNotice in the unified banner, #8766).
 	if !IsLocalMode() && workspace != "" {
 		if appsView, _, err := api.personCompanyApps(ctx, claims.UserID, workspace); err == nil && !appsView.PanelHidden {
@@ -450,6 +467,8 @@ func (api *StreamingAPI) resolveTeamOnboardingState(ctx context.Context, claims 
 			}
 		}
 	}
+
+	steps.mark(&steps.apps)
 
 	out := teamOnboardingStateResponse{
 		Enabled:      true,

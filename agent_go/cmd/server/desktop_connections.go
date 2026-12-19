@@ -1171,10 +1171,16 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		sshProxyOp = classifySSHProxyOp(r.Method, path)
 	}
 	sshProxyRecorded := false
+	var proxySteps *desktopProxySteps
 	proxy := &httputil.ReverseProxy{
 		Transport:     transport,
 		FlushInterval: -1,
 		Rewrite: func(pr *httputil.ProxyRequest) {
+			if !isStream {
+				var traceCtx context.Context
+				traceCtx, proxySteps = traceDesktopProxy(pr.Out.Context())
+				pr.Out = pr.Out.WithContext(traceCtx)
+			}
 			pr.SetURL(target)
 			pr.Out.URL.Path = upstreamPath
 			pr.Out.URL.RawPath = ""
@@ -1210,6 +1216,7 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			proxySteps.logIfSlow(c.ID, path, resp.StatusCode, nil)
 			clearDesktopProxyUnreachable(c.ID)
 			if projectInventoryMutation {
 				forgetDesktopInventory(owner, c.ID)
@@ -1244,6 +1251,7 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 			return nil
 		},
 		ErrorHandler: func(out http.ResponseWriter, req *http.Request, proxyErr error) {
+			proxySteps.logIfSlow(c.ID, path, 0, proxyErr)
 			if projectInventoryMutation {
 				log.Printf("[CREW_PROJECT] event=proxy_mutation_failed connection=%s kind=%s method=%s path=%q ms=%d err=%v", c.ID, logContextValue(c.Kind), r.Method, path, time.Since(proxyStarted).Milliseconds(), proxyErr)
 			}
