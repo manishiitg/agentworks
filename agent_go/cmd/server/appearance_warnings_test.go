@@ -20,7 +20,7 @@ func TestAppearanceThemeWarnings(t *testing.T) {
 				"error":            "#ff667a",
 			},
 		}
-		theme.CSS = `[data-theme-row="agent"][data-theme-agent-selected="true"] { background: hsl(var(--primary) / .14); } [role="menuitem"]:focus-visible { outline: 2px solid #58c4ff; } .conversation-markdown :not(pre) > code { background: hsl(var(--foreground) / 0.06); border: 0; } [data-theme-surface="code"] { outline: 1px solid hsl(var(--primary) / .3); }`
+		theme.CSS = `[data-theme-row="agent"][data-theme-agent-selected="true"] { background: hsl(var(--primary) / .14); box-shadow: none !important; } [data-theme-row="agent"][data-theme-agent-selected="true"]::before { content: ""; background: #58c4ff; } span.rounded-full[data-theme-agent-state="running"] { box-shadow: 0 0 0 2px hsl(var(--info) / .22); } [role="menuitem"]:focus-visible { outline: 2px solid #58c4ff; } .conversation-markdown :not(pre) > code { background: hsl(var(--foreground) / 0.06); border: 0; } [data-theme-surface="code"] { outline: 1px solid hsl(var(--primary) / .3); }`
 		if got := appearanceThemeWarnings(theme); len(got) != 0 {
 			t.Fatalf("expected 0 warnings, got %v", got)
 		}
@@ -46,7 +46,7 @@ func TestAppearanceThemeWarnings(t *testing.T) {
 		theme.Materials = map[string]appearanceMaterial{"panel": {Blur: &blur}}
 		theme.Chat = &appearanceChat{ReadingWidthPX: &reading}
 		theme.Borders = map[string]appearanceBorder{"selected_agent": {WidthPX: &width}}
-		theme.CSS = `[data-theme-surface="menu"] [role="menuitem"]:focus{box-shadow:inset 3px 0 #fff} [data-theme-row="agent"] > button[aria-current="page"]{background:#111} [data-app-main] + aside[data-theme-surface="panel"]{background:#000} .conversation-markdown :not(pre) > code { background: rgba(126,232,250,.13); border: 1px solid rgba(196,181,253,.24); }`
+		theme.CSS = `[data-theme-surface="menu"] [role="menuitem"]:focus{box-shadow:inset 3px 0 #fff} [data-theme-row="agent"] > button[aria-current="page"]{background:#111} [data-app-main] + aside[data-theme-surface="panel"]{background:#000} .conversation-markdown :not(pre) > code { background: rgba(126,232,250,.13); border: 1px solid rgba(196,181,253,.24); } [data-theme-row="agent"][data-theme-agent-selected="true"]::before { background: #7ee8fa; } span.rounded-full[data-theme-agent-state="running"]::after { content: ""; inset: -4px; border: 2px solid #38bdf8; }`
 
 		got := strings.Join(appearanceThemeWarnings(theme), "\n")
 		for _, want := range []string{
@@ -61,6 +61,8 @@ func TestAppearanceThemeWarnings(t *testing.T) {
 			`[data-theme-row="agent"] > button`,
 			`[data-app-main] + aside`,
 			`inline <code> spans`,
+			`[data-theme-agent-state="running"]`,
+			`clearing box-shadow: none`,
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("missing warning containing %q in:\n%s", want, got)
@@ -86,6 +88,39 @@ func TestAppearanceThemeWarnings(t *testing.T) {
 		for _, tc := range cases {
 			if got := appearanceHasBoxedInlineCode(tc.css); got != tc.want {
 				t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("detects running dot ::after rings and selected-row strip ring clashes", func(t *testing.T) {
+		dotCases := []struct {
+			name string
+			css  string
+			want bool
+		}{
+			{"after ring", `span.rounded-full[data-theme-agent-state="running"]::after { content: ""; inset: -4px; border: 2px solid #38bdf8; }`, true},
+			{"before ring", `[data-theme-agent-state="running"]::before { content: ""; }`, true},
+			{"calm halo only", `span.rounded-full[data-theme-agent-state="running"] { box-shadow: 0 0 0 2px hsl(var(--info) / .22); }`, false},
+			{"commented out ring", `/* span.rounded-full[data-theme-agent-state="running"]::after { content: ""; } */`, false},
+		}
+		for _, tc := range dotCases {
+			if got := appearanceHasRunningDotPseudoRing(tc.css); got != tc.want {
+				t.Errorf("running dot %s: got %v, want %v", tc.name, got, tc.want)
+			}
+		}
+
+		rowCases := []struct {
+			name string
+			css  string
+			want bool
+		}{
+			{"strip without clearing ring", `[data-theme-row="agent"]::before { content: ""; width: 3px; } [data-theme-row="agent"][data-theme-agent-selected="true"] { background: rgba(126,232,250,.13); }`, true},
+			{"strip with box-shadow none", `[data-theme-row="agent"]::before { content: ""; width: 3px; } [data-theme-row="agent"][data-theme-agent-selected="true"] { background: rgba(126,232,250,.13); box-shadow: none !important; }`, false},
+			{"no strip at all", `[data-theme-row="agent"][data-theme-agent-selected="true"] { background: rgba(126,232,250,.13); }`, false},
+		}
+		for _, tc := range rowCases {
+			if got := appearanceHasSelectedRowStripRingClash(tc.css); got != tc.want {
+				t.Errorf("selected row %s: got %v, want %v", tc.name, got, tc.want)
 			}
 		}
 	})

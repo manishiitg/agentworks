@@ -16,8 +16,12 @@ var (
 	appearanceCSSCommentRe       = regexp.MustCompile(`/\*[\s\S]*?\*/`)
 	appearanceCSSAttrRe          = regexp.MustCompile(`\[[^\]]*\]`)
 	appearanceCSSNotPreRe        = regexp.MustCompile(`(?i):not\(\s*pre\s*\)`)
-	appearanceCSSCodeElemRe      = regexp.MustCompile(`(?i)(?:^|[\s>+~(,])code(?:$|[\s>+~),.:#])`)
-	appearanceCSSPreCodeRe       = regexp.MustCompile(`(?i)(?:^|[\s>+~(,])pre(?:[\s>+~]|$)`)
+	appearanceCSSCodeElemRe        = regexp.MustCompile(`(?i)(?:^|[\s>+~(,])code(?:$|[\s>+~),.:#])`)
+	appearanceCSSPreCodeRe         = regexp.MustCompile(`(?i)(?:^|[\s>+~(,])pre(?:[\s>+~]|$)`)
+	appearanceRunningDotPseudoRe   = regexp.MustCompile(`(?i)\[data-theme-agent-state\s*=\s*["']?running["']?\]\s*::?(?:before|after)`)
+	appearanceSelectedRowPseudoRe  = regexp.MustCompile(`(?i)\[data-theme-row\s*=\s*["']?agent["']?\](?:\[data-theme-agent-selected\s*=\s*["']?true["']?\])?\s*::?(?:before|after)`)
+	appearanceSelectedRowDirectRe  = regexp.MustCompile(`(?i)\[data-theme-row\s*=\s*["']?agent["']?\]\[data-theme-agent-selected\s*=\s*["']?true["']?\]`)
+	appearanceClearBoxShadowDeclRe = regexp.MustCompile(`(?i)(?:^|;)\s*box-shadow\s*:\s*none(?:\s*!important)?\s*(?:;|$)`)
 )
 
 // appearanceThemeWarnings returns non-blocking design warnings for common
@@ -102,8 +106,63 @@ func appearanceThemeWarnings(t appearanceTheme) []string {
 	if appearanceHasBoxedInlineCode(t.CSS) {
 		warnings = append(warnings, `CSS adds a border or outline to inline <code> spans; keep inline code borderless with a subtle translucent tint (e.g. hsl(var(--foreground) / 0.06)) so dense replies stay calm and readable.`)
 	}
+	if appearanceHasRunningDotPseudoRing(t.CSS) {
+		warnings = append(warnings, `CSS attaches a ::before/::after ring to [data-theme-agent-state="running"]; keep the 8px pulsing dot clean (with at most a subtle box-shadow halo) instead of wrapping an outer spinning crescent that crowds adjacent icons.`)
+	}
+	if appearanceHasSelectedRowStripRingClash(t.CSS) {
+		warnings = append(warnings, `CSS draws a ::before/::after strip on selected sidebar rows without clearing box-shadow: none on [data-theme-row="agent"][data-theme-agent-selected="true"], causing the strip to collide with the built-in inset ring.`)
+	}
 
 	return warnings
+}
+
+func appearanceHasRunningDotPseudoRing(css string) bool {
+	if !strings.Contains(strings.ToLower(css), "running") {
+		return false
+	}
+	clean := appearanceCSSCommentRe.ReplaceAllString(css, "")
+	return appearanceRunningDotPseudoRe.MatchString(clean)
+}
+
+func appearanceHasSelectedRowStripRingClash(css string) bool {
+	if !strings.Contains(strings.ToLower(css), "data-theme-row") {
+		return false
+	}
+	clean := appearanceCSSCommentRe.ReplaceAllString(css, "")
+	hasStrip := false
+	clearsRing := false
+	for pos := 0; pos < len(clean); {
+		open := strings.IndexByte(clean[pos:], '{')
+		if open < 0 {
+			break
+		}
+		open += pos
+		closeIdx := strings.IndexByte(clean[open+1:], '}')
+		if closeIdx < 0 {
+			break
+		}
+		closeIdx += open + 1
+		if inner := strings.IndexByte(clean[open+1:closeIdx], '{'); inner >= 0 {
+			pos = open + 1
+			continue
+		}
+		headerStart := strings.LastIndexAny(clean[:open], "{};")
+		selectorList := strings.TrimSpace(clean[headerStart+1 : open])
+		body := clean[open+1 : closeIdx]
+		for _, raw := range strings.Split(selectorList, ",") {
+			sel := strings.TrimSpace(raw)
+			if sel == "" || strings.HasPrefix(sel, "@") {
+				continue
+			}
+			if appearanceSelectedRowPseudoRe.MatchString(sel) {
+				hasStrip = true
+			} else if appearanceSelectedRowDirectRe.MatchString(sel) && !strings.Contains(sel, "::") && appearanceClearBoxShadowDeclRe.MatchString(body) {
+				clearsRing = true
+			}
+		}
+		pos = closeIdx + 1
+	}
+	return hasStrip && !clearsRing
 }
 
 func appearanceHasBoxedInlineCode(css string) bool {
