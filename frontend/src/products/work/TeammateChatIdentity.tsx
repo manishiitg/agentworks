@@ -136,7 +136,7 @@ export function TeammateAgentIdentity({identity,mode,unifiedShare=false}:{identi
  const {name,purpose,person,place,online,working,avatar,connection,workContext}=identity
  const state=working?'Working':online===true?'Online':online===false?'Offline':''
  const whereLabel=place==='the server'?`${person} · the server`:person
- return <div data-agent-header aria-label="Teammate agent" className="flex min-w-0 flex-1 items-center gap-2 px-1 py-1 text-sm">
+ return <div data-agent-header data-theme-chat-header="" aria-label="Teammate agent" className="flex min-w-0 flex-1 items-center gap-2 px-1 py-1 text-sm">
   <span aria-hidden="true" className="relative h-7 w-7 shrink-0"><Avatar name={person} {...avatar} connection={connection} className="h-7 w-7 text-xs font-semibold"/><span className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-background ${online?'bg-emerald-500':'bg-muted-foreground/50'}`}/></span>
   <span className="flex min-w-0 flex-1 flex-col">
    <span className="flex min-w-0 items-center gap-1.5">

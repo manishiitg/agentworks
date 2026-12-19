@@ -187,6 +187,7 @@ export const ChatTurnRail = memo(function ChatTurnRail({
     <div
       ref={containerRef}
       data-testid={TID.CHAT_TURN_RAIL}
+      data-theme-surface="turn-rail"
       data-revealed={isRevealed ? 'true' : 'false'}
       aria-label="Jump to message"
       role="navigation"

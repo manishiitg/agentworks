@@ -70,7 +70,7 @@ export function ChatSendModeButton({ busy, disabled, onSend, onOpenCommands, onN
 }) {
   const afterClose = useRef<(() => void) | null>(null)
   const label = busy ? 'Steer' : 'Send'
-  return <div className={`inline-flex shrink-0 rounded-md border border-border bg-transparent ${showOptions ? '' : 'max-md:rounded-full max-md:border-0'}`}>
+  return <div data-theme-action="send" className={`inline-flex shrink-0 rounded-md border border-border bg-transparent ${showOptions ? '' : 'max-md:rounded-full max-md:border-0'}`}>
     <Button type="button" variant="ghost" size="xs" onClick={onSend} disabled={disabled} data-disabled={disabled ? 'true' : undefined} aria-label={label}
       title={busy ? 'Steer · ⌘/Ctrl+Enter to queue next' : 'Send'} data-testid={TID.COMPOSER_SEND}
       className={`w-7 px-0 text-primary hover:bg-muted [&_svg]:size-3.5 ${showOptions ? 'rounded-r-none' : 'max-md:h-10 max-md:w-10 max-md:rounded-full max-md:bg-primary max-md:text-primary-foreground max-md:hover:bg-primary/90 max-md:active:scale-95 max-md:disabled:opacity-35 max-md:[&_svg]:size-5'}`}>

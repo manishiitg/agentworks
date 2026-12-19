@@ -2,12 +2,12 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import api from '../../services/api'
 import type { AppearanceProfile, AppearanceRead } from '../../stores/appearanceTheme'
 import { readDocument, shownMode, shownTheme, useAppearanceStore } from '../../stores/useAppearanceStore'
-import { ChatComposerCard, ChatComposerControls, ChatComposerSendButton, ChatComposerTextarea } from '../chat/ChatComposer'
+import { ChatComposerArea, ChatComposerCard, ChatComposerControls, ChatComposerSendButton, ChatComposerTextarea } from '../chat/ChatComposer'
 import { LoadingIndicator } from '../ui/LoadingIndicator'
 import SyntaxHighlightedCode from '../ui/SyntaxHighlightedCode'
-import { sidebarAgentRowClass, sidebarSelectedRowClass } from '../workspace/sidebarAgentLayout'
+import { sidebarAgentRowClass, sidebarGroupHeaderClass, sidebarNestedAgentRowClass, sidebarSelectedRowClass } from '../workspace/sidebarAgentLayout'
 import { AgentMark } from '../chat/AgentIcon'
-import { AppearanceLayer } from './AppearanceDecorations'
+import { AppearanceLayer, AppearanceSurfaceDecorations } from './AppearanceDecorations'
 import { AppearanceImage } from './AppearanceImage'
 import { AppearanceVideo } from './AppearanceVideo'
 import './appearanceMaterials.css'
@@ -61,9 +61,9 @@ function ToolCard({ name, state }: { name: string; state: 'running' | 'ok' | 'er
   </div>
 }
 
-function AgentRow({ name, selected, state }: { name: string; selected?: boolean; state: 'running' | 'waiting' | 'awaiting' | 'done' | 'failed' | 'quiet' }) {
-  return <div data-theme-row="agent" data-theme-agent-state={state} data-theme-agent-selected={selected ? 'true' : 'false'} className={`group relative rounded-md ${selected ? sidebarSelectedRowClass : 'hover:bg-muted'}`}>
-    <div role="listitem" aria-current={selected ? 'page' : undefined} className={`${sidebarAgentRowClass} gap-2 ${selected ? 'font-medium text-foreground' : 'text-foreground/90'}`}>
+function AgentRow({ name, selected, nested, state }: { name: string; selected?: boolean; nested?: boolean; state: 'running' | 'waiting' | 'awaiting' | 'done' | 'failed' | 'quiet' }) {
+  return <div data-theme-row="agent" data-theme-agent-state={state} data-theme-agent-selected={selected ? 'true' : 'false'} data-nested={nested ? 'true' : undefined} className={`group relative rounded-md ${selected ? sidebarSelectedRowClass : 'hover:bg-muted'}`}>
+    <div role="listitem" aria-current={selected ? 'page' : undefined} className={`${nested ? sidebarNestedAgentRowClass : sidebarAgentRowClass} gap-2 ${selected ? 'font-medium text-foreground' : nested ? 'text-muted-foreground' : 'text-foreground/90'}`}>
       <span className="block min-w-0 flex-1 truncate">{name}</span>
       <AgentMark state={state === 'quiet' ? null : state} dot />
     </div>
@@ -88,6 +88,7 @@ export default function AppearancePreviewPage() {
   const other = mode === 'light' ? 'dark' : 'light'
   // Right workspace panel stub, so corner art keyed on html[data-right-panel-open] can be checked (#4075).
   const [panelOpen, setPanelOpen] = useState(() => new URLSearchParams(window.location.search).get('panel') !== 'closed')
+  const [composerBusy, setComposerBusy] = useState(false)
   useEffect(() => {
     const root = document.documentElement
     root.dataset.rightPanelOpen = panelOpen ? 'true' : 'false'
@@ -100,18 +101,29 @@ export default function AppearancePreviewPage() {
       <AppearanceImage />
     </>}
     <div data-app-sidebar className="relative z-40 w-64 shrink-0 max-md:hidden">
-      <aside aria-label="Sample chat navigation" data-theme-surface="sidebar" className="flex h-full w-full flex-col gap-0.5 border-r border-border bg-surface-sidebar p-2">
-        <div data-theme-row="navigation" className="flex h-[26px] items-center px-2 text-[12.5px] text-muted-foreground">Navigation</div>
-        <div data-theme-row="project" className="mt-1 flex h-6 items-center px-2 text-xs font-medium text-foreground/75">Sample project</div>
-        <div role="list" className="space-y-0.5">
-          <AgentRow name="Selected (quiet)" selected state="quiet" />
-          <AgentRow name="Selected (working)" selected state="running" />
-          <AgentRow name="Working agent" state="running" />
-          <AgentRow name="Needs you" state="waiting" />
-          <AgentRow name="Waiting on parent" state="awaiting" />
-          <AgentRow name="Finished (unread)" state="done" />
-          <AgentRow name="Stopped with error" state="failed" />
-          <AgentRow name="Quiet agent" state="quiet" />
+      <aside aria-label="Sample chat navigation" data-theme-surface="sidebar" className="relative flex h-full w-full flex-col gap-0.5 border-r border-border bg-surface-sidebar p-2">
+        <AppearanceSurfaceDecorations target="sidebar" />
+        <div className="relative z-[1] flex min-h-0 flex-1 flex-col gap-0.5">
+          <div data-theme-sidebar-section="header" className="px-2 py-1 text-xs font-semibold text-foreground">AgentWorks</div>
+          <div data-theme-row="navigation" className="flex h-[26px] items-center px-2 text-[12.5px] text-muted-foreground">Navigation</div>
+          <section data-theme-sidebar-section="projects" className="mt-1 space-y-0.5">
+            <div data-theme-row="project" className="flex h-6 items-center px-2 text-xs font-medium text-foreground/75">Sample project</div>
+            <div data-theme-row="group" className={sidebarGroupHeaderClass}>Core agents</div>
+            <div role="list" className="space-y-0.5">
+              <AgentRow name="Selected (quiet)" selected state="quiet" />
+              <AgentRow name="Selected (working)" selected state="running" />
+              <div data-theme-tree-guide="" className="ml-2.5 mb-1 border-l border-border/55 pl-1.5">
+                <AgentRow name="Nested worker" nested state="awaiting" />
+              </div>
+              <AgentRow name="Working agent" state="running" />
+              <AgentRow name="Needs you" state="waiting" />
+              <AgentRow name="Waiting on parent" state="awaiting" />
+              <AgentRow name="Finished (unread)" state="done" />
+              <AgentRow name="Stopped with error" state="failed" />
+              <AgentRow name="Quiet agent" state="quiet" />
+            </div>
+          </section>
+          <div data-theme-sidebar-section="footer" className="mt-auto border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">Account &amp; settings</div>
         </div>
       </aside>
     </div>
@@ -121,15 +133,39 @@ export default function AppearancePreviewPage() {
         <div role="status" className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-popover px-4 py-2 text-sm text-popover-foreground">
           <span className="font-medium">Theme preview — your app's look is unchanged</span>
           <span className="text-muted-foreground">{showing ? `${theme.name} · ${mode === 'light' ? 'Light' : 'Dark'}` : 'Loading…'}</span>
-          <button type="button" className="ml-auto underline" aria-pressed={panelOpen} onClick={() => setPanelOpen(open => !open)}>{panelOpen ? 'Close' : 'Open'} right panel</button>
+          <button type="button" className="ml-auto underline" aria-pressed={composerBusy} onClick={() => setComposerBusy(busy => !busy)}>Composer: {composerBusy ? 'working' : 'idle'}</button>
+          <button type="button" className="underline" aria-pressed={panelOpen} onClick={() => setPanelOpen(open => !open)}>{panelOpen ? 'Close' : 'Open'} right panel</button>
           <a className="underline" href={`?mode=${other}`}>Show {other === 'light' ? 'Light' : 'Dark'}</a>
         </div>
         {/* Full width with real transcript hooks so preview matches the real app and exposes accidental reading_width_px gutters (#7205). */}
-        <div data-theme-surface="chat" data-chat-find-scope="" className="w-full space-y-8 px-5 py-6">
+        <div data-theme-surface="chat" data-chat-find-scope="" className="relative w-full space-y-8 px-5 py-6">
+          <AppearanceSurfaceDecorations target="chat" />
+          <div data-agent-header data-theme-chat-header="" className="relative z-[1] flex items-center gap-2 border-b border-border/60 pb-2 text-sm font-medium text-foreground">
+            <span>Weekly review agent</span>
+            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-normal text-muted-foreground">Shared</span>
+          </div>
           <Section title="Messages">
+            <div data-theme-chat-row="" className="flow-root px-2">
+              <article data-theme-surface="inbox-card" data-origin="watcher" className="my-1 w-[min(100%,52rem)] overflow-hidden rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-left text-xs">
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <span className="font-medium text-foreground">Deploy alerts</span>
+                  <span>· Watcher</span>
+                  <time className="ml-auto text-[10.5px] tabular-nums">09:42</time>
+                </div>
+                <p className="mt-1 truncate text-muted-foreground">Build #482 finished with 2 warnings on staging.</p>
+              </article>
+            </div>
+            <div data-theme-chat-row="" className="flow-root px-2">
+              <div data-theme-message-role="teammate" className="mr-auto mt-2 flex max-w-[75%] flex-col items-start text-left">
+                <div className="mb-1 text-[11.5px] font-medium text-foreground/90">Alex <span className="font-normal text-muted-foreground">· Teammate</span></div>
+                <div data-theme-message-body="" className="max-w-full whitespace-pre-wrap break-words rounded-2xl rounded-tl-md border border-sky-500/15 bg-sky-500/[0.05] px-4 py-3 text-left text-sm text-foreground dark:bg-sky-400/[0.07]">Can you also check whether Tuesday returns came from one vendor?</div>
+                <div data-theme-message-meta="" className="mt-0.5 text-[10px] text-muted-foreground">09:43</div>
+              </div>
+            </div>
             <div data-theme-chat-row="" className="flow-root px-2">
               <div data-theme-message-role="user" className="ml-auto mt-2 flex max-w-[75%] flex-col items-end text-right">
                 <div data-theme-message-body="" data-testid="transcript-user-bubble" className="max-w-full whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-3 text-left text-sm text-foreground">Can you summarise this week's sales and flag anything unusual?</div>
+                <div data-theme-message-meta="" className="mt-0.5 text-[10px] text-muted-foreground">09:44</div>
               </div>
             </div>
             <div data-theme-chat-row="" className="flow-root px-2">
@@ -144,6 +180,16 @@ export default function AppearancePreviewPage() {
                   <p>Here is <a className="text-primary underline" href="#messages">a link</a> and some <code>inline_code()</code>.</p>
                 </div>
               </article>
+            </div>
+            <div data-theme-chat-row="" className="flow-root px-2">
+              <section data-theme-surface="next-card" aria-label="Sample next steps" className="my-2 rounded-xl border border-border bg-background px-3.5 py-3 text-sm shadow-sm">
+                <p className="text-xs text-muted-foreground">Two anomalies found in Tuesday sync logs.</p>
+                <p className="mt-1 font-medium text-foreground">Should I open a ticket for the vendor check?</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <span className="rounded-lg bg-foreground px-2.5 py-1 text-xs font-medium text-background">Yes, open a ticket</span>
+                  <span className="rounded-lg border border-border px-2.5 py-1 text-xs text-foreground">Just summarise in chat</span>
+                </div>
+              </section>
             </div>
           </Section>
           <Section title="Tool cards">
@@ -186,13 +232,18 @@ export default function AppearancePreviewPage() {
             </div>
           </Section>
           <Section title="Composer">
-            <ChatComposerCard>
-              <ChatComposerTextarea aria-label="Sample message" placeholder="Message an agent…" readOnly />
-              <ChatComposerControls>
-                <span className="px-1 text-xs text-muted-foreground">Sample composer</span>
-                <ChatComposerSendButton type="button" aria-label="Send (sample)" />
-              </ChatComposerControls>
-            </ChatComposerCard>
+            <ChatComposerArea className="px-0">
+              <ChatComposerCard composerState={composerBusy ? 'working' : 'idle'}>
+                <ChatComposerTextarea aria-label="Sample message" placeholder="Message an agent…" readOnly />
+                <ChatComposerControls>
+                  <div className="flex items-center gap-1.5">
+                    <span data-theme-composer-chip="" className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground">Auto</span>
+                    <span data-theme-composer-chip="" className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground">This Mac</span>
+                  </div>
+                  <ChatComposerSendButton type="button" aria-label="Send (sample)" />
+                </ChatComposerControls>
+              </ChatComposerCard>
+            </ChatComposerArea>
           </Section>
         </div>
       </div>

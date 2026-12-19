@@ -496,7 +496,7 @@ export function AgentHeaderLine({ agent: row, chatAccess, workerFor, crewName, p
   }
   const agentRowId = row?.tabId || row?.key
   const projectWidth = row?.place === 'ssh' ? '' : 'max-w-28 md:max-w-40'
-  return <div className="mr-0.5 flex h-10 min-w-0 shrink items-center gap-1.5 px-1 text-sm md:h-8" data-agent-header>
+  return <div className="mr-0.5 flex h-10 min-w-0 shrink items-center gap-1.5 px-1 text-sm md:h-8" data-agent-header data-theme-chat-header="">
     {onOpenIdentity ? <button type="button" data-testid={TID.BREADCRUMB_PROJECT} data-id={projectId} data-project-title onClick={onOpenIdentity} title="Identity & instructions"
       aria-label={`Identity & instructions for ${crewName}`} className={`min-w-0 ${projectWidth} truncate rounded-sm px-1 font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}>{crewName}</button>
       : <span data-testid={TID.BREADCRUMB_PROJECT} data-id={projectId} data-project-title title={crewName} className={`min-w-0 ${projectWidth} truncate px-1 font-semibold text-muted-foreground`}>{crewName}</span>}

@@ -70,10 +70,10 @@ export function PersonPresenceDot({ presence, className = 'h-1.5 w-1.5' }: { pre
  * green pulse while someone else is asking it. Nothing when all is quiet. */
 export function AgentMark({ state, asking, dot = false }: { state: AgentMenuState; asking?: boolean; dot?: boolean }) {
   // The left menu's quieter form (PLAT-746): one small dot per state, working pulsing gently (still under reduced motion).
-  if (dot && state === 'running') return <span data-theme-agent-state="running" role="img" aria-label="Working" title="Working" className="h-2 w-2 shrink-0 rounded-full bg-info motion-safe:animate-pulse" />
-  if (dot && state === 'waiting') return <span data-theme-agent-state="waiting" role="img" aria-label="Needs you" title="Needs you" className="h-2 w-2 shrink-0 rounded-full bg-[hsl(var(--warning))]" />
+  if (dot && state === 'running') return <span data-theme-agent-dot="" data-theme-agent-state="running" role="img" aria-label="Working" title="Working" className="h-2 w-2 shrink-0 rounded-full bg-info motion-safe:animate-pulse" />
+  if (dot && state === 'waiting') return <span data-theme-agent-dot="" data-theme-agent-state="waiting" role="img" aria-label="Needs you" title="Needs you" className="h-2 w-2 shrink-0 rounded-full bg-[hsl(var(--warning))]" />
   // Waiting on parent: a quiet ring, since the parent chat answers, not the person.
-  if (state === 'awaiting') return <span data-theme-agent-state="awaiting" role="img" aria-label="Waiting on parent" title="Waiting on parent" className="h-2 w-2 shrink-0 rounded-full border border-info" />
+  if (state === 'awaiting') return <span data-theme-agent-dot="" data-theme-agent-state="awaiting" role="img" aria-label="Waiting on parent" title="Waiting on parent" className="h-2 w-2 shrink-0 rounded-full border border-info" />
   if (state === 'running') return <LoadingIndicator data-theme-agent-state="running" role="img" aria-label="Working" className="h-3 w-3 shrink-0 text-info" />
   if (state === 'waiting') return <span data-theme-agent-state="waiting" role="img" aria-label="Needs you" title="Needs you" className="relative grid h-3 w-3 shrink-0 place-items-center">
     <span className="absolute inline-flex h-3 w-3 animate-ping rounded-full bg-[hsl(var(--warning))] opacity-60" />
@@ -82,7 +82,7 @@ export function AgentMark({ state, asking, dot = false }: { state: AgentMenuStat
   const [label, tone] = state === 'failed' ? ['Failed', 'bg-[hsl(var(--destructive))]']
     : asking ? ['Someone is asking it now', 'bg-emerald-500 motion-safe:animate-pulse']
       : state === 'done' ? ['Completed — open to mark as seen', 'bg-[hsl(var(--success))]'] : ['', '']
-  return label ? <span data-theme-agent-state={state || undefined} role="img" aria-label={label} title={label} className={`h-2 w-2 shrink-0 rounded-full ${tone}`} /> : null
+  return label ? <span data-theme-agent-dot="" data-theme-agent-state={state || undefined} role="img" aria-label={label} title={label} className={`h-2 w-2 shrink-0 rounded-full ${tone}`} /> : null
 }
 
 /** How long ago, short: "now", "5m", "3h", "1d", "2w", "1y". Empty when unknown. */

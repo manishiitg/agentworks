@@ -81,6 +81,21 @@ it('toggles the stub right panel and its html hook', async () => {
     expect(host.querySelector('[data-testid="transcript-user-bubble"]')).not.toBeNull()
     expect(host.querySelector('[data-theme-control="input"]')).not.toBeNull()
     expect(host.querySelector('[data-theme-control="select"]')).not.toBeNull()
+    // #9111: preview exposes sidebar sections/tree/dots, chat header/teammate/inbox/next cards, and composer dock/state/chips.
+    expect(host.querySelector('[data-theme-sidebar-section="projects"]')).not.toBeNull()
+    expect(host.querySelector('[data-theme-row="group"]')).not.toBeNull()
+    expect(host.querySelector('[data-theme-tree-guide]')).not.toBeNull()
+    expect(host.querySelector('[data-theme-agent-dot][data-theme-agent-state="running"]')).not.toBeNull()
+    expect(host.querySelector('[data-theme-chat-header]')).not.toBeNull()
+    expect(host.querySelector('[data-theme-message-role="teammate"]')).not.toBeNull()
+    expect(host.querySelector('[data-theme-surface="inbox-card"][data-origin="watcher"]')).not.toBeNull()
+    expect(host.querySelector('[data-theme-surface="next-card"]')).not.toBeNull()
+    expect(host.querySelector('[data-theme-composer-dock]')).not.toBeNull()
+    expect(host.querySelector('[data-chat-composer-card][data-theme-composer-state="idle"]')).not.toBeNull()
+    expect(host.querySelector('[data-theme-composer-chip]')).not.toBeNull()
+    const composerToggle = [...host.querySelectorAll('button')].find(button => button.textContent === 'Composer: idle')!
+    await act(async () => composerToggle.click())
+    expect(host.querySelector('[data-chat-composer-card][data-theme-composer-state="working"]')).not.toBeNull()
   } finally {
     await act(async () => root.unmount())
     host.remove()

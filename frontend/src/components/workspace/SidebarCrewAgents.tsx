@@ -1116,7 +1116,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
             if (mode === 'into' && key) void dropOut(key, () => edit({ op: 'move', key, group: name }))
           } : undefined}
           className={`group relative flex min-w-0 items-center rounded-md transition-opacity ${draggingGroup === name ? 'opacity-40' : ''} ${dropOn === foldKey ? 'bg-primary/10 ring-1 ring-primary' : ''}`}>
-          <button type="button" aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={sidebarGroupHeaderClass}>
+          <button type="button" data-theme-row="group" aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={sidebarGroupHeaderClass}>
             {/* A group is a heading inside its project: small grey capitals, never bold like the project name (#3369). */}
             <span className="min-w-0 truncate">{name}</span>
             <span className="shrink-0 font-normal tracking-normal">{count}</span>
@@ -1158,7 +1158,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
             </div>
           })()}
         </div>
-        : <button type="button" aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={sidebarGroupHeaderClass}>
+        : <button type="button" data-theme-row="group" aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={sidebarGroupHeaderClass}>
           <span className="min-w-0 truncate">{name}</span>
           <span className="shrink-0 font-normal tracking-normal">{count}</span>
           <span className="flex-1" />

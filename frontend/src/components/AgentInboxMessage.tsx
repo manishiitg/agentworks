@@ -98,7 +98,7 @@ export function AgentInboxMessage({ message, timestamp, artifact = null, queueSt
   const style = ORIGIN_STYLE[message.origin]
   const preview = agentInboxPreview(body)
   return (
-    <article data-testid="agent-inbox-message" data-origin={message.origin} className="my-1 w-[min(100%,52rem)] overflow-hidden rounded-lg border border-border/60 bg-muted/25 text-left">
+    <article data-testid="agent-inbox-message" data-theme-surface="inbox-card" data-origin={message.origin} className="my-1 w-[min(100%,52rem)] overflow-hidden rounded-lg border border-border/60 bg-muted/25 text-left">
       <header className="px-3 py-2 transition-colors hover:bg-muted/40">
         <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
           <button type="button" aria-expanded={open} aria-label={open ? 'Hide message' : 'Show message'}

@@ -1,4 +1,5 @@
 import { LoadingIndicator } from './ui/LoadingIndicator'
+import { AppearanceSurfaceDecorations } from './appearance/AppearanceDecorations'
 import { groupBackgroundShells, endedBackgroundShell, type BackgroundShellGroup } from '../utils/backgroundShellGroups'
 import { NativeBackgroundTaskLine, backgroundTaskLine } from './events/NativeBackgroundTaskLine'
 import { groupTranscriptMessages, type CompactMessageGroup } from '../utils/compactMessageGroups'
@@ -931,12 +932,12 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
 
   if (!collapsible) {
     return (
-      <div data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ${pairSender ? 'mr-auto items-start text-left' : 'ml-auto items-end text-right'} mt-2 flex max-w-[90%] flex-col md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
+      <div data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role={pairSender ? 'teammate' : 'user'} onContextMenu={handleContextMenu} className={`group/user-msg ${pairSender ? 'mr-auto items-start text-left' : 'ml-auto items-end text-right'} mt-2 flex max-w-[90%] flex-col md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
         {pairSender && <TeammateSender name={pairSender} />}
         {attachments.length > 0 && <UserAttachments paths={attachments} />}
         {editor ? <div className="w-full rounded-2xl bg-muted px-4 py-3">{editor}</div> : artifactComments ? <ArtifactCommentsCard message={artifactComments} /> : shown !== '' && <div data-theme-message-body="" data-testid="transcript-user-bubble" className={`max-w-full whitespace-pre-wrap break-words rounded-2xl ${pairSender ? 'rounded-tl-md border border-sky-500/15 bg-sky-500/[0.05] dark:bg-sky-400/[0.07]' : 'bg-muted'} px-4 py-3 text-left text-[length:calc(14px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground`}><ChatFilePathText text={shown} /></div>}
         {showReceipt && (
-          <div className={`mt-0.5 flex flex-wrap items-center ${pairSender ? 'justify-start' : 'justify-end'} gap-x-2 text-[10px] leading-4 text-muted-foreground`}>
+          <div data-theme-message-meta="" className={`mt-0.5 flex flex-wrap items-center ${pairSender ? 'justify-start' : 'justify-end'} gap-x-2 text-[10px] leading-4 text-muted-foreground`}>
             {!stranded.active && <DeliveryFailedResend metadata={metadata} text={content} onResend={onResend} sessionId={sessionId} />}
             {(metadata?.source === 'owner_app' || metadata?.source === 'agent_message') && typeof metadata.sender_label === 'string' && <AgentMessageIdentity inboxID={typeof metadata.agent_message_inbox === 'string' ? metadata.agent_message_inbox : undefined} messageID={typeof metadata.message_id === 'string' ? metadata.message_id : undefined} sessionID={sessionId} fallback={metadata.sender_label} />}
             {hoverActions}
@@ -956,7 +957,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
   }
 
   return (
-    <article data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ${pairSender ? 'mr-auto border-sky-500/15 bg-sky-500/[0.05] dark:bg-sky-400/[0.07]' : 'ml-auto border-border bg-muted/30'} mt-4 w-[min(92%,52rem)] rounded-lg border px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
+    <article data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role={pairSender ? 'teammate' : 'user'} onContextMenu={handleContextMenu} className={`group/user-msg ${pairSender ? 'mr-auto border-sky-500/15 bg-sky-500/[0.05] dark:bg-sky-400/[0.07]' : 'ml-auto border-border bg-muted/30'} mt-4 w-[min(92%,52rem)] rounded-lg border px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
       {pairSender && <div className="mb-1.5"><TeammateSender name={pairSender} /></div>}
       {attachments.length > 0 && <UserAttachments paths={attachments} />}
       {editor ?? <div data-theme-message-body="" className="whitespace-pre-wrap break-words text-[length:calc(13px*var(--chat-scale,1))] leading-[calc(24px*var(--chat-scale,1))] text-foreground/90"><ChatFilePathText text={shown} /></div>}
@@ -968,7 +969,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
         >
           {expanded ? 'Show less' : 'Show full message'}
         </button>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 text-[10px] leading-4 text-muted-foreground">
+        <div data-theme-message-meta="" className="ml-auto flex flex-wrap items-center justify-end gap-x-2 text-[10px] leading-4 text-muted-foreground">
           {!stranded.active && <DeliveryFailedResend metadata={metadata} text={content} onResend={onResend} sessionId={sessionId} />}
           {(metadata?.source === 'owner_app' || metadata?.source === 'agent_message') && typeof metadata.sender_label === 'string' && <AgentMessageIdentity inboxID={typeof metadata.agent_message_inbox === 'string' ? metadata.agent_message_inbox : undefined} messageID={typeof metadata.message_id === 'string' ? metadata.message_id : undefined} sessionID={sessionId} fallback={metadata.sender_label} />}
           {hoverActions}
@@ -1808,6 +1809,7 @@ const ThinkingBatch = memo(function ThinkingBatch({ item, live, showText = false
     return hasText ? (
       <p
         data-testid="terminal-clear-thinking-batch-content"
+        data-theme-surface="thinking"
         className="my-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground"
       >
         {item.text}
@@ -1816,7 +1818,7 @@ const ThinkingBatch = memo(function ThinkingBatch({ item, live, showText = false
   }
 
   return (
-    <div data-testid="terminal-clear-thinking-batch" className="my-1">
+    <div data-testid="terminal-clear-thinking-batch" data-theme-surface="thinking" className="my-1">
       <button
         type="button"
         onClick={hasText ? toggle : undefined}
@@ -3140,6 +3142,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${surfaceClassName ?? 'bg-background'}`}
       onClickCapture={scroll.preserveDisclosure}
     >
+      <AppearanceSurfaceDecorations target="chat" />
       {searchable && <PinnedGoalBar events={events} onCommand={onGoalCommand} />}
       {searchable && <TranscriptFind rootRef={rootRef} rows={searchRows} onSelect={selectSearchMatch} hasOlder={hasOlder} loadingOlder={loadingOlder} onLoadOlder={onLoadOlder} />}
       {error && (

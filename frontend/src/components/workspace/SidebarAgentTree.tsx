@@ -63,7 +63,7 @@ export function SidebarAgentTree({ root, projectId, model, isFolded, toggleFold,
     </span> : undefined
     return <div key={agent.tabId} role="group" aria-label={children.length ? `${agent.name} and its forks` : undefined}>
       {row(agent, depth === 0, depth > 0, Boolean(hasActiveDescendant), forkControl, hasExpandedChildren)}
-      {hasExpandedChildren && <div className="ml-2.5 mb-1 border-l border-border/55 pl-1.5">{children.map(child => tree(child, depth + 1))}</div>}
+      {hasExpandedChildren && <div data-theme-tree-guide="" className="ml-2.5 mb-1 border-l border-border/55 pl-1.5">{children.map(child => tree(child, depth + 1))}</div>}
     </div>
   }
   return tree(root)

@@ -70,9 +70,11 @@ you just applied; an old report describes an earlier look.
 | `loader` | `style` `sparkle` (default) / `ring` / `dots` / `pulse` / `orbit` / `bar`; `duration_ms` 400–4000 (lower is faster). Null clears to `sparkle`. |
 | `icons` | Existing Lucide outline glyphs: `style` round/square, `stroke_width` 0.75–3, `scale` 0.75–1.5. Colour is the `icon` role. Null clears. |
 | `borders` | `panel/card/composer/input/selected_agent/running_agent`: `width_px` 0–4, `radius_px` 0–9999 (9999 is a pill), `style` solid/dashed/dotted. Running wins over selected. Sidebar rows (`selected_agent`/`running_agent`) only draw a border when `width_px > 0` is explicitly set — leave them unboxed and use a subtle background tint or `::before` left edge strip instead. Null clears. |
-| `chat` | `user_style`/`assistant_style` bubble/plain/card; `spacing_px` 0–32; `reading_width_px` 480–1600 (a maximum — **omit unless the person explicitly asks** for a narrower column; capping it leaves wide empty left/right gutters). Null clears. |
+| `chat` | `user_style`/`assistant_style` bubble/plain/card; `layout` `split` (default, right-aligned user) or `editorial` (left-aligned document stream); `turn_divider` `none`/`hairline`; `spacing_px` 0–32; `reading_width_px` 480–1600 (a maximum — **omit unless the person explicitly asks** for a narrower column; capping it leaves wide empty left/right gutters). Null clears. |
+| `sidebar` | `selected_style` `card`/`tint`/`bar`/`underline` (clears the built-in inset ring automatically on `tint`/`bar`/`underline`); `running_indicator` `pulse`/`ring`/`bar`/`sparkle` (cleanly styles `[data-theme-agent-dot]` without clunky `::after` crescents). Null clears. |
+| `composer` | `variant` `floating`/`docked`/`minimal`/`terminal`; `send_style` `circle`/`pill`/`square`. Null clears. |
 | `layout` | `density` compact/normal/roomy; `sidebar_width_px` 220–360; `right_panel_open` true/false (a default, never a lock). Null clears. |
-| `decorations` | Inert div tree `[{id,children:[…]}]`, up to 64 nodes, depth 6, unique ids `[a-z][a-z0-9_-]{0,31}`. Style `[data-theme-decoration="id"]`. No HTML, events or scripts. |
+| `decorations` | Inert div tree `[{id,target?,children:[…]}]`, up to 64 nodes, depth 6, unique ids `[a-z][a-z0-9_-]{0,31}`. Top-level `target` mounts the decoration in `app` (default, full window), `sidebar`, or `chat`. Style `[data-theme-decoration="id"]`. No HTML, events or scripts. |
 | `background_image` | Own `asset_id`, `fit` cover/contain/tile, `position_x`/`position_y` 0–100, `brightness` 0.25–1.5. |
 | `background_video` | Direct HTTPS MP4/WebM `url` or own `asset_id`, `dim` 0.35–0.95, `playback_rate` 0.25–1. Muted, looping, paused when hidden. |
 | `background_shader` | `{code,speed,intensity,mode?}`: 1–16384 bytes of GLSL, speed 0–2, intensity 0–1. |
@@ -129,14 +131,16 @@ Use these, not generated class names; `guide.hook_guide` is the inventory.
 | Selector | Targets / limits |
 | --- | --- |
 | `[data-theme-surface="app"]`, `"main"`, `"sidebar"` | App shell, main workspace, left navigation. `[data-app-main]` is the main workspace too. |
-| `[data-theme-row="navigation"]`, `"project"`, `"agent"` | Core sidebar rows. |
+| `[data-theme-sidebar-section]` | Left menu regions: `header`, `pinned`, `projects`, `threads`, `footer`. |
+| `[data-theme-row="navigation"]`, `"project"`, `"group"`, `"agent"` | Core sidebar rows (`data-nested="true"` marks worker sub-chats); `[data-theme-tree-guide]` is the nested worker connector line; `[data-theme-agent-dot]` is the status dot span. |
 | `[data-theme-surface="panel"]`, `[data-workspace-context-card]`, `[data-theme-card]` | Shared panel, the floating right-hand project menu card (`bg-surface-panel`), and Card. Target `[data-workspace-context-card]` (never `[data-app-main] + aside`) to style the right bar specifically. |
-| `[data-theme-surface="chat"]`, `"empty"` | Transcript region and empty states. Do not change scroll/virtualizer geometry. |
-| `[data-theme-chat-row]`, `[data-theme-message-body]` | Measured transcript row (reading column); text/Markdown body without receipts and actions. |
-| `[data-theme-message-role="user"]`, `"assistant"`, `"system"` | Renderer role, NOT proof of who sent a message. |
+| `[data-theme-chat-header]`, `[data-theme-surface="chat"]`, `"empty"` | Top chat header bar, transcript region, and empty states. Do not change scroll/virtualizer geometry. |
+| `[data-theme-chat-row]`, `[data-theme-message-body]`, `[data-theme-message-meta]` | Measured transcript row (reading column); text/Markdown body; timestamps/receipts/hover actions row. |
+| `[data-theme-message-role="user"]`, `"teammate"`, `"assistant"`, `"system"` | Renderer role (teammate messages in shared chats carry `"teammate"`), NOT proof of who sent a message. |
+| `[data-theme-surface="inbox-card"]`, `"next-card"`, `"thinking"`, `"goal-bar"`, `"turn-rail"` | Incoming agent/watcher card (`data-origin`), Next steps card, thinking disclosure, pinned goal bar, and right-edge turn rail. |
 | `[data-theme-surface="tool"]`, `[data-theme-tool-state]` | Tool card `running/ok/error`; a historical card is not live work. |
 | `[data-theme-surface="code"]`, `"terminal"` | Code and terminal frames; CSS cannot recolour terminal canvas text. |
-| `[data-theme-surface="composer"]`, `"composer-band"`, `[data-theme-composer-controls]`, `[data-theme-action]` | Composer and its send/stop/attach/microphone/composer-menu actions. Style composer borders and `:focus-within` on `[data-chat-composer-card]`; never put an inner outline or border on the composer `<textarea>`. Never hide or cover actions. |
+| `[data-theme-surface="composer"]`, `"composer-band"`, `[data-theme-composer-dock]`, `[data-theme-composer-toolbar]`, `[data-theme-composer-controls]`, `[data-theme-composer-chip]`, `[data-theme-composer-attachments]`, `[data-theme-composer-state]`, `[data-theme-action]` | Composer dock, outer card (`data-theme-composer-state="idle\|typing\|working\|recording\|dragging"`), toolbar, model/mode chips, attachment strip, and send/stop/attach/microphone actions. Style borders and `:focus-within` on `[data-chat-composer-card]`; never outline the inner `<textarea>` or hide controls. |
 | `[data-theme-control]` | Shared standalone button/input/textarea/select (excludes the borderless chat composer textarea). Native `:disabled`, `:focus-visible`, `aria-*` keep their meaning. |
 | `[data-theme-surface="dialog"]`, `"menu"`, `"popover"`, `[role="dialog"]`, `[role="menu"]` | Shared and legacy dialogs/menus; rows are `role="menuitem"`. |
 | `[data-theme-agent-state]`, `[data-theme-agent-selected]` | `running` / `waiting` / `awaiting` / `failed` / `done` / `quiet`, selected `true`/`false`. Quiet is not proof of idle. Every agent row in the left menu (open project, other projects, terminal agents and Threads) carries both on the row; status dots also carry the state. |
@@ -150,6 +154,13 @@ Use these, not generated class names; `guide.hook_guide` is the inventory.
 `[data-testid="transcript-user-bubble"]`, `[data-product-settings]` and
 `nav[aria-label="Workspace navigation"]` also stay stable. Not every legacy
 feature screen carries the new hooks; do not invent blocked/stopped states.
+
+### CSS variable slots (prefer these over `!important`)
+
+Set these on `:root` (or `html.dark` / `html.light`) to restyle core surfaces cleanly without fighting utility classes:
+- **Sidebar:** `--aw-sidebar-font`, `--aw-sidebar-heading-font`, `--aw-row-radius`, `--aw-row-active-bg`, `--aw-row-active-ring` (set `none` to clear the inset ring), `--aw-row-hover-bg`, `--aw-row-accent-bar` (built-in 3px left strip on selected rows).
+- **Chat prose & code:** `--aw-heading-font`, `--aw-prose-line-height`, `--aw-inline-code-fg`, `--aw-inline-code-bg`, `--aw-inline-code-radius`, `--aw-code-block-bg`, `--aw-code-block-border`, `--aw-blockquote-border`.
+- **Composer:** `--aw-composer-radius`, `--aw-composer-shadow`, `--aw-send-radius`.
 
 ## Stacking order
 
