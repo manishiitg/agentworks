@@ -20,8 +20,11 @@ import { ShareAskAgent, WRITE_PERMISSIONS_PROMPT } from './ShareAskAgent'
 import { UnifiedShare, placeSummary, useShareTime } from './UnifiedShare'
 import { PairAccessControls, PairingAvailability, runsOnMac } from './PairAccessControls'
 import { isPairAccessEnabled, type PairAccessInput, type PairAccessPayload } from './pairAccess'
+import { AgentRunsList } from './AgentRunsList'
+import { EDIT_AGENT_CARD_EVENT } from './AgentRunsSection'
+import { useAgentRuns } from './agentRuns'
 import { SharePlacesPanel, type PendingPlaceAction, type SharePlaceAction } from './SharePlacesPanel'
-import { classifyShareQueueState, countEnabledSharePlaces, reconcilePendingPlaces, type PendingPlaceEntry } from './sharePlaces'
+import { buildPlaceSetupPrompt, classifyShareQueueState, countEnabledSharePlaces, reconcilePendingPlaces, type PendingPlaceEntry } from './sharePlaces'
 import { useChatPresence } from './useChatPresence'
 import { ONLINE_AGENTS_CHANGED_EVENT } from '../../api/orgAgents'
 import { crewFunctionsApi, type CrewFunction } from '../../api/crewFunctions'
@@ -330,6 +333,8 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   useEffect(() => { setPlaceNames(undefined) }, [scope, project, agentKey])
   const sharePlaces = card?.key === agentKey ? card?.ask?.places : undefined
   const hasPlaces = Boolean(sharePlaces && sharePlaces.length > 0)
+  const mcpPlace = sharePlaces?.find(place => place.id === 'mcp')
+  const { list: runs } = useAgentRuns(sessionId, projectId, unified && open === 'team')
   const showShareChip = unified || sharePlacesEnabled || hasPlaces
   const compact = mine && open === 'team'
   const teamPanelMaxWidth = unified ? 520 : hasPlaces ? 760 : 400
@@ -487,6 +492,17 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const onlineCard = Boolean(unified && view?.online_agents_v1 && sessionId && agent && !runsOnMac(agent, target))
   const needsIntroduction = onlineCard && !agent?.icon && !savedCard?.icon && current === 'only_me' && !sharedNow && !orgSharedNow &&
     ![card?.ask?.ask_people, card?.ask?.org_ask_people, card?.ask?.org_ask_teams].some(list => list?.length)
+  // Edit in the right panel's "What others see" opens the card here.
+  useEffect(() => {
+    if (!onlineCard) return
+    const edit = (event: Event) => {
+      if ((event as CustomEvent<{ session?: string }>).detail?.session !== sessionId) return
+      setOpenPanel('team')
+      setIntroducing({})
+    }
+    window.addEventListener(EDIT_AGENT_CARD_EVENT, edit)
+    return () => window.removeEventListener(EDIT_AGENT_CARD_EVENT, edit)
+  }, [onlineCard, sessionId])
   const introduce = (name: string, changes: ShareAccessChange[], addedNames?: string[]) => {
     if (onlineCard) console.info('[SHARE_CARD] event=first_share', { agent: agent?.id, introduce: needsIntroduction, has_icon: Boolean(agent?.icon) })
     if (!needsIntroduction) return false
@@ -917,7 +933,12 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
           onEditCard={onlineCard ? () => setIntroducing({}) : undefined}
         />
       )}
-      apps={hasPlaces && (
+      apps={sessionId && runs?.on ? <section aria-label="Slack and apps">
+        <p className="mb-1 text-muted-foreground">Where other people can reach it. The same rows as in What it runs.</p>
+        <AgentRunsList session={sessionId} projectId={projectId} placesOnly onAsk={prepareCard} onLeave={() => setOpenPanel(null)} />
+        {mcpPlace?.action.trim() && <button type="button" disabled={busy || !cardRead} onClick={() => runPlacePrompt('mcp', 'setup', buildPlaceSetupPrompt(mcpPlace))}
+          className="mt-2 rounded font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 max-md:min-h-10">Use it from Claude, ChatGPT or another AI app</button>}
+      </section> : hasPlaces && (
         <SharePlacesPanel
           externalOnly
           preferenceKey={preferenceKey && 'team-share-place:' + preferenceKey}

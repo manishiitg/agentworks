@@ -30,7 +30,7 @@ import {
 
 export type { PendingPlaceAction, SharePlaceAction } from './sharePlaces'
 
-function PlaceIcon({ id, className = 'h-4 w-4 shrink-0' }: { id: string; className?: string }) {
+export function PlaceIcon({ id, className = 'h-4 w-4 shrink-0' }: { id: string; className?: string }) {
   switch (id) {
     case 'team':
       return <Users aria-hidden="true" className={className} />

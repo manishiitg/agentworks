@@ -105,6 +105,7 @@ export type TeamPanelAgent = AvatarFields & {
  task_state?: string; chat_readable?: boolean; can_pair_write?: boolean; presence_count?: number; worker?: boolean
  work_context?: WorkContext
  watching?: string[]
+ runs?: string[]
  overlaps?: TeamOverlap[]
  onOpen?: () => void
 }

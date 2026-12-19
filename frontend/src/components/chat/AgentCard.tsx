@@ -4,7 +4,7 @@ import { TID } from '../../testids'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, Clock, Cloud, Cog, Eye, FolderInput, GitFork, GitPullRequest, Loader2, MailOpen, MessageSquare, Pencil, SquareTerminal, Trash2, Webhook, Workflow, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, Clock, Cloud, Cog, Eye, FolderInput, GitFork, GitPullRequest, Loader2, MailOpen, MessageSquare, Pencil, SquareTerminal, Trash2, Webhook, Workflow, X, Zap } from 'lucide-react'
 import { create } from 'zustand'
 import { useChatStore } from '../../stores/useChatStore'
 import { AGENT_KEY, AgentPlaceMark, enabledAgentAutomations } from './AgentIcon'
@@ -19,6 +19,8 @@ import type { TeamTabSetup } from '../../products/work/teamApi'
 import type { ActiveSessionInfo } from '../../services/api-types'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useSessionSlackWaits } from './ReplySlackWaits'
+import { AgentRunsList } from '../../products/work/AgentRunsList'
+import { useAgentRuns } from '../../products/work/agentRuns'
 import { ActiveSlackWatchList, groupSlackWatches } from './SlackWatchPicker'
 import { isManageableSessionWatch, sessionWatchShortLabel, slackWaitShortLabel } from '../../utils/slackWaits'
 
@@ -178,7 +180,7 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
   const [forking, setForking] = useState(false)
   const anchor = useRef<HTMLSpanElement>(null)
   const box = useRef<HTMLDivElement>(null)
-  const [at, setAt] = useState<{ top: number; left: number; view: 'details' | 'automations' | 'sharing' | 'slack' } | null>(null)
+  const [at, setAt] = useState<{ top: number; left: number; view: 'details' | 'automations' | 'runs' | 'sharing' | 'slack' } | null>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
   const timer = useRef<number | undefined>(undefined)
   // Only poll session watches (Slack + GitHub) for the active clickable header card, never sidebar hover cards.
@@ -190,6 +192,12 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
   const hasSlackWatch = manageableWatches.some(w => w.reply_wait?.source === 'slack')
   const hasGitHubWatch = manageableWatches.some(w => Boolean(w.github_pr) || w.reply_wait?.source === 'github_issue')
   const hasOtherWatch = manageableWatches.some(w => !w.github_pr && w.reply_wait?.source !== 'slack' && w.reply_wait?.source !== 'github_issue')
+  // "What it runs" (#9057) replaces the separate watch and automation pills and lists; the server says where it is on.
+  const runsSession = clickToOpen && info?.slackWatchSession && !info.owner ? info.slackWatchSession : undefined
+  const { list: runs } = useAgentRuns(runsSession?.sessionId, runsSession?.projectId)
+  const runsOn = runs?.on === true && !phoneHeader
+  const activeRuns = runs?.runs.filter(run => run.enabled && run.group !== 'app') ?? []
+  const failedRuns = activeRuns.filter(run => run.status === 'failed')
   const dismiss = useCallback(() => {
     window.clearTimeout(timer.current)
     agentHoverCooldownUntil = Date.now() + 3000
@@ -243,7 +251,7 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
   const content = typeof children === 'function' ? children(at?.view === 'details', at?.view === 'sharing') : children
   if (!info) return <>{content}</>
   const enabled = enabledAgentAutomations(info.setup)
-  const open = (view: 'details' | 'automations' | 'sharing' | 'slack' = 'details') => {
+  const open = (view: 'details' | 'automations' | 'runs' | 'sharing' | 'slack' = 'details') => {
     const rect = anchor.current?.getBoundingClientRect()
     if (!rect) return
     setAutomationsOpen(false)
@@ -292,7 +300,15 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
         event.stopPropagation()
         if (at) dismiss()
       }}>{chatAccess}</span>}
-      {(automationShortcut || phoneHeader) && manageableWatches.length > 0 && info.slackWatchSession && (() => {
+      {runsOn && automationShortcut && activeRuns.length > 0 && <button type="button" data-testid="agent-header-runs-pill" aria-label={`What it runs: ${failedRuns.length ? `${failedRuns.length} failed` : `${activeRuns.length} on`}`} aria-expanded={at?.view === 'runs'} aria-haspopup="dialog"
+        title={['What it runs', ...activeRuns.map(run => `${run.title}${run.status === 'failed' ? ' · failed' : ''}`)].join('\n')}
+        className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 max-md:px-2 ${failedRuns.length ? 'bg-destructive/10 text-destructive hover:bg-destructive/15' : 'bg-primary/10 text-primary hover:bg-primary/15'}`}
+        onClick={event => {
+          event.stopPropagation()
+          trigger.current = event.currentTarget
+          if (at?.view === 'runs') dismiss(); else open('runs')
+        }}><Zap aria-hidden="true" className="h-3.5 w-3.5" />{failedRuns.length ? `${failedRuns.length} failed` : activeRuns.length}</button>}
+      {!runsOn && (automationShortcut || phoneHeader) && manageableWatches.length > 0 && info.slackWatchSession && (() => {
         const hasError = activeWatches.some(w => w.last_status === 'error')
         const hasOngoing = activeWatches.some(w => Boolean(w.github_pr) || w.reply_wait?.ongoing || (!w.reply_wait && !w.github_pr))
         const slackOnly = hasSlackWatch && !hasGitHubWatch && !hasOtherWatch
@@ -334,7 +350,7 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
             if (at?.view === 'slack') dismiss(); else open('slack')
           }}><PillIcon aria-hidden="true" className={phoneHeader ? 'h-4 w-4 shrink-0' : 'h-3.5 w-3.5 shrink-0'} />{!phoneHeader && <span className="truncate">{pillLabel}</span>}</button>
       })()}
-      {automationShortcut && enabled.length > 0 && <button type="button" aria-label={`${enabled.length} enabled automation${enabled.length === 1 ? '' : 's'}`} aria-expanded={at?.view === 'automations'} aria-haspopup="dialog"
+      {!runsOn && automationShortcut && enabled.length > 0 && <button type="button" aria-label={`${enabled.length} enabled automation${enabled.length === 1 ? '' : 's'}`} aria-expanded={at?.view === 'automations'} aria-haspopup="dialog"
         title={enabled.map(item => `${item.kind}: ${item.name} · ${item.line}`).join('\n')}
         className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-primary/10 px-1.5 text-xs font-medium text-primary hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 max-md:px-2"
         onClick={event => {
@@ -344,7 +360,7 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
         }}><Clock aria-hidden="true" className="h-3.5 w-3.5" />{enabled.length}</button>}
     </span>
     {at && createPortal(<>{sheet && <div ref={backdrop} aria-hidden="true" className="fixed inset-0 z-[100] bg-black/40" onClick={event => { event.stopPropagation(); dismiss() }} />}
-    <div ref={box} tabIndex={clickToOpen ? -1 : undefined} role="dialog" aria-label={at.view === 'automations' ? `Automations for ${info.name}` : at.view === 'sharing' ? `Sharing for ${info.name}` : at.view === 'slack' ? `Watch Slack for ${info.name}` : info.name} style={sheet ? undefined : { top: at.top, left: at.left, maxWidth: at.view === 'sharing' ? '22rem' : undefined }} onClick={event => event.stopPropagation()}
+    <div ref={box} tabIndex={clickToOpen ? -1 : undefined} role="dialog" aria-label={at.view === 'runs' ? `What ${info.name} runs` : at.view === 'automations' ? `Automations for ${info.name}` : at.view === 'sharing' ? `Sharing for ${info.name}` : at.view === 'slack' ? `Watch Slack for ${info.name}` : info.name} style={sheet ? undefined : { top: at.top, left: at.left, maxWidth: at.view === 'sharing' ? '22rem' : undefined }} onClick={event => event.stopPropagation()}
       onPointerEnter={() => window.clearTimeout(timer.current)} onPointerLeave={event => { if (!clickToOpen && event.pointerType === 'mouse') later(200, dismiss) }}
       className={sheet
         ? 'fixed inset-x-0 bottom-0 z-[100] max-h-[80dvh] overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-sm shadow-lg'
@@ -370,6 +386,12 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
           onSendWatchPrompt={info.onWatchPrompt}
           onClose={dismiss}
         />
+      </> : at.view === 'runs' && runsSession?.sessionId ? <>
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <p className="text-sm font-semibold">What it runs</p>
+          {close('Close what it runs')}
+        </div>
+        <AgentRunsList session={runsSession.sessionId} projectId={runsSession.projectId} onAsk={info.onWatchPrompt && (prompt => finish(() => info.onWatchPrompt!(prompt)))} onLeave={dismiss} />
       </> : at.view === 'automations' ? <>
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm font-semibold">Automations</p>
@@ -394,7 +416,11 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
       {info.lastAsked && <div className="flex justify-between gap-3 border-t border-border py-1.5"><span>Last asked</span>
         <button type="button" onClick={() => finish(info.lastAsked!.open)} className="min-w-0 truncate text-primary hover:underline">{info.lastAsked.who} · {info.lastAsked.when}</button></div>}
       {!info.owner && !info.sharing && <AgentOnlineCopyStatus setup={info.setup} />}
-      {(info.setup || info.onAutomations || info.onAddAutomation) && (clickToOpen
+      {runsOn && runsSession?.sessionId && <AgentDetailSection title="What it runs" value={failedRuns.length ? `${failedRuns.length} failed` : activeRuns.length ? `${activeRuns.length} on` : 'Nothing yet'}>
+        <AgentRunsList session={runsSession.sessionId} projectId={runsSession.projectId} onAsk={info.onWatchPrompt && (prompt => finish(() => info.onWatchPrompt!(prompt)))} onLeave={dismiss} />
+        {addAutomation}
+      </AgentDetailSection>}
+      {!runsOn && (info.setup || info.onAutomations || info.onAddAutomation) && (clickToOpen
         ? <AgentDetailSection title="Automations" value={automationsSummary(info.setup?.automations ?? [])}>
           {info.setup?.next_automation && <p className="text-muted-foreground">Next: {info.setup.next_automation}</p>}
           <AgentAutomationList items={info.setup?.automations ?? []} empty="Nothing starts this agent on its own yet." explain />
@@ -556,7 +582,7 @@ function HeaderWorkerBadge({ workerFor, onStop }: { workerFor: string; onStop?: 
   return <Menu.Root modal={false} open={open} onOpenChange={setOpen}>
     <Menu.Trigger asChild>
       <button type="button" data-agent-header-worker aria-label={`Worker for ${workerFor}`}
-        title={`Worker for ${workerFor} — click to see what this does`}
+        title={`Works for ${workerFor}. Only people who maintain it can open this.`}
         className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground max-md:h-10 max-md:w-10">
         <Cog aria-hidden="true" className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
       </button>
@@ -569,7 +595,7 @@ function HeaderWorkerBadge({ workerFor, onStop }: { workerFor: string; onStop?: 
           <span className="truncate">Worker for {workerFor}</span>
         </div>
         <p className="text-xs leading-snug text-muted-foreground">
-          Questions, plans, and forms go to <span className="font-medium text-foreground">{workerFor}</span> instead of alerting you. Messages you type work as usual, and command approvals always come to you.
+          Works for {workerFor}. Only people who maintain it can open this. Questions, plans, and forms go to <span className="font-medium text-foreground">{workerFor}</span> instead of alerting you. Messages you type work as usual, and command approvals always come to you.
         </p>
         {onStop && <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border pt-2">
           <span className="text-[11px] text-muted-foreground">Stays nested · toggle in Mode</span>
