@@ -33,6 +33,11 @@ var (
 
 	// crewPairNow returns the current UTC clock; overridden only in unit tests.
 	crewPairNow = func() time.Time { return time.Now().UTC() }
+
+	// Post-save I/O hooks; overridden only in unit tests to assert workspace lock release (#9087).
+	reconcileClaudeMirrorsForTeamAgentFn = reconcileClaudeMirrorsForTeamAgent
+	purgeExpiredHeldPairSendsFn          = purgeExpiredHeldPairSends
+	noteCrewTeamAgentChangedFn           = noteCrewTeamAgentChanged
 )
 
 // crewPairTimerEnabled gates creation and extension of temporary full-chat timers.
@@ -226,7 +231,14 @@ func applyCrewTeamPairTimer(ctx context.Context, project, person, key, timerActi
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	unlocked := false
+	releaseLock := func() {
+		if !unlocked {
+			unlocked = true
+			unlock()
+		}
+	}
+	defer releaseLock()
 	t, stored, err := crewTeamOwnAgent(ctx, project, person, key)
 	if err != nil {
 		return err
@@ -245,11 +257,12 @@ func applyCrewTeamPairTimer(ctx context.Context, project, person, key, timerActi
 		}); err != nil {
 			return err
 		}
-		if hadRawPair {
-			defer noteCrewTeamAgentChanged(project, person, stored)
-		}
+		releaseLock()
 		crewMacTeamTabsCache.Delete(project + "\x00" + person)
-		purgeExpiredHeldPairSends(project, stored, "This shared session ended.")
+		purgeExpiredHeldPairSendsFn(project, stored, "This shared session ended.")
+		if hadRawPair {
+			noteCrewTeamAgentChangedFn(project, person, stored)
+		}
 		logTeamShareDecision("end_session", project, stored, person, wasAudience, wasAccess, wasExpires, "")
 		return nil
 	}
@@ -263,8 +276,9 @@ func applyCrewTeamPairTimer(ctx context.Context, project, person, key, timerActi
 			}); err != nil {
 				return err
 			}
+			releaseLock()
 			crewMacTeamTabsCache.Delete(project + "\x00" + person)
-			purgeExpiredHeldPairSends(project, stored, "This shared session ended.")
+			purgeExpiredHeldPairSendsFn(project, stored, "This shared session ended.")
 			logTeamShareDecision("clear_timer", project, stored, person, crewTeamAudienceOnlyMe, "none", "", "")
 			return nil
 		}
@@ -276,6 +290,7 @@ func applyCrewTeamPairTimer(ctx context.Context, project, person, key, timerActi
 		}); err != nil {
 			return err
 		}
+		releaseLock()
 		crewMacTeamTabsCache.Delete(project + "\x00" + person)
 		logTeamShareDecision("clear_timer", project, stored, person, before.audienceAt(now), crewPairAccessLogLabel(before.PairAccess), "", "")
 		return nil
@@ -305,6 +320,7 @@ func applyCrewTeamPairTimer(ctx context.Context, project, person, key, timerActi
 	}); err != nil {
 		return err
 	}
+	releaseLock()
 	crewMacTeamTabsCache.Delete(project + "\x00" + person)
 	logTeamShareDecision(eventName, project, stored, person, curAudience, crewPairAccessLogLabel(before.PairAccess), nextExpiresAt, "")
 	return nil
@@ -430,7 +446,14 @@ func expireCrewTeamPairsForProject(ctx context.Context, project string, now time
 	if err != nil {
 		return 0
 	}
-	defer unlock()
+	unlocked := false
+	releaseLock := func() {
+		if !unlocked {
+			unlocked = true
+			unlock()
+		}
+	}
+	defer releaseLock()
 	mu := crewTeamRecordMutex(dir)
 	mu.Lock()
 	t, err := readCrewTeamRecord(project)
@@ -467,6 +490,7 @@ func expireCrewTeamPairsForProject(ctx context.Context, project string, now time
 	t.Revision++
 	err = writeCrewTeamFileAtomic(dir, t)
 	mu.Unlock()
+	releaseLock()
 	if err != nil {
 		log.Printf("[TEAM_SHARE] event=expire_full_chat_failed project=%s count=%d reason=write_failed", project, len(expired))
 		return 0
@@ -474,9 +498,9 @@ func expireCrewTeamPairsForProject(ctx context.Context, project string, now time
 	for _, rec := range expired {
 		crewMacTeamTabsCache.Delete(project + "\x00" + rec.ownerID)
 		logTeamShareDecision("expire_full_chat", project, rec.agentID, rec.ownerID, rec.audience, rec.pairAccess, rec.expiresAt, "")
-		reconcileClaudeMirrorsForTeamAgent(ctx, project, rec.ownerID, rec.agentID)
-		purgeExpiredHeldPairSends(project, rec.agentID, "This shared session ended.")
-		noteCrewTeamAgentChanged(project, rec.ownerID, rec.agentID)
+		reconcileClaudeMirrorsForTeamAgentFn(ctx, project, rec.ownerID, rec.agentID)
+		purgeExpiredHeldPairSendsFn(project, rec.agentID, "This shared session ended.")
+		noteCrewTeamAgentChangedFn(project, rec.ownerID, rec.agentID)
 	}
 	publishCrewPanelChanged(project)
 	go pushCrewTeamRecordChanged(t)

@@ -117,7 +117,14 @@ func setCrewTeamAgentAskPeople(ctx context.Context, project, person, key string,
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	unlocked := false
+	releaseLock := func() {
+		if !unlocked {
+			unlocked = true
+			unlock()
+		}
+	}
+	defer releaseLock()
 	t, stored, err := crewTeamOwnAgent(ctx, project, person, key)
 	if err != nil {
 		return err
@@ -142,8 +149,9 @@ func setCrewTeamAgentAskPeople(ctx context.Context, project, person, key string,
 	}); err != nil {
 		return err
 	}
+	releaseLock()
 	if changed {
-		defer noteCrewTeamAgentChanged(project, person, stored)
+		noteCrewTeamAgentChangedFn(project, person, stored)
 	}
 	crewMacTeamTabsCache.Delete(project + "\x00" + person)
 	log.Printf("[TEAM_SHARE] event=set_ask project=%s agent=%s actor=%s ask_people=%d", project, stored, teamLogID(person), len(clean))
@@ -664,7 +672,14 @@ func applyCrewTeamAccessChanges(ctx context.Context, project, person, key string
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	unlocked := false
+	releaseLock := func() {
+		if !unlocked {
+			unlocked = true
+			unlock()
+		}
+	}
+	defer releaseLock()
 
 	plan, err := planCrewTeamAccessChanges(ctx, project, person, key, changes)
 	if err != nil {
@@ -685,11 +700,12 @@ func applyCrewTeamAccessChanges(ctx context.Context, project, person, key string
 	}); err != nil {
 		return err
 	}
+	releaseLock()
 	if plan.wasPaired && !(plan.next.InTeam || len(plan.next.People) > 0) {
-		purgeExpiredHeldPairSends(plan.project, plan.stored, "This agent didn't get your message because it isn't shared with you anymore. Ask its owner to share it again.")
+		purgeExpiredHeldPairSendsFn(plan.project, plan.stored, "This agent didn't get your message because it isn't shared with you anymore. Ask its owner to share it again.")
 	}
 	if plan.changed {
-		defer noteCrewTeamAgentChanged(plan.project, plan.targetOwner, plan.stored)
+		noteCrewTeamAgentChangedFn(plan.project, plan.targetOwner, plan.stored)
 	}
 	crewMacTeamTabsCache.Delete(plan.project + "\x00" + plan.targetOwner)
 	expires := plan.next.PairExpiresAt
