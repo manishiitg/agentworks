@@ -107,6 +107,9 @@ func readAskBackground(owner, key, session string) (askBackground, error) {
 }
 
 func ensureAskBackground(b askBackground, main ProductConversationRecord, prior []agentMessage) (int, error) {
+	if err := markPrivateAsk(b.Session); err != nil {
+		return 0, err
+	}
 	p, err := askBackgroundPath(b.Owner, b.Key, b.Session)
 	if err != nil {
 		return 0, err

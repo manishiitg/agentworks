@@ -628,6 +628,11 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 			agentMessageMu.Unlock()
 			return nil, fmt.Errorf("conversation unavailable or access denied")
 		}
+		if !askReplyAllowed(c.Endpoints[side], message) {
+			agentMessageMu.Unlock()
+			log.Printf("[ASK_THREAD] event=refused inbox=%s reason=private_background", inboxID)
+			return nil, fmt.Errorf("Reply using only independently shareable information.")
+		}
 		// A renamed tab keeps being called by its current name in the other side's view of the conversation.
 		if label := strings.TrimSpace(caller.Label); label != "" && !c.Endpoints[side].External && c.Endpoints[side].Label != label {
 			c.Endpoints[side].Label = label

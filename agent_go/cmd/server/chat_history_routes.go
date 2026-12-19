@@ -166,6 +166,13 @@ func listChatHistoryHandler(api *StreamingAPI) http.HandlerFunc {
 		if workflowScoped {
 			sessions = visibleChatHistorySessions(sessions, userID, false)
 		}
+		visible := make([]ChatHistorySession, 0, len(sessions))
+		for _, session := range sessions {
+			if !privateAskSession(session.SessionID) {
+				visible = append(visible, session)
+			}
+		}
+		sessions = visible
 		if directScoped {
 			filtered := make([]ChatHistorySession, 0, len(sessions))
 			for _, s := range sessions {
@@ -342,6 +349,9 @@ func startRestoredTerminalHandler(api *StreamingAPI) http.HandlerFunc {
 				}
 				conversation = []byte(content)
 			} else if sessionID := strings.TrimSpace(req.RestoredConversationSessionID); sessionID != "" {
+				if refuseRawAsk(w, sessionID) {
+					return
+				}
 				var err error
 				conversation, err = ReadChatHistoryConversation(userID, sessionID, requestedWorkspace)
 				if err != nil {

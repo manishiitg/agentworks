@@ -55,6 +55,9 @@ func (api *StreamingAPI) handleSSEStream(w http.ResponseWriter, r *http.Request)
 	// 2. Extract parameters
 	vars := mux.Vars(r)
 	sessionID := vars["session_id"]
+	if refuseRawAsk(w, sessionID) {
+		return
+	}
 	if sessionID == "" {
 		http.Error(w, "Session ID is required", http.StatusBadRequest)
 		return
