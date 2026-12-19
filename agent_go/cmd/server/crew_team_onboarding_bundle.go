@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,10 +46,13 @@ type teamOnboardingItem struct {
 	UpdatedByName string   `json:"updated_by_name,omitempty"`
 	UpdatedAt     string   `json:"updated_at,omitempty"`
 	Source        string   `json:"source,omitempty"`
-	Provenance    string   `json:"provenance,omitempty"` // org | team | org_team
-	AutoAvailable bool     `json:"auto_available,omitempty"`
-	ConnectScreen string   `json:"connect_screen,omitempty"`
-	HasScripts    bool     `json:"has_scripts,omitempty"`
+	Provenance     string `json:"provenance,omitempty"`      // org | team | org_team
+	AutoAvailable  bool   `json:"auto_available,omitempty"`
+	ConnectScreen  string `json:"connect_screen,omitempty"`
+	AppState       string `json:"app_state,omitempty"`       // connect | sign_in_again | use_here | ask_access | asked | connected
+	CompanyAccount bool   `json:"company_account,omitempty"` // true when Org app uses a shared company account
+	LinkedKey      string `json:"linked_key,omitempty"`      // optional linked Organization Vault key name
+	HasScripts     bool   `json:"has_scripts,omitempty"`
 
 	// Direct-sync command payload
 	CommandName    string `json:"command_name,omitempty"`
@@ -217,6 +221,226 @@ func teamOnboardingPeopleList(team crewTeam, viewer string) ([]teamOnboardingPer
 	return people, names
 }
 
+// orgOnboardingBundleView returns Organization-only Recommended items (plugins, skills, Vault keys,
+// and Vault MCPs) for projects with no Team (#9057, 19 Dec decision).
+func (api *StreamingAPI) orgOnboardingBundleView(ctx context.Context, person string) (teamOnboardingBundleResponse, error) {
+	if !unifiedTeamOnboardingEnabled() {
+		return teamOnboardingBundleResponse{Enabled: false, Items: []teamOnboardingItem{}}, nil
+	}
+	userTeams := personCompanyTeamIDs(person)
+	teamLookupIDs := make([]string, 0, len(userTeams))
+	for tid := range userTeams {
+		teamLookupIDs = append(teamLookupIDs, tid)
+	}
+	byID := map[string]teamOnboardingItem{}
+	order := []string{}
+	addItem := func(it teamOnboardingItem) {
+		if _, exists := byID[it.ID]; !exists {
+			order = append(order, it.ID)
+		}
+		byID[it.ID] = it
+	}
+	appendOrgOnboardingItems(person, "", userTeams, nil, teamLookupIDs, addItem)
+
+	out := make([]teamOnboardingItem, 0, len(order))
+	for _, id := range order {
+		it := byID[id]
+		it.ForMe = true
+		it.AudienceLabel = "Everyone"
+		if it.Digest == "" {
+			it.Digest = computeOnboardingItemDigest(it)
+		}
+		out = append(out, it)
+	}
+	rev := 0
+	if len(out) > 0 {
+		rev = 1
+	}
+	return teamOnboardingBundleResponse{
+		Enabled:  true,
+		Project:  "",
+		Revision: rev,
+		Items:    out,
+	}, nil
+}
+
+// GET /api/org-onboarding/bundle returns Organization-only Recommended items so unpaired Mac
+// projects (no Team) can merge Organization items identically to server projects.
+func (api *StreamingAPI) handleOrgOnboardingBundle(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	claims := GetUserFromContext(r.Context())
+	if claims == nil || claims.UserID == "" {
+		externalError(w, http.StatusUnauthorized, "login_required", "Sign in to view Recommended items")
+		return
+	}
+	resp, err := api.orgOnboardingBundleView(r.Context(), claims.UserID)
+	if err != nil {
+		externalError(w, http.StatusInternalServerError, "onboarding_unavailable", err.Error())
+		return
+	}
+	externalJSON(w, resp)
+}
+
+func appendOrgOnboardingItems(person, project string, userTeams, projTeams map[string]bool, teamLookupIDs []string, addItem func(teamOnboardingItem)) {
+	// 1. Auto-merge & deduplicate Organization-wide and Team-shared plugins & standalone skills (#8688, #8766).
+	if store, err := companySkillsStore(); err == nil {
+		if shared, err := store.ListFor(companyskills.Actor{UserID: person, TeamIDs: teamLookupIDs}, ""); err == nil {
+			for _, sk := range shared {
+				if sk.Slug == "" || sk.Version == "" {
+					continue
+				}
+				inTeam := project != "" && slices.Contains(sk.AllowedTeams, project)
+				if !inTeam && len(projTeams) > 0 {
+					for _, tid := range sk.AllowedTeams {
+						if projTeams[tid] && userTeams[tid] {
+							inTeam = true
+							break
+						}
+					}
+				}
+				inOrg := sk.Access == companyskills.AccessCompany || slices.Contains(sk.AllowedUsers, person)
+				if !inOrg && project == "" {
+					for _, tid := range sk.AllowedTeams {
+						if userTeams[tid] {
+							inOrg = true
+							break
+						}
+					}
+				}
+				if !inTeam && !inOrg {
+					continue
+				}
+				prov := "org"
+				if inTeam && inOrg {
+					prov = "org_team"
+				} else if inTeam {
+					prov = "team"
+				}
+				kind := "skill"
+				source := "company:" + sk.Slug
+				id := "skill:" + sk.Slug
+				if sk.IsPlugin() {
+					kind = "plugin"
+					source = catalogBundlePrefix + sk.Slug
+					id = "plugin:" + sk.Slug
+				}
+				desc := strings.TrimSpace(sk.Description)
+				if sk.IsPlugin() && len(sk.PluginGuides) > 0 && desc == "" {
+					desc = fmt.Sprintf("%d guides: %s", len(sk.PluginGuides), strings.Join(sk.PluginGuides, ", "))
+				}
+				addItem(teamOnboardingItem{
+					ID:            id,
+					Kind:          kind,
+					Name:          firstNonEmptyTrimmed(sk.Name, sk.Slug),
+					Description:   desc,
+					Version:       firstNonEmptyTrimmed(sk.CatalogVersion(), sk.DisplayVersion, "1.0"),
+					Digest:        sk.Version,
+					Audience:      "everyone",
+					UpdatedBy:     firstNonEmptyTrimmed(sk.UpdatedBy, sk.PublishedBy),
+					UpdatedByName: firstNonEmptyTrimmed(sk.UpdatedByName, sk.PublishedByName),
+					UpdatedAt:     sk.UpdatedAt,
+					Source:        source,
+					Provenance:    prov,
+					HasScripts:    sk.HasScripts,
+				})
+			}
+		}
+	}
+
+	// 2. Auto-merge Organization & Team Vault secrets (#8697) as automatic-availability items (names only, never values).
+	if companyKeysOn() && companyKeyReader(person) {
+		keyNames := []string{}
+		for _, s := range getGlobalSecrets() {
+			if !isCompanyKeyName(s.Name) || strings.TrimSpace(s.Value) == "" {
+				continue
+			}
+			p := companyKeyPolicyFor(s.Name)
+			if !companyKeyPolicyAllowsPerson(p, person, userTeams) {
+				continue
+			}
+			keyNames = append(keyNames, s.Name)
+		}
+		sort.Strings(keyNames)
+		for _, name := range keyNames {
+			p := companyKeyPolicyFor(name)
+			prov := "org"
+			if project != "" && p.Access == companyKeyAccessScoped {
+				for _, tid := range p.AllowedTeams {
+					if userTeams[tid] {
+						prov = "team"
+						break
+					}
+				}
+			}
+			addItem(teamOnboardingItem{
+				ID:            "secret:" + name,
+				Kind:          "secret",
+				Name:          name,
+				Description:   "Available automatically in Organization Vault (value hidden)",
+				Version:       "Vault",
+				Digest:        fmt.Sprintf("vault:key:%s:%d", name, p.Revision),
+				Audience:      "everyone",
+				Provenance:    prov,
+				AutoAvailable: true,
+				UpdatedBy:     p.UpdatedBy,
+				UpdatedAt:     p.UpdatedAt,
+			})
+		}
+	}
+
+	// 3. Auto-merge Organization & Team Vault MCPs (#8758) from local policy store as automatic-availability items.
+	if mcpState := readCompanyMCPAccessState(); len(mcpState.Connectors) > 0 {
+		connectorIDs := make([]string, 0, len(mcpState.Connectors))
+		for cid := range mcpState.Connectors {
+			connectorIDs = append(connectorIDs, cid)
+		}
+		sort.Strings(connectorIDs)
+		for _, cid := range connectorIDs {
+			p := mcpState.Connectors[cid]
+			allowed := p.Access != companyMCPAccessScoped
+			prov := "org"
+			if !allowed {
+				if slices.Contains(p.AllowedUsers, person) {
+					allowed = true
+				}
+				for _, tid := range p.AllowedTeams {
+					if userTeams[tid] {
+						allowed = true
+						if project != "" {
+							prov = "team"
+						}
+						break
+					}
+				}
+			}
+			if !allowed {
+				continue
+			}
+			desc := "Connected automatically via Organization Vault"
+			if p.ReadOnly {
+				desc = "Connected automatically via Organization Vault (Read-only)"
+			}
+			addItem(teamOnboardingItem{
+				ID:            "vault_mcp:" + cid,
+				Kind:          "vault_mcp",
+				Name:          cid,
+				Description:   desc,
+				Version:       "Vault",
+				Digest:        "vault:mcp:" + cid,
+				Audience:      "everyone",
+				Provenance:    prov,
+				AutoAvailable: true,
+				UpdatedBy:     p.UpdatedBy,
+				UpdatedAt:     p.UpdatedAt,
+			})
+		}
+	}
+}
+
 func (api *StreamingAPI) crewTeamOnboardingBundleView(ctx context.Context, team crewTeam, person string) (teamOnboardingBundleResponse, error) {
 	project := team.ProjectID
 	if !team.On || !team.member(person) {
@@ -263,103 +487,9 @@ func (api *StreamingAPI) crewTeamOnboardingBundleView(ctx context.Context, team 
 		return "org_team"
 	}
 
-	// 1. Auto-merge & deduplicate Organization-wide and Team-shared plugins & standalone skills (#8688, #8766).
-	if store, err := companySkillsStore(); err == nil {
-		if shared, err := store.ListFor(companyskills.Actor{UserID: person, TeamIDs: teamLookupIDs}, ""); err == nil {
-			for _, sk := range shared {
-				if sk.Slug == "" || sk.Version == "" {
-					continue
-				}
-				inTeam := slices.Contains(sk.AllowedTeams, project)
-				if !inTeam {
-					for _, tid := range sk.AllowedTeams {
-						if projTeams[tid] && userTeams[tid] {
-							inTeam = true
-							break
-						}
-					}
-				}
-				inOrg := sk.Access == companyskills.AccessCompany || slices.Contains(sk.AllowedUsers, person)
-				if !inTeam && !inOrg {
-					continue
-				}
-				prov := "org"
-				if inTeam && inOrg {
-					prov = "org_team"
-				} else if inTeam {
-					prov = "team"
-				}
-				kind := "skill"
-				source := "company:" + sk.Slug
-				id := "skill:" + sk.Slug
-				if sk.IsPlugin() {
-					kind = "plugin"
-					source = catalogBundlePrefix + sk.Slug
-					id = "plugin:" + sk.Slug
-				}
-				desc := strings.TrimSpace(sk.Description)
-				if sk.IsPlugin() && len(sk.PluginGuides) > 0 && desc == "" {
-					desc = fmt.Sprintf("%d guides: %s", len(sk.PluginGuides), strings.Join(sk.PluginGuides, ", "))
-				}
-				addItem(teamOnboardingItem{
-					ID:            id,
-					Kind:          kind,
-					Name:          firstNonEmptyTrimmed(sk.Name, sk.Slug),
-					Description:   desc,
-					Version:       firstNonEmptyTrimmed(sk.CatalogVersion(), sk.DisplayVersion, "1.0"),
-					Digest:        sk.Version,
-					Audience:      "everyone",
-					UpdatedBy:     firstNonEmptyTrimmed(sk.UpdatedBy, sk.PublishedBy),
-					UpdatedByName: firstNonEmptyTrimmed(sk.UpdatedByName, sk.PublishedByName),
-					UpdatedAt:     sk.UpdatedAt,
-					Source:        source,
-					Provenance:    prov,
-					HasScripts:    sk.HasScripts,
-				})
-			}
-		}
-	}
+	appendOrgOnboardingItems(person, project, userTeams, projTeams, teamLookupIDs, addItem)
 
-	// 2. Auto-merge Organization & Team Vault secrets (#8697 + legacy readTeamWay) as automatic-availability items (names only, never values).
-	if companyKeysOn() && companyKeyReader(person) {
-		keyNames := []string{}
-		for _, s := range getGlobalSecrets() {
-			if !isCompanyKeyName(s.Name) || strings.TrimSpace(s.Value) == "" {
-				continue
-			}
-			p := companyKeyPolicyFor(s.Name)
-			if !companyKeyPolicyAllowsPerson(p, person, userTeams) {
-				continue
-			}
-			keyNames = append(keyNames, s.Name)
-		}
-		sort.Strings(keyNames)
-		for _, name := range keyNames {
-			p := companyKeyPolicyFor(name)
-			prov := "org"
-			if p.Access == companyKeyAccessScoped {
-				for _, tid := range p.AllowedTeams {
-					if userTeams[tid] {
-						prov = "team"
-						break
-					}
-				}
-			}
-			addItem(teamOnboardingItem{
-				ID:            "secret:" + name,
-				Kind:          "secret",
-				Name:          name,
-				Description:   "Available automatically in Organization Vault (value hidden)",
-				Version:       "Vault",
-				Digest:        fmt.Sprintf("vault:key:%s:%d", name, p.Revision),
-				Audience:      "everyone",
-				Provenance:    prov,
-				AutoAvailable: true,
-				UpdatedBy:     p.UpdatedBy,
-				UpdatedAt:     p.UpdatedAt,
-			})
-		}
-	}
+	// 2b. Merge legacy Team Vault secrets & apps (readTeamWay) with dedupe against Organization items.
 	if rec, err := readTeamWay(project); err == nil {
 		secretNames := []string{}
 		for key := range rec.AddedBy {
@@ -410,52 +540,6 @@ func (api *StreamingAPI) crewTeamOnboardingBundleView(ctx context.Context, team 
 				AutoAvailable: true,
 				UpdatedBy:     adder,
 				UpdatedByName: teamWayAdder(adder),
-			})
-		}
-	}
-
-	// 3. Auto-merge Organization & Team Vault MCPs (#8758) from local policy store as automatic-availability items.
-	if mcpState := readCompanyMCPAccessState(); len(mcpState.Connectors) > 0 {
-		connectorIDs := make([]string, 0, len(mcpState.Connectors))
-		for cid := range mcpState.Connectors {
-			connectorIDs = append(connectorIDs, cid)
-		}
-		sort.Strings(connectorIDs)
-		for _, cid := range connectorIDs {
-			p := mcpState.Connectors[cid]
-			allowed := p.Access != companyMCPAccessScoped
-			prov := "org"
-			if !allowed {
-				if slices.Contains(p.AllowedUsers, person) {
-					allowed = true
-				}
-				for _, tid := range p.AllowedTeams {
-					if userTeams[tid] {
-						allowed = true
-						prov = "team"
-						break
-					}
-				}
-			}
-			if !allowed {
-				continue
-			}
-			desc := "Connected automatically via Organization Vault"
-			if p.ReadOnly {
-				desc = "Connected automatically via Organization Vault (Read-only)"
-			}
-			addItem(teamOnboardingItem{
-				ID:            "vault_mcp:" + cid,
-				Kind:          "vault_mcp",
-				Name:          cid,
-				Description:   desc,
-				Version:       "Vault",
-				Digest:        "vault:mcp:" + cid,
-				Audience:      "everyone",
-				Provenance:    prov,
-				AutoAvailable: true,
-				UpdatedBy:     p.UpdatedBy,
-				UpdatedAt:     p.UpdatedAt,
 			})
 		}
 	}

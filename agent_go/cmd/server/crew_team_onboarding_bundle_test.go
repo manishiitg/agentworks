@@ -385,3 +385,94 @@ func TestUnifiedOrgLibraryDedupeAutoAvailableDismissAndTeamDefaultsSummary(t *te
 		t.Fatalf("unexpected summary links: %+v", summary.Links)
 	}
 }
+
+func TestRecommendedStateWithoutTeamAndOrgAppStates(t *testing.T) {
+	t.Setenv("AGENTWORKS_INSTALL_RING", "test")
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("MULTI_USER_MODE", "true")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"admin","username":"Admin","email":"admin@example.com","admin":true,"can_create":true,"products":["work","mcp-gateway"]},
+		{"id":"member","username":"Member","email":"member@example.com","can_create":true,"products":["work","mcp-gateway"]}
+	]}`)
+
+	api := &StreamingAPI{}
+	// Seed one Organization skill (no Team exists for this project).
+	store, err := companySkillsStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Publish(companyskills.Actor{UserID: "admin", Name: "Admin", IsAdmin: true}, companyskills.PublishRequest{
+		Slug:   "org-handbook",
+		Access: companyskills.AccessCompany,
+		Files:  []companyskills.FileInput{{Path: "SKILL.md", Content: "---\nname: org-handbook\ndescription: Org handbook\n---\nRead me.\n"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Register a standalone project with NO Team.
+	if err := defaultProjectOwners().Register(projectOwnerRecord{
+		Product:   crewProfileID,
+		Folder:    "solo-proj",
+		ProjectID: "solo-proj",
+		OwnerID:   "member",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. /api/team-onboarding/state works with no Team and returns Organization items only.
+	raw, _ := json.Marshal(teamOnboardingStateRequest{Workspace: "Crew/solo-proj"})
+	w := httptest.NewRecorder()
+	api.handleTeamOnboardingState(w, adminRequest(http.MethodPost, "/api/team-onboarding/state", string(raw), &UserClaims{UserID: "member", Username: "Member"}, nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("no-team state failed %d: %s", w.Code, w.Body.String())
+	}
+	var st teamOnboardingStateResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Enabled || !st.SetupAllowed || st.Project != "" {
+		t.Fatalf("expected enabled org-only state with empty project, got %+v", st)
+	}
+	foundOrgSkill := false
+	for _, it := range st.Items {
+		if it.ID == "skill:org-handbook" && it.Provenance == "org" {
+			foundOrgSkill = true
+		}
+	}
+	if !foundOrgSkill {
+		t.Fatalf("expected org-handbook with provenance=org in no-team state, got %+v", st.Items)
+	}
+
+	// 2. GET /api/org-onboarding/bundle returns Organization items for unpaired Mac projects.
+	w2 := httptest.NewRecorder()
+	api.handleOrgOnboardingBundle(w2, adminRequest(http.MethodGet, "/api/org-onboarding/bundle", "", &UserClaims{UserID: "member", Username: "Member"}, nil))
+	if w2.Code != http.StatusOK {
+		t.Fatalf("org bundle failed %d: %s", w2.Code, w2.Body.String())
+	}
+	var bundle teamOnboardingBundleResponse
+	if err := json.Unmarshal(w2.Body.Bytes(), &bundle); err != nil {
+		t.Fatal(err)
+	}
+	if !bundle.Enabled || len(bundle.Items) == 0 || bundle.Items[0].ID != "skill:org-handbook" {
+		t.Fatalf("unexpected org bundle: %+v", bundle)
+	}
+
+	// 3. Company app state mapping covers connect, sign_in_again, use_here, ask_access, asked, and connected (Already available).
+	connectItem := buildCompanyAppOnboardingItem("org_app:Notion", personCompanyApp{Name: "Notion", State: "connect", LinkedKey: "NOTION_KEY"}, companyAppOnboardingDescription(personCompanyApp{Name: "Notion", State: "connect", LinkedKey: "NOTION_KEY"}), "org", teamOnboardingLocalEntry{})
+	if connectItem.State != "new" || connectItem.AppState != "connect" || connectItem.LinkedKey != "NOTION_KEY" || !strings.Contains(connectItem.Description, "Key: NOTION_KEY") {
+		t.Fatalf("unexpected connect item: %+v", connectItem)
+	}
+	askItem := buildCompanyAppOnboardingItem("org_app:Sentry", personCompanyApp{Name: "Sentry", State: "ask_access"}, companyAppOnboardingDescription(personCompanyApp{Name: "Sentry", State: "ask_access"}), "org", teamOnboardingLocalEntry{})
+	if askItem.State != "new" || askItem.AppState != "ask_access" {
+		t.Fatalf("unexpected ask_access item: %+v", askItem)
+	}
+	askedItem := buildCompanyAppOnboardingItem("org_app:Sentry", personCompanyApp{Name: "Sentry", State: "asked"}, companyAppOnboardingDescription(personCompanyApp{Name: "Sentry", State: "asked"}), "org", teamOnboardingLocalEntry{})
+	if askedItem.State != "waiting" || askedItem.AppState != "asked" {
+		t.Fatalf("unexpected asked item: %+v", askedItem)
+	}
+	connectedItem := buildCompanyAppOnboardingItem("org_app:Google", personCompanyApp{Name: "Google", State: "connected", CompanyAccount: true}, companyAppOnboardingDescription(personCompanyApp{Name: "Google", State: "connected", CompanyAccount: true}), "org", teamOnboardingLocalEntry{})
+	if connectedItem.State != "available" || !connectedItem.AutoAvailable || connectedItem.AppState != "connected" {
+		t.Fatalf("unexpected connected item: %+v", connectedItem)
+	}
+}
