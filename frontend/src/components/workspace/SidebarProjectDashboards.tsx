@@ -114,11 +114,18 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
   const visibleWorkflows = visibleItems.flatMap(item => item.workflow ? [item.workflow] : [])
   const hasMore = items.length > INLINE_DASHBOARD_LIMIT
   return <div role="group" aria-label="Apps" className="-mt-1 mb-2">
-    <button type="button" aria-expanded={open} onClick={() => { if (!open) retry(); toggle() }} className={sidebarAgentDisclosureClass}>
-      <LayoutGrid aria-hidden="true" className="h-3 w-3 shrink-0" />
-      <span className="truncate">{items.length > 0 ? `Apps · ${items.length}` : 'Apps'}</span>
-      <ChevronRight aria-hidden="true" className={`ml-auto h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
-    </button>
+    {/* One line (owner, 19 Dec): adding an app is the + on the Apps row, not a row of its own. */}
+    <div className="mt-1 flex items-center">
+      <button type="button" aria-expanded={open} onClick={() => { if (!open) retry(); toggle() }} className={`${sidebarAgentDisclosureClass} !mt-0 min-w-0 flex-1`}>
+        <LayoutGrid aria-hidden="true" className="h-3 w-3 shrink-0" />
+        <span className="truncate">{items.length > 0 ? `Apps · ${items.length}` : 'Apps'}</span>
+        <ChevronRight aria-hidden="true" className={`ml-auto h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
+      </button>
+      {loaded && <button type="button" aria-label="Add a new app" title="Add a new app" onClick={() => startSidebarProjectCreateDraft(projectId, 'app', connection)}
+        className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground/80 hover:bg-muted hover:text-foreground max-md:h-11 max-md:w-11">
+        <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+      </button>}
+    </div>
     {open && <div role="list" className="pl-3">
       {visibleRows.map(row => {
         const key = projectDashboardKey(row)
@@ -141,16 +148,6 @@ function ProjectDashboards({ projectId, connection, preferences }: SidebarSectio
         <span>{showAll ? 'Show fewer' : `All ${items.length} apps…`}</span>
       </button>}
       <SidebarListNotice lists={lists} retry={retry} />
-      {loaded && (
-        <button
-          type="button"
-          onClick={() => startSidebarProjectCreateDraft(projectId, 'app', connection)}
-          className={`${sidebarNestedAgentRowClass} gap-1.5 pr-2 text-xs text-muted-foreground/80 hover:bg-muted hover:text-foreground`}
-        >
-          <Plus aria-hidden="true" className="h-3 w-3 shrink-0" />
-          <span className="truncate">{items.length === 0 ? 'Add a new app' : 'New app'}</span>
-        </button>
-      )}
     </div>}
   </div>
 }
