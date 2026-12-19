@@ -239,11 +239,13 @@ describe('ProjectVaultPanel role states and Mac/server labels (#3596)', () => {
     expect(host.querySelectorAll('input[type="checkbox"]').length).toBe(0)
     expect(host.textContent).toContain('Shared by project')
     expect(host.querySelector('[aria-label="View DEPLOY_API_TOKEN"]')).toBeNull()
+    expect(host.querySelector('[aria-label="Edit DEPLOY_API_TOKEN"]')).toBeNull()
 
     const buttons = [...host.querySelectorAll('button')].map(b => b.textContent?.trim())
     expect(buttons).not.toContain('App')
     expect(buttons).not.toContain('Key')
     expect(buttons).not.toContain('Sign in')
+    expect(buttons).not.toContain('Edit')
     expect(buttons).not.toContain('Remove')
     expect(buttons).not.toContain('Copy to project')
 
@@ -346,6 +348,87 @@ describe('ProjectVaultPanel role states and Mac/server labels (#3596)', () => {
     })
     expect(host.querySelector('[data-testid="crew-vault-panel"]')).not.toBeNull()
     expect(host.querySelector('[data-testid="secret-selection-wrapper"]')?.getAttribute('data-hide-add')).toBe('true')
+
+    act(() => root.unmount())
+    host.remove()
+  })
+
+  it('allows owners and co-owners to edit an existing Project vault secret value in place (#9210)', async () => {
+    const inv = serverCrewInventory({ role: 'co_owner', can_edit_project_vault: true })
+    loadProjectVault.mockResolvedValue(inv)
+    revealGlobalSecret.mockResolvedValue({ value: 'old-secret-value' })
+    encryptSecret.mockResolvedValue({ encrypted: 'enc-rotated' })
+    storeWorkflowSecret.mockResolvedValue({ success: true })
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    await act(async () => {
+      root.render(<ProjectVaultPanel workspacePath="Crew/srv-proj-1" initialTab="keys" />)
+    })
+
+    // Reveal first to confirm editing clears stale revealed plaintext.
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[aria-label="View DEPLOY_API_TOKEN"]')!.click()
+    })
+    expect(host.textContent).toContain('old-secret-value')
+
+    // Open inline edit form.
+    const editBtn = host.querySelector<HTMLButtonElement>('[aria-label="Edit DEPLOY_API_TOKEN"]')!
+    expect(editBtn).not.toBeNull()
+    act(() => { editBtn.click() })
+
+    const form = host.querySelector<HTMLFormElement>('form[aria-label="Edit secret DEPLOY_API_TOKEN"]')!
+    expect(form).not.toBeNull()
+    const input = form.querySelector<HTMLInputElement>('input')!
+    const saveBtn = [...form.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Save changes')!
+    expect(saveBtn.disabled).toBe(true)
+
+    // Cancel closes the editor without calling the API.
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    act(() => {
+      setValue.call(input, 'draft-value')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const cancelBtn = [...form.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Cancel')!
+    act(() => { cancelBtn.click() })
+    expect(host.querySelector('form[aria-label="Edit secret DEPLOY_API_TOKEN"]')).toBeNull()
+    expect(encryptSecret).not.toHaveBeenCalled()
+    expect(storeWorkflowSecret).not.toHaveBeenCalled()
+
+    // Re-open, enter new value, and save in place.
+    act(() => { host.querySelector<HTMLButtonElement>('[aria-label="Edit DEPLOY_API_TOKEN"]')!.click() })
+    const form2 = host.querySelector<HTMLFormElement>('form[aria-label="Edit secret DEPLOY_API_TOKEN"]')!
+    const input2 = form2.querySelector<HTMLInputElement>('input')!
+    expect(input2.value).toBe('')
+    act(() => {
+      setValue.call(input2, 'rotated-secret-value')
+      input2.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const saveBtn2 = [...form2.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Save changes')!
+    expect(saveBtn2.disabled).toBe(false)
+    await act(async () => { saveBtn2.click() })
+
+    expect(encryptSecret).toHaveBeenCalledWith('rotated-secret-value', 'Crew/srv-proj-1')
+    expect(storeWorkflowSecret).toHaveBeenCalledWith('Crew/srv-proj-1', 'DEPLOY_API_TOKEN', 'enc-rotated')
+    expect(host.querySelector('form[aria-label="Edit secret DEPLOY_API_TOKEN"]')).toBeNull()
+    expect(host.textContent).not.toContain('old-secret-value')
+    expect(host.textContent).toContain('Updated DEPLOY_API_TOKEN in the Project vault.')
+    expect(loadProjectVault).toHaveBeenCalledTimes(2)
+
+    // Failed save keeps editor open and shows error alert.
+    storeWorkflowSecret.mockRejectedValueOnce(new Error('vault unavailable'))
+    act(() => { host.querySelector<HTMLButtonElement>('[aria-label="Edit DEPLOY_API_TOKEN"]')!.click() })
+    const form3 = host.querySelector<HTMLFormElement>('form[aria-label="Edit secret DEPLOY_API_TOKEN"]')!
+    const input3 = form3.querySelector<HTMLInputElement>('input')!
+    act(() => {
+      setValue.call(input3, 'another-value')
+      input3.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const saveBtn3 = [...form3.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Save changes')!
+    await act(async () => { saveBtn3.click() })
+    expect(host.querySelector('form[aria-label="Edit secret DEPLOY_API_TOKEN"]')).not.toBeNull()
+    expect(host.textContent).toContain('vault unavailable')
 
     act(() => root.unmount())
     host.remove()
