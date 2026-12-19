@@ -311,6 +311,19 @@ func withGoogleAccountsApp(groups []mcpAppGroup) []mcpAppGroup {
 // GET /api/admin/mcp-apps: the providers that need a sign-in app, whether one
 // is set up, and the callback URL to register on it. Never the secret.
 func (api *StreamingAPI) handleListMCPApps(w http.ResponseWriter, r *http.Request) {
+	person := GetUserIDFromContext(r.Context())
+	if IsLocalMode() {
+		if conn, ok := companyKeysRemoteServerFor(person, ""); ok {
+			status, data, err := companyKeysRemoteDo(r.Context(), person, conn, http.MethodGet, "/api/admin/mcp-apps", nil)
+			if err == nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(status)
+				_, _ = w.Write(data)
+				return
+			}
+		}
+	}
 	writeAgentProfileJSON(w, http.StatusOK, map[string]interface{}{
 		"apps":         withSlackAppManifest(api.adminSignInApps(), deriveOAuthRedirectURI(r)),
 		"redirect_uri": deriveOAuthRedirectURI(r),

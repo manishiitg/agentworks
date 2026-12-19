@@ -14,7 +14,7 @@ import (
 // (PLAT-503). It follows the person, not the chat: the tool is registered only for an active administrator with the
 // Vault product, and capLayerConnectionAccess rechecks that on every call, so an account whose role changes mid-chat
 // loses it at once. Secret values never pass through it; secret grants stay in the Vault chat.
-func (api *StreamingAPI) registerVaultAccessChatTool(reg definitionToolRegistrar, userID string) error {
+func (api *StreamingAPI) registerVaultAccessChatTool(reg definitionToolRegistrar, userID, workspace string) error {
 	if !vaultAdminActive(userID) {
 		return nil
 	}
@@ -28,7 +28,7 @@ func (api *StreamingAPI) registerVaultAccessChatTool(reg definitionToolRegistrar
 			if err != nil {
 				return "", err
 			}
-			return api.capLayerConnectionAccess(ctx, userID, operation, payload)
+			return api.capLayerConnectionAccess(withCompanyRemoteWorkspace(ctx, workspace), userID, operation, payload)
 		}, "vault")
 	// A chat can reach this from two registration points (the query handler and the Builder phase tools); the second is
 	// identical, so a duplicate is not an error.

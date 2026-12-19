@@ -97,7 +97,39 @@ func parseCompanyKeyNoticeID(id string) (kind, name string, revision uint64, ok 
 	return parts[0], parts[1], rev, true
 }
 
-// companyKeysRemoteServerFor returns the company server connection a Mac local-mode request proxies to.
+type companyRemoteWorkspaceContextKey struct{}
+
+// withCompanyRemoteWorkspace attaches the current project workspace path to ctx so Mac local-mode
+// org Vault/MCP/App calls resolve a paired project's company server even when multiple company
+// servers are signed in.
+func withCompanyRemoteWorkspace(ctx context.Context, workspace string) context.Context {
+	workspace = strings.TrimSpace(workspace)
+	if workspace == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, companyRemoteWorkspaceContextKey{}, workspace)
+}
+
+func companyRemoteWorkspaceFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	ws, _ := ctx.Value(companyRemoteWorkspaceContextKey{}).(string)
+	return strings.TrimSpace(ws)
+}
+
+// companyKeysRemoteServerForCtx resolves the company server a Mac local-mode request proxies to,
+// falling back to any project workspace carried in ctx.
+func companyKeysRemoteServerForCtx(ctx context.Context, person, workspace string) (desktopConnection, bool) {
+	if strings.TrimSpace(workspace) == "" {
+		workspace = companyRemoteWorkspaceFromContext(ctx)
+	}
+	return companyKeysRemoteServerFor(person, workspace)
+}
+
+// companyKeysRemoteServerFor returns the company server connection a Mac local-mode request proxies to:
+// paired project's server first, otherwise the single non-SSH company server connection (ignoring
+// SSH-kind connections, matching companySkillsRemoteServerFor).
 func companyKeysRemoteServerFor(person, workspace string) (desktopConnection, bool) {
 	if !IsLocalMode() || strings.TrimSpace(person) == "" {
 		return desktopConnection{}, false
@@ -107,8 +139,15 @@ func companyKeysRemoteServerFor(person, workspace string) (desktopConnection, bo
 			return p.conn, true
 		}
 	}
-	if conns, err := desktopConnectionsOf(person); err == nil && len(conns) == 1 {
+	conns, err := teamServerConnections(person)
+	if err != nil {
+		return desktopConnection{}, false
+	}
+	if len(conns) == 1 {
 		return conns[0], true
+	}
+	if len(conns) > 1 {
+		logOnChange("company_keys_remote_ambiguous|"+person, "[COMPANY_KEYS] event=remote_server_skipped person=%s servers=%d reason=several_servers", logUsernameForUserID(person), len(conns))
 	}
 	return desktopConnection{}, false
 }

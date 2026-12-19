@@ -96,7 +96,11 @@ func (api *StreamingAPI) vaultManagementCall(w http.ResponseWriter, r *http.Requ
 			fail("Invalid Vault arguments.")
 			return
 		}
-		result, err := api.capLayerConnectionAccess(r.Context(), claims.UserID, externalArg(args, "operation"), payload)
+		workspace := strings.TrimSpace(r.URL.Query().Get("workspace_path"))
+		if workspace == "" {
+			workspace = externalArg(args, "workspace_path")
+		}
+		result, err := api.capLayerConnectionAccess(withCompanyRemoteWorkspace(r.Context(), workspace), claims.UserID, externalArg(args, "operation"), payload)
 		if err != nil {
 			externalError(w, 502, "vault_operation_failed", err.Error())
 			return

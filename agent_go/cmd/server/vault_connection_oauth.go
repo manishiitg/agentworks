@@ -538,10 +538,203 @@ func (api *StreamingAPI) logoutVaultConnection(ctx context.Context, userID, id, 
 	return err
 }
 
+// capLayerCompanyRemoteAccess forwards Organization Vault MCP/App operations from Mac local-mode
+// chats to the connected company server (matching the HTTP routes in company_apps.go,
+// company_mcp_access.go, and mcp_sign_in_apps.go). Standalone Macs with no company server return
+// handled=false and fall through to the local store.
+func capLayerCompanyRemoteAccess(ctx context.Context, userID, operation string, args json.RawMessage) (string, bool, error) {
+	switch operation {
+	case "list_mcp_access", "set_mcp_access", "sign_in_apps", "company_apps", "configure_company_app", "configure_sign_in_app":
+	default:
+		return "", false, nil
+	}
+	conn, ok := companyKeysRemoteServerForCtx(ctx, userID, "")
+	if !ok {
+		return "", false, nil
+	}
+	serverLabel := strings.TrimSpace(conn.Name)
+	if serverLabel == "" {
+		serverLabel = strings.TrimSpace(conn.Server)
+	}
+	switch operation {
+	case "list_mcp_access":
+		status, data, err := companyKeysRemoteDo(ctx, userID, conn, http.MethodGet, "/api/vault/company-mcps/access", nil)
+		if err != nil {
+			log.Printf("[COMPANY_APPS] event=mac_proxy op=%s server=%s reason=server_unreachable", operation, serverLabel)
+			return "", true, errors.New("Your company server could not be reached.")
+		}
+		if status < 200 || status >= 300 {
+			log.Printf("[COMPANY_APPS] event=mac_proxy op=%s server=%s status=%d reason=remote_status", operation, serverLabel, status)
+			return "", true, errors.New(remoteCompanyKeyErrorText(data, "Could not load Organization MCP access."))
+		}
+		return string(data), true, nil
+	case "set_mcp_access":
+		var in struct {
+			ConnectorID  string   `json:"connector_id"`
+			Access       string   `json:"access"`
+			AllowedTeams []string `json:"allowed_teams,omitempty"`
+			AllowedUsers []string `json:"allowed_users,omitempty"`
+			ReadOnly     bool     `json:"read_only,omitempty"`
+			LinkedKey    string   `json:"linked_key,omitempty"`
+		}
+		if json.Unmarshal(args, &in) != nil || strings.TrimSpace(in.ConnectorID) == "" {
+			return "", true, errors.New(`specify connector_id (ID or label), access ("organization" or "scoped"), and optional allowed_teams/allowed_users/read_only/linked_key`)
+		}
+		reqBody := companyMCPAccessUpdateRequest{
+			Access:       in.Access,
+			AllowedTeams: in.AllowedTeams,
+			AllowedUsers: in.AllowedUsers,
+			ReadOnly:     in.ReadOnly,
+			LinkedKey:    in.LinkedKey,
+		}
+		status, data, err := companyKeysRemoteDo(ctx, userID, conn, http.MethodPut, "/api/vault/company-mcps/"+url.PathEscape(strings.TrimSpace(in.ConnectorID))+"/access", reqBody)
+		if err != nil {
+			log.Printf("[COMPANY_APPS] event=mac_proxy op=%s server=%s connector=%q reason=server_unreachable", operation, serverLabel, in.ConnectorID)
+			return "", true, errors.New("Your company server could not be reached.")
+		}
+		log.Printf("[COMPANY_APPS] event=mac_proxy op=%s server=%s connector=%q status=%d", operation, serverLabel, in.ConnectorID, status)
+		if status < 200 || status >= 300 {
+			return "", true, errors.New(remoteCompanyKeyErrorText(data, "Could not update Organization MCP access."))
+		}
+		return string(data), true, nil
+	case "sign_in_apps":
+		status, data, err := companyKeysRemoteDo(ctx, userID, conn, http.MethodGet, "/api/admin/mcp-apps", nil)
+		if err != nil {
+			log.Printf("[SIGN_IN_APPS] event=mac_proxy op=%s server=%s reason=server_unreachable", operation, serverLabel)
+			return "", true, errors.New("Your company server could not be reached.")
+		}
+		if status < 200 || status >= 300 {
+			log.Printf("[SIGN_IN_APPS] event=mac_proxy op=%s server=%s status=%d reason=remote_status", operation, serverLabel, status)
+			return "", true, errors.New(remoteCompanyKeyErrorText(data, "Could not load Organization sign-in apps."))
+		}
+		return string(data), true, nil
+	case "company_apps":
+		status, data, err := companyKeysRemoteDo(ctx, userID, conn, http.MethodGet, "/api/admin/company-apps", nil)
+		if err != nil {
+			log.Printf("[COMPANY_APPS] event=mac_proxy op=%s server=%s reason=server_unreachable", operation, serverLabel)
+			return "", true, errors.New("Your company server could not be reached.")
+		}
+		if status < 200 || status >= 300 {
+			log.Printf("[COMPANY_APPS] event=mac_proxy op=%s server=%s status=%d reason=remote_status", operation, serverLabel, status)
+			return "", true, errors.New(remoteCompanyKeyErrorText(data, "Could not load Organization MCPs."))
+		}
+		return string(data), true, nil
+	case "configure_company_app":
+		var in struct {
+			Name   string `json:"name"`
+			Remove bool   `json:"remove"`
+			companyAppSignIn
+		}
+		if json.Unmarshal(args, &in) != nil || strings.TrimSpace(in.Name) == "" {
+			return "", true, errors.New(`name the MCP to add or update, for example {"name":"Notion","access":"organization"} or {"name":"Sentry","url":"https://mcp.sentry.dev/mcp","linked_key":"SENTRY_AUTH_TOKEN"}`)
+		}
+		targetName := strings.TrimSpace(in.Name)
+		route := "/api/admin/company-apps/" + url.PathEscape(targetName)
+		if in.Remove {
+			status, data, err := companyKeysRemoteDo(ctx, userID, conn, http.MethodDelete, route, nil)
+			if err != nil {
+				log.Printf("[COMPANY_APPS] event=mac_proxy op=%s server=%s name=%q remove=true reason=server_unreachable", operation, serverLabel, targetName)
+				return "", true, errors.New("Your company server could not be reached.")
+			}
+			log.Printf("[COMPANY_APPS] event=mac_proxy op=%s server=%s name=%q remove=true status=%d", operation, serverLabel, targetName, status)
+			if status < 200 || status >= 300 {
+				return "", true, errors.New(remoteCompanyKeyErrorText(data, "Could not remove Organization MCP."))
+			}
+			var resp struct {
+				Removed bool `json:"removed"`
+			}
+			if json.Unmarshal(data, &resp) == nil && !resp.Removed {
+				return fmt.Sprintf("%s was not in Organization MCPs on %s.", targetName, serverLabel), true, nil
+			}
+			return fmt.Sprintf("Removed %s from Organization MCPs on %s. Accounts people already connected keep working.", targetName, serverLabel), true, nil
+		}
+		status, data, err := companyKeysRemoteDo(ctx, userID, conn, http.MethodPut, route, in.companyAppSignIn)
+		if err != nil {
+			log.Printf("[COMPANY_APPS] event=mac_proxy op=%s server=%s name=%q remove=false reason=server_unreachable", operation, serverLabel, targetName)
+			return "", true, errors.New("Your company server could not be reached.")
+		}
+		log.Printf("[COMPANY_APPS] event=mac_proxy op=%s server=%s name=%q remove=false status=%d", operation, serverLabel, targetName, status)
+		if status < 200 || status >= 300 {
+			return "", true, errors.New(remoteCompanyKeyErrorText(data, "Could not save Organization MCP."))
+		}
+		name := targetName
+		var resp struct {
+			Added string `json:"added"`
+		}
+		if json.Unmarshal(data, &resp) == nil && strings.TrimSpace(resp.Added) != "" {
+			name = strings.TrimSpace(resp.Added)
+		}
+		if in.SignsIn == companySignsInCompany {
+			return fmt.Sprintf("Saved %s on %s as one company account (%s %s). People the Vault item is shared with use it in a project with Use here; others can ask for access.", name, serverLabel, in.VaultKind, in.VaultItem), true, nil
+		}
+		if strings.TrimSpace(in.URL) != "" || strings.TrimSpace(in.Command) != "" {
+			return fmt.Sprintf("Saved custom Organization MCP %s on %s. It now appears in Organization › Vault › MCPs for the selected audience.", name, serverLabel), true, nil
+		}
+		return fmt.Sprintf("Saved %s in Organization › Vault › MCPs on %s. Teammates in its audience can now connect it in their projects.", name, serverLabel), true, nil
+	case "configure_sign_in_app":
+		var in struct {
+			Key          string `json:"key"`
+			ProjectID    string `json:"project_id,omitempty"`
+			ClientID     string `json:"client_id"`
+			ClientSecret string `json:"client_secret"`
+			Remove       bool   `json:"remove"`
+		}
+		if json.Unmarshal(args, &in) != nil {
+			return "", true, errors.New("invalid sign-in app details")
+		}
+		key := strings.ToLower(strings.TrimSpace(in.Key))
+		if key == "" || !mcpAppKeyPattern.MatchString(key) {
+			return "", true, errors.New("use an app key from sign_in_apps")
+		}
+		route := "/api/admin/mcp-apps/" + url.PathEscape(key)
+		if in.Remove {
+			status, data, err := companyKeysRemoteDo(ctx, userID, conn, http.MethodDelete, route, nil)
+			if err != nil {
+				log.Printf("[SIGN_IN_APPS] event=mac_proxy op=%s server=%s key=%s remove=true reason=server_unreachable", operation, serverLabel, key)
+				return "", true, errors.New("Your company server could not be reached.")
+			}
+			log.Printf("[SIGN_IN_APPS] event=mac_proxy op=%s server=%s key=%s remove=true status=%d", operation, serverLabel, key, status)
+			if status < 200 || status >= 300 {
+				return "", true, errors.New(remoteCompanyKeyErrorText(data, "Could not remove Organization sign-in app."))
+			}
+			return fmt.Sprintf("Removed the shared sign-in app registration on %s.", serverLabel), true, nil
+		}
+		if strings.TrimSpace(in.ClientID) == "" || len(in.ClientID) > 300 || strings.ContainsAny(in.ClientID, " \r\n\t") || len(in.ClientSecret) > 8192 {
+			return "", true, errors.New("provide the app client ID and required secret")
+		}
+		body := map[string]any{
+			"project_id":    strings.TrimSpace(in.ProjectID),
+			"client_id":     strings.TrimSpace(in.ClientID),
+			"client_secret": in.ClientSecret,
+		}
+		status, data, err := companyKeysRemoteDo(ctx, userID, conn, http.MethodPut, route, body)
+		if err != nil {
+			log.Printf("[SIGN_IN_APPS] event=mac_proxy op=%s server=%s key=%s remove=false reason=server_unreachable", operation, serverLabel, key)
+			return "", true, errors.New("Your company server could not be reached.")
+		}
+		log.Printf("[SIGN_IN_APPS] event=mac_proxy op=%s server=%s key=%s remove=false status=%d", operation, serverLabel, key, status)
+		if status < 200 || status >= 300 {
+			return "", true, errors.New(remoteCompanyKeyErrorText(data, "Could not save Organization sign-in app."))
+		}
+		return fmt.Sprintf("Stored the shared sign-in app encrypted on %s. Existing accounts and grants are retained; credential values are never returned.", serverLabel), true, nil
+	}
+	return "", false, nil
+}
+
 // Chat uses the exact same connection OAuth flow as the shared UI.
 func (api *StreamingAPI) capLayerConnectionAccess(ctx context.Context, userID, operation string, args json.RawMessage) (string, error) {
 	if level := vaultPersonLevel(userID); level == vaultNone || (level == vaultRead && !vaultReadOperations["manage_vault_access"][operation]) {
 		return "", errors.New("Vault management requires an administrator account")
+	}
+	if (operation == "set_mcp_access" || operation == "configure_company_app" || operation == "configure_sign_in_app") &&
+		(crewAskInputFromContext(ctx) != nil || ctx.Value(crewMacSharedAskKey{}) != nil || ctx.Value(directWebhookExecutionKey{}) != nil) {
+		log.Printf("[COMPANY_APPS] event=refused op=%s actor=%s via=chat reason=delegated_turn", operation, logUsernameForUserID(userID))
+		return "", errors.New("Organization Vault and MCP changes require the administrator's own interactive chat.")
+	}
+	if IsLocalMode() {
+		if result, handled, err := capLayerCompanyRemoteAccess(ctx, userID, operation, args); handled {
+			return result, err
+		}
 	}
 	if operation == "list_mcp_access" {
 		view, err := api.companyMCPAccessFor(ctx, userID)
