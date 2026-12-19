@@ -190,6 +190,7 @@ func RegisterProductSkills() error {
 				{Name: "crew-builder", Path: "skills/crew-builder/SKILL.md"},
 				{Name: "crew-agents", Path: "skills/crew-agents/SKILL.md"},
 				{Name: "crew-laptop", Path: "skills/crew-laptop/SKILL.md"},
+				{Name: "learn", Path: "skills/learn/SKILL.md"},
 				{Name: "python-workflows", Path: "skills/python-workflows/SKILL.md"},
 				{Name: "software-work", Path: "skills/software-work/SKILL.md"},
 			})

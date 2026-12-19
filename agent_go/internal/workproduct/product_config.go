@@ -73,5 +73,19 @@ func mustWorkManifest() ProductManifest {
 	return manifest
 }
 
+// LearnCommandPrompt returns the built-in /learn slash command prompt template.
+func LearnCommandPrompt() string {
+	manifest, err := WorkManifest()
+	if err != nil {
+		return ""
+	}
+	for _, cmd := range manifest.Profile.Commands {
+		if cmd.Name == "learn" {
+			return cmd.Prompt
+		}
+	}
+	return ""
+}
+
 const ProfileID = "work"
 const ProjectsRoot = "Crew"

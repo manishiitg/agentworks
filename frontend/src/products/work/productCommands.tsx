@@ -1,5 +1,5 @@
 import { renderCommandPrompt } from '../../commands/commandPrompt'
-import { Brain, Terminal } from 'lucide-react'
+import { Brain, Sparkles, Terminal } from 'lucide-react'
 import type { CommandDefinition } from '../../commands/types'
 import type { WorkProductCommand } from './workData'
 
@@ -8,6 +8,7 @@ import type { WorkProductCommand } from './workData'
 // failing: a command with a generic icon is still usable, one that throws is not.
 const icons: Record<string, typeof Terminal> = {
   brain: Brain,
+  sparkles: Sparkles,
   terminal: Terminal,
 }
 
