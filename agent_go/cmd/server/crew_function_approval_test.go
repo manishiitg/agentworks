@@ -395,3 +395,77 @@ func TestGatedFunctionDenyExpiryAndMaintainerBypass(t *testing.T) {
 		safeCall.finish("completed", nil, "")
 	})
 }
+
+func TestGatedFunctionApprovalResumePreservesAskReadOnlyAndTrustedInbox(t *testing.T) {
+	env, _, _ := setupFunctionApprovalEnv(t)
+
+	// Seed a bound #9153 isolated Ask thread in the mailbox with a distinct
+	// receiving execution session (not Main).
+	inboxID := "inbox-ask-isolated-1"
+	dest := agentMessageEndpoint{
+		Kind:           triggerCallerCrew,
+		ID:             "beta",
+		UserID:         "owner",
+		PublishedAgent: "beta:chat:main",
+		PublishedAsker: "asker",
+		ReplyInbox:     inboxID,
+		Session:        "ask-exec-sess-1",
+		AskMainSession: "main-sess-1",
+	}
+	dest.ChatKey = askThreadKey(dest)
+	agentMessageMu.Lock()
+	s, err := readAgentMessageStore(context.Background())
+	if err != nil {
+		agentMessageMu.Unlock()
+		t.Fatal(err)
+	}
+	s.Conversations = append(s.Conversations, agentConversation{
+		ID:        inboxID,
+		Endpoints: [2]agentMessageEndpoint{{Kind: triggerCallerUser, UserID: "asker", ID: "asker", Label: "Asker"}, dest},
+		Messages:  []agentMessage{{ID: "msg-ask-1", Sequence: 1, From: 0, MessageType: "request", Text: "restart staging"}},
+		Next:      1,
+	})
+	err = saveAgentMessageStore(context.Background(), s)
+	agentMessageMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	call := &crewFunctionCall{
+		ID:                  "fn-ask-resume-1",
+		Function:            "restart_staging",
+		UserID:              "asker",
+		RequestedBy:         "asker",
+		CallerSessionID:     "ask-exec-sess-1",
+		CallerWorkspacePath: linkBetaPath,
+		CallerInboxID:       inboxID,
+		CallerAskReadOnly:   true,
+	}
+
+	// 1. Valid bound Ask thread resumes the receiving execution session (not Main)
+	// in strict read-only Ask mode with the trusted inbox attached.
+	sess, owner, req, failReason := env.api.buildFunctionApprovalResumeRequest(context.Background(), call, "Approved and done.")
+	if failReason != "" || sess != "ask-exec-sess-1" || owner != "owner" {
+		t.Fatalf("buildFunctionApprovalResumeRequest = (%q, %q, %q), want (ask-exec-sess-1, owner, '')", sess, owner, failReason)
+	}
+	if !req.CrewAskReadOnly || !req.PinRunMode || req.CrewGuestCaller != "asker" || req.AskedBy != "asker" || req.AgentMessageInbox != inboxID || !req.AgentMessageFromOtherPerson || !req.IsAutoNotification || !req.DisableLiveInputDelivery {
+		t.Fatalf("resumed Ask turn lost read-only or inbox guards: %+v", req)
+	}
+
+	// 2. If CallerSessionID does not match the inbox's bound execution session (e.g. points to Main),
+	// resume must fail closed and never wake Main.
+	badCall := &crewFunctionCall{
+		ID:                  "fn-ask-resume-bad",
+		Function:            "restart_staging",
+		UserID:              "asker",
+		RequestedBy:         "asker",
+		CallerSessionID:     "main-sess-1",
+		CallerWorkspacePath: linkBetaPath,
+		CallerInboxID:       inboxID,
+		CallerAskReadOnly:   true,
+	}
+	if _, _, _, reason := env.api.buildFunctionApprovalResumeRequest(context.Background(), badCall, "should fail"); reason != "inbox_session_mismatch" {
+		t.Fatalf("expected inbox_session_mismatch when pointing at Main, got %q", reason)
+	}
+}
+

@@ -18,9 +18,13 @@ const (
 // the same person: the person must still be able to use the Crew, the function runs as its own isolated execution with the
 // owner's authority (the owner chose to publish it), and the call is attributed to the person. Only this Crew's functions are
 // reachable (never another Crew's or a workflow's) and a call has no auto-notification, so the chat polls with the second tool.
-func (api *StreamingAPI) registerCrewPublishedFunctionTools(registrar definitionToolRegistrar, callerID, sessionID, workspacePath string) error {
+func (api *StreamingAPI) registerCrewPublishedFunctionTools(registrar definitionToolRegistrar, callerID, sessionID, workspacePath string, trustedInbox ...string) error {
 	if api == nil || api.agentProfiles == nil {
 		return nil
+	}
+	inboxID := ""
+	if len(trustedInbox) > 0 {
+		inboxID = strings.TrimSpace(trustedInbox[0])
 	}
 	crewOf := func(ctx context.Context) (*UserClaims, crewProjectBinding, productProjectManifest, string, error) {
 		claims := userClaimsForDirectoryID(strings.TrimSpace(callerID))
@@ -75,6 +79,7 @@ func (api *StreamingAPI) registerCrewPublishedFunctionTools(registrar definition
 			submissionID, _ := args["submission_id"].(string)
 			// A call outlives this chat turn, so it must not be cancelled with it.
 			callCtx := context.WithValue(context.WithoutCancel(ctx), structuredFunctionCallerSessionKey{}, sessionID)
+			callCtx = context.WithValue(callCtx, structuredFunctionCallerAskKey{}, structuredFunctionCallerAsk{InboxID: inboxID, AskReadOnly: true})
 			call, err := api.startCrewFunctionCall(callCtx, claims.UserID, externalCrewCaller(claims), target, fn, callArgs, externalCrewCallTimeout, submissionID)
 			if err != nil {
 				return "", err

@@ -525,6 +525,8 @@ type crewFunctionCall struct {
 	CallerSessionID        string                 `json:"caller_session_id,omitempty"`
 	CallerSessionOwner     string                 `json:"caller_session_owner,omitempty"`
 	CallerWorkspacePath    string                 `json:"caller_workspace_path,omitempty"`
+	CallerInboxID          string                 `json:"caller_inbox_id,omitempty"`
+	CallerAskReadOnly      bool                   `json:"caller_ask_read_only,omitempty"`
 
 	// argsKey identifies the exact arguments, for joining identical calls.
 	argsKey            string
@@ -1124,6 +1126,7 @@ func (api *StreamingAPI) startCrewFunctionCallChecked(ctx context.Context, userI
 		return nil, fmt.Errorf("function %s has no saved identity", fn.Name)
 	}
 
+	callerAsk, _ := ctx.Value(structuredFunctionCallerAskKey{}).(structuredFunctionCallerAsk)
 	callerSessionOwner, callerWorkspacePath := "", ""
 	if callerSession != "" && api != nil {
 		callerSessionOwner = api.mcpSessionPerson(callerSession)
@@ -1139,6 +1142,7 @@ func (api *StreamingAPI) startCrewFunctionCallChecked(ctx context.Context, userI
 		SubmissionID: submissionID, ArgumentsKey: crewFunctionArgumentsFingerprint(argsKey),
 		CallerChat: callerChat, CallerChatSession: callerChatSession, TargetChat: targetChat, TargetChatSession: targetChatSession,
 		CallerSessionID: callerSession, CallerSessionOwner: callerSessionOwner, CallerWorkspacePath: callerWorkspacePath,
+		CallerInboxID: strings.TrimSpace(callerAsk.InboxID), CallerAskReadOnly: callerAsk.AskReadOnly,
 		target: target, caller: caller, done: make(chan struct{}), poll: triggerTargetPollInterval,
 		argsKey: argsKey,
 		RunMode: crewRunModeFromContext(ctx), admissionHeld: target.Kind == triggerCallerCrew,
