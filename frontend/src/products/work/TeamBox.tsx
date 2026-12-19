@@ -14,7 +14,8 @@ import { useClaudeAIMirroredViewers } from './ClaudeAILinkMenuItem'
 import { openCrewAccess } from './MacSharedAgents'
 import { SharePeoplePanel } from './SharePeoplePanel'
 import { buildShareStatusItems, type ShareAccessChange } from './shareAccessModel'
-import { UnifiedShare, placeSummary, useShareTime } from './UnifiedShare'
+import { AgentFunctionList, SharePermissionsPanel } from './SharePermissionsPanel'
+import { UnifiedShare, placeSummary, useShareTime, type ShareTab } from './UnifiedShare'
 import { PairAccessControls, PairingAvailability } from './PairAccessControls'
 import { isPairAccessEnabled, type PairAccessInput, type PairAccessPayload } from './pairAccess'
 import { SharePlacesPanel, type PendingPlaceAction, type SharePlaceAction } from './SharePlacesPanel'
@@ -155,17 +156,19 @@ function QuestionRules({ lines, busy, questionsOnly, rules, generate }: {
 /** The functions people can call on this agent (only shown when it has some): the project's functions run by it. */
 function useAgentFunctions(projectId: string, agentName: string | undefined, isDefault: boolean, active: boolean) {
   const [functions, setFunctions] = useState<CrewFunction[]>([])
+  const [failed, setFailed] = useState(false)
   useEffect(() => {
     if (!active || !projectId) return
     let live = true
     const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
     void crewFunctionsApi.list({ profileId: 'work', projectId }).then(list => {
       if (!live) return
+      setFailed(false)
       setFunctions(list.functions.filter(fn => !fn.implicit && (fn.agent ? slug(fn.agent) === slug(agentName || '') : isDefault)))
-    }).catch(() => { if (live) setFunctions([]) })
+    }).catch(() => { if (live) { setFunctions([]); setFailed(true) } })
     return () => { live = false }
   }, [active, projectId, agentName, isDefault])
-  return functions
+  return { functions, failed }
 }
 
 /**
@@ -211,7 +214,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   // Team) and Share (Share with Team: one switch, the whole Team and their agents).
   const audience = agent?.audience || 'only_me'
   const unified = Boolean(mine && view?.unified_share)
-  const [unifiedTab, setUnifiedTab] = useState<'People' | 'Places'>('People')
+  const [unifiedTab, setUnifiedTab] = useState<ShareTab>('People')
   const paired = audience !== 'only_me'
   const chosen = (mine ? agent?.people : agent?.pair?.people) || []
   const chosenIDs = new Set(chosen.map(person => person.user_id))
@@ -358,6 +361,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
       if (document.querySelector('[data-share-menu="true"]')) return
       const active = document.activeElement
       if (active instanceof HTMLInputElement && box.contains(active) && active.value) return
+      if (active instanceof HTMLTextAreaElement && box.contains(active) && active.dataset.unsaved) return
       event.preventDefault()
       event.stopPropagation()
       setOpenPanel(null)
@@ -602,7 +606,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const canChange = card?.ask ? card.ask.can_change : Boolean(agent?.can_change)
   const fixedLine = !canChange ? (card?.ask?.fixed || agent?.fixed || '') : ''
   const options = card?.ask?.share_options || []
-  const functions = useAgentFunctions(projectId, agent?.name, agent?.tab === 'main', open === 'team' && mine)
+  const { functions, failed: functionsFailed } = useAgentFunctions(projectId, agent?.name, agent?.tab === 'main', open === 'team' && mine)
 
   // The chips show only the truth: Pairing · Off (owner, 15 Dec 13:31: "pairing off by default, not only me") / the chosen people / Whole Team; Team · Shared or Off.
   const chipAudience = savedPair?.pair || audience
@@ -686,6 +690,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
 
   // Team: whether the Team can ask it, and everything about being asked (non-unified_share layout).
   const questionsOnly = Boolean(agent?.questions_only)
+  const generateQuestions = () => prepareCard('Generate 2–3 example questions for this agent from its purpose and work. Use sessions action=identity to save only examples. Omit private details. Keep all rules, sharing and pairing unchanged. Show the questions once saved or report the error.')
   const teamPanel = <section aria-label="Share with Team" className="text-xs [overflow-wrap:anywhere]">
     <h3 className="font-semibold">Team</h3>
     <p className="mt-3 font-medium text-primary">Suggestion</p>
@@ -733,16 +738,13 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
       }} />
       {sharedNow && <>
         <QuestionRules lines={shownLines} busy={busy} questionsOnly={questionsOnly}
-          generate={() => prepareCard('Generate 2–3 example questions for this agent from its purpose and work. Use sessions action=identity to save only examples. Omit private details. Keep all rules, sharing and pairing unchanged. Show the questions once saved or report the error.')}
+          generate={generateQuestions}
           rules={body => void save(body)} />
         {canChange && <PersonInstructions people={teammates} lines={savedRules || agent?.when_asks || []} busy={busy} save={save}
           prepare={person => prepareCard(`Prepare one short instruction for this teammate from this agent’s purpose and existing limits. Do not infer roles or grant permissions. Use sessions action=identity to save only when_asks with the single user ID key ${JSON.stringify(person)}. Preserve all other instructions, sharing and pairing. Omit private details. Tell me what you saved or report the error.`)} />}
         {functions.length > 0 && <div>
           <p className="mb-1 mt-2 text-muted-foreground">Functions</p>
-          {functions.map(fn => <div key={fn.name} className="mb-1.5 flex justify-between gap-2 rounded-lg border border-border px-2.5 py-1.5">
-            <span className="truncate font-medium">{fn.name}</span>
-            {Object.keys(fn.input_schema?.properties || {}).length > 0 && <span className="truncate text-muted-foreground">input: {Object.keys(fn.input_schema?.properties || {}).join(', ')}</span>}
-          </div>)}
+          <AgentFunctionList functions={functions} />
         </div>}
       </>}
     </details>}
@@ -804,14 +806,11 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
             responsibilities: agent?.responsibilities, workContext: agent?.work_context, watching: agent?.watching,
           }} />
           <QuestionRules lines={shownLines} busy={busy} questionsOnly={questionsOnly}
-            generate={() => prepareCard('Generate 2–3 example questions for this agent from its purpose and work. Use sessions action=identity to save only examples. Omit private details. Keep all rules, sharing and pairing unchanged. Show the questions once saved or report the error.')}
+            generate={generateQuestions}
             rules={body => void save(body)} />
           {functions.length > 0 && <div>
             <p className="mb-1 mt-2 text-muted-foreground">Functions</p>
-            {functions.map(fn => <div key={fn.name} className="mb-1.5 flex justify-between gap-2 rounded-lg border border-border px-2.5 py-1.5">
-              <span className="truncate font-medium">{fn.name}</span>
-              {Object.keys(fn.input_schema?.properties || {}).length > 0 && <span className="truncate text-muted-foreground">input: {Object.keys(fn.input_schema?.properties || {}).join(', ')}</span>}
-            </div>)}
+            <AgentFunctionList functions={functions} />
           </div>}
         </details>}
       </>}
@@ -839,6 +838,10 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const shareTeammates = card?.members?.length
     ? card.members.filter(person => !person.you && person.note !== 'you' && person.note !== 'invited')
     : teammates
+  // A person can have a line of their own once this agent reaches them (crewAgentReachesPerson).
+  const rulePeople = [...new Map([...shareTeammates, ...(card?.ask?.people || []), ...(card?.ask?.ask_people || []), ...(card?.ask?.org_ask_people || [])]
+    .filter(person => person.user_id !== meId)
+    .map(person => [person.user_id, { user_id: person.user_id, name: person.name }] as const)).values()]
   const people = unified && open === 'team' && cardRead && card?.ask && (
     <UnifiedShare
       key={scope}
@@ -884,6 +887,24 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
           onRunPrompt={runPlacePrompt}
         />
       )}
+      permissions={
+        <SharePermissionsPanel
+          agentName={agent?.name || 'Agent'}
+          people={rulePeople}
+          general={shownLines.when_others_ask}
+          personLines={savedRules || agent?.when_asks || []}
+          questions={shownLines.questions}
+          questionRules={<QuestionRules lines={shownLines} busy={busy} questionsOnly={questionsOnly} generate={generateQuestions} rules={body => void save(body)} />}
+          functions={functions}
+          functionsFailed={functionsFailed}
+          online={canOrgShare}
+          canChange={canChange}
+          fixedLine={fixedLine}
+          busy={busy}
+          onSave={async body => Boolean(await save(body))}
+          onChangeQuestions={() => prepareCard('Show me the questions people can ask you and help me change them. Use sessions action=identity to save only examples. Keep all rules, sharing and pairing unchanged.')}
+        />
+      }
     />
   )
 

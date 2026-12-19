@@ -603,7 +603,7 @@ export function SharePeoplePanel({
               className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-2 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
             >
               {!needsChoice && <LevelIcon level={effectiveDraftLevel} className="size-3.5 shrink-0" />}
-              <span>{needsChoice ? 'Choose permission' : SHARE_LEVEL_META[effectiveDraftLevel].label}</span>
+              <span>{needsChoice ? 'Choose access' : SHARE_LEVEL_META[effectiveDraftLevel].label}</span>
               <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
             </button>
             <button
@@ -730,7 +730,7 @@ export function SharePeoplePanel({
             role="menu"
             data-share-menu="true"
             data-workspace-collapse-ignore="true"
-            aria-label={menu.kind === 'draft' ? 'Choose permission' : `Access options for ${menu.row.name}`}
+            aria-label={menu.kind === 'draft' ? 'Choose access' : `Access options for ${menu.row.name}`}
             className="fixed z-[120] max-h-[80vh] w-[min(320px,calc(100vw-24px))] overflow-y-auto rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
           >
             {menuOptions.map(opt => (
