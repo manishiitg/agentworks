@@ -236,7 +236,12 @@ def smoke(config, workspace, target, crews, limit, app=None):
                     call(config, "workspace", {"action": "stop", "workspace_id": workspace, "chat_id": chat_id})
                 except Exception:
                     pass
-                call(config, "workspace", {"action": "close_chat", "workspace_id": workspace, "chat_id": chat_id})
+                # The first call only previews what goes; its confirmation removes the chat.
+                close = {"action": "close_chat", "workspace_id": workspace, "chat_id": chat_id}
+                preview = call(config, "workspace", close)
+                if not preview.get("confirmation"):
+                    raise RuntimeError("no confirmation came back, so the chat is still there")
+                call(config, "workspace", {**close, "removal_confirmation": preview["confirmation"]})
             except Exception as error:
                 print(f"  note: could not close smoke chat {chat_id}: {first_line(str(error))}")
 

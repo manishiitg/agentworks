@@ -10,6 +10,11 @@ vi.mock('../../api/orgAgents', async importOriginal => ({
   ...await importOriginal<typeof import('../../api/orgAgents')>(),
   orgAgentsApi: { list: vi.fn(async () => state.resp) },
 }))
+const nav = vi.hoisted(() => ({ open: vi.fn() }))
+vi.mock('../../utils/appNavigation', async importOriginal => ({
+  ...await importOriginal<typeof import('../../utils/appNavigation')>(),
+  openAppProduct: nav.open,
+}))
 vi.mock('./SidebarPinnedOrgAgents', () => ({ SidebarPinnedOrgAgents: () => <div data-testid="old-pins" /> }))
 
 import { orgAgentsApi } from '../../api/orgAgents'
@@ -64,6 +69,17 @@ describe('SidebarOnlineAgents', () => {
     r = await render()
     expect(r.host.textContent).toContain('Could not load online agents.')
     act(() => r.root.unmount())
+  })
+
+  it('shows chats with the same name in one project once, and opens the own one as a normal chat', async () => {
+    const own = { can_maintain: true, mine: true, name: 'Helper' }
+    state.resp = { bots: [bot('old', { ...own, chat_key: 'p:chat:old', last_active_at: '2026-01-01T00:00:00Z' }), bot('new', { ...own, chat_key: 'p:chat:new', last_active_at: '2026-02-01T00:00:00Z' })], can_share_online: true, online_agents_v1: true }
+    const { host, root } = await render()
+    const rows = host.querySelectorAll<HTMLButtonElement>('[data-testid="sidebar-online-agent"]')
+    expect(rows).toHaveLength(1)
+    act(() => rows[0].click())
+    expect(nav.open).toHaveBeenCalledWith({ surface: 'work', id: 'p', agent: 'new' })
+    act(() => root.unmount())
   })
 
   it('says how to add one when empty, and keeps the old section with the flag off', async () => {

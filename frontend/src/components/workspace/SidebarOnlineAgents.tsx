@@ -3,6 +3,7 @@ import { Avatar } from '../ui/Avatar'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
 import { closeSidebarToolTab } from '../../products/work/sidebarToolTabs'
+import { openListedOwnAgent } from '../../products/work/openOwnOnlineAgent'
 import { launchDirectAskAgent, type PinnedAskAgent } from '../../products/work/sharedAgentPins'
 import { ONLINE_AGENTS_CHANGED_EVENT, orgAgentsApi, type OrgSharedBot } from '../../api/orgAgents'
 import { SidebarPinnedOrgAgents } from './SidebarPinnedOrgAgents'
@@ -10,11 +11,19 @@ import { sidebarAgentRowClass } from './sidebarAgentLayout'
 
 const FIRST_ROWS = 5
 
-/** The left menu's agents: the ones they maintain, most recently used first, then the ones they pinned. */
+/** The left menu's agents: the ones they maintain, most recently used first, then the ones they pinned. Chats with the
+ * same name in one project show once, as the latest; the project lists them all. */
 export function onlineAgentRows(bots: OrgSharedBot[]): OrgSharedBot[] {
   const maintained = bots.filter(bot => bot.can_maintain).sort((a, b) => (b.last_active_at || '').localeCompare(a.last_active_at || ''))
   const pinned = bots.filter(bot => !bot.can_maintain && bot.pinned)
-  return [...maintained, ...pinned]
+  const seen = new Set<string>()
+  const latest = maintained.filter(bot => {
+    const key = [bot.connection_id || '', bot.project_id, bot.maker_id, bot.name.trim().toLowerCase()].join('\n')
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return [...latest, ...pinned]
 }
 
 function askTarget(bot: OrgSharedBot): PinnedAskAgent {
@@ -113,8 +122,10 @@ export function SidebarOnlineAgents({ activeServer }: { activeServer: string }) 
               onClick={() => {
                 useCompanyPageStore.getState().setOpen(false)
                 closeSidebarToolTab()
-                const project = bot.project_id || selectedProjectId
-                launchDirectAskAgent(selectedProjectId || project, { project, connection: bot.connection_id }, askTarget(bot))
+                if (!openListedOwnAgent(bot)) {
+                  const project = bot.project_id || selectedProjectId
+                  launchDirectAskAgent(selectedProjectId || project, { project, connection: bot.connection_id }, askTarget(bot))
+                }
                 window.dispatchEvent(new Event('close-app-sidebar'))
               }}
               className={`w-full min-w-0 ${sidebarAgentRowClass} gap-2 rounded-md text-foreground/90 hover:bg-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring`}

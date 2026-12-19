@@ -2858,7 +2858,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     target={terminalConversation.target}
                     agent={terminalConversation.askAgent}
                     onBack={closeTerminalConversation}
-                    hideHeader
                   />
                 ) : terminalConversation?.kind === 'project' ? <ProjectAgentChat
                   key={JSON.stringify([terminalConversation.identity,terminalConversation.target,terminalConversation.agent.id])}

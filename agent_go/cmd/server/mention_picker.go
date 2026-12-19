@@ -552,6 +552,12 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 			seenOrg[targetKey] = true
 			kind := "org_agent"
 			if ownOnline {
+				// Own chats with one name in one project show once, as the latest (the directory lists those first).
+				nameKey := "own\n" + stringField(row["connection_id"]) + "\n" + stringField(row["crew_id"]) + "\n" + strings.ToLower(stringField(row["name"]))
+				if seenOrg[nameKey] {
+					continue
+				}
+				seenOrg[nameKey] = true
 				kind = "own_agent"
 			}
 			item := mentionRowToItem(row, kind, "", "", "", "")
