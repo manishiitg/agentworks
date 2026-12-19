@@ -70,6 +70,8 @@ export type DesktopConnection = {
   accent_color?: string
   ssh_state?: 'connecting' | 'online' | 'reconnecting' | 'offline' | string
   ssh_error?: string
+  /** The machine keeps its own connection to the company server, so its agents answer with this Mac off. */
+  company_online?: boolean
   sandbox?: SSHSandboxStatus
   user?: AuthUser
 }
