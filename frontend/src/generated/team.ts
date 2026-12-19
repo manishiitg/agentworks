@@ -819,6 +819,7 @@ export interface OrgSharedBot {
   examples: string[];
   functions: OrgBotFunctionSummary[];
   id: string;
+  last_active_at?: string;
   maker_id: string;
   maker_name: string;
   mine: boolean;
@@ -841,6 +842,7 @@ export interface OrgSharedBotsResponse {
   connection_id?: string;
   online_agents_v1?: boolean;
   server_name?: string;
+  unavailable_servers?: string[];
   unified_share?: boolean;
 }
 export interface PairAttachment {

@@ -89,9 +89,9 @@ describe('OrganizationAgentsPanel & orgAgentsApi (#9088)', () => {
       expect(onFlag).toHaveBeenCalledWith(true)
       expect(onLoaded).toHaveBeenCalledWith(resp)
       expect(host.textContent).toContain('Deploy helper')
-      // Semantic token classes replace raw emerald/amber badges.
-      expect(host.innerHTML).toContain('text-success')
-      expect(host.innerHTML).toContain('text-warning')
+      expect(host.textContent).toContain('Shared with you')
+      expect(host.textContent).toContain('From Sam')
+      expect(host.textContent).not.toContain('Online 24/7')
       expect(host.innerHTML).not.toContain('emerald-')
       expect(host.innerHTML).not.toContain('amber-')
 
@@ -106,20 +106,24 @@ describe('OrganizationAgentsPanel & orgAgentsApi (#9088)', () => {
     }
   })
 
-  it('never calls an unshared agent shared, and offers Turn off only when there is sharing to turn off', async () => {
-    const own = { mine: true, can_manage: true, can_maintain: true, audience: 'scoped' as const }
+  it('lists only shared agents, grouped by company, with Stop sharing only on the ones the person manages', async () => {
+    const own = { mine: true, can_manage: true, can_maintain: true, audience: 'scoped' as const, server_name: 'Acme' }
     vi.spyOn(orgAgentsApi, 'list').mockResolvedValue({
-      bots: [sampleBot({ ...own, id: 'private' }), sampleBot({ ...own, id: 'shared', address: 'agent:ops/shared', org_ask_teams: [{ team_id: 't', name: 'Design', members_count: 2 }] })],
-      can_share_online: true, unified_share: true, online_agents_v1: true,
-    } as OrgSharedBotsResponse)
+      bots: [
+        sampleBot({ ...own, id: 'private', address: 'agent:ops/private', name: 'Private notes' }),
+        sampleBot({ ...own, id: 'shared', address: 'agent:ops/shared', name: 'Design helper', org_ask_teams: [{ team_id: 't', name: 'Design' }] }),
+        sampleBot({ id: 'other', address: 'agent:other/1', name: 'Other helper', connection_id: 'srv-2', server_name: 'Beta' }),
+      ],
+      can_share_online: true, unified_share: true, online_agents_v1: true, unavailable_servers: ['Gamma'],
+    })
     const host = document.createElement('div')
     const root = createRoot(host)
     try {
       await act(async () => { root.render(<OrganizationAgentsPanel />) })
-      expect(host.textContent).toContain('Not shared with the organization')
-      expect(host.textContent).not.toContain('Shared with your Team or you')
-      expect(host.textContent).toContain('Design')
-      expect([...host.querySelectorAll('button')].filter(b => b.textContent === 'Turn off')).toHaveLength(1)
+      expect(host.textContent).not.toContain('Private notes')
+      expect([...host.querySelectorAll('h2,h3')].map(h => h.textContent)).toEqual(['Acme', 'Shared by you', 'Beta', 'Shared with you'])
+      expect(host.textContent).toContain('Could not load agents from Gamma')
+      expect([...host.querySelectorAll('button[aria-label^="More for"]')].map(b => b.getAttribute('aria-label'))).toEqual(['More for Design helper'])
     } finally {
       await act(async () => root.unmount())
     }
@@ -149,7 +153,7 @@ describe('OrganizationAgentsPanel & orgAgentsApi (#9088)', () => {
       expect(useSharedAgentPinsStore.getState().isPinned(orgScope, 'bot-1')).toBe(true)
 
       // Explicit Refresh fetches fresh once.
-      const refreshBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.includes('Refresh'))!
+      const refreshBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(b => b.getAttribute('aria-label') === 'Refresh')!
       await act(async () => refreshBtn.click())
       expect(listSpy).toHaveBeenCalledTimes(1)
     } finally {

@@ -1,5 +1,6 @@
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bot, Globe, Lock, MessageSquare, Pin, PinOff, RefreshCw, Search, Users } from 'lucide-react'
+import { Bot, MoreHorizontal, Pin, PinOff, RefreshCw, Search } from 'lucide-react'
 import { orgAgentsApi, type OrgBotFunctionSummary, type OrgSharedBot, type OrgSharedBotsResponse } from '../../../api/orgAgents'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../../components/chat/ReplyQuote'
 import { useAuthStore } from '../../../stores/useAuthStore'
@@ -18,8 +19,6 @@ import {
 import { teamChanged } from '../teamApi'
 import { useCompanyPageStore } from './companyPageStore'
 import { errorText } from './signInApps'
-
-type BotFilter = 'all' | 'free' | 'fixed' | 'mine' | 'ask' | 'maintain'
 
 export interface OrgAgentDirectAskDetail {
   id: string
@@ -67,22 +66,29 @@ function sharedHere(bot: OrgSharedBot): boolean {
   return bot.audience !== 'scoped' || !bot.can_manage || !!bot.org_ask_teams?.length || !!bot.org_ask_people?.length
 }
 
-function audienceBadgeLabel(bot: OrgSharedBot): string {
-  if (!sharedHere(bot)) return 'Not shared with the organization'
-  if (bot.audience !== 'scoped') return 'Everyone in Organization'
-  const names = [
-    ...(bot.org_ask_teams || []).map(t => t.name),
-    ...(bot.org_ask_people || []).map(p => p.name),
-  ].filter(Boolean)
-  if (names.length === 0) return 'Shared with your Team or you'
-  if (names.length === 1) return names[0]
-  return `${names[0]} +${names.length - 1}`
+/** Who an agent the person manages is shared with. */
+function sharedWith(bot: OrgSharedBot): string {
+  if (bot.audience !== 'scoped') return 'Everyone'
+  const names = [...(bot.org_ask_teams || []), ...(bot.org_ask_people || [])].map(row => row.name).filter(Boolean)
+  return names.length > 1 ? `${names[0]} +${names.length - 1}` : names[0] || ''
+}
+
+/** One section per company, in name order; one company needs no heading. */
+function byCompany(bots: OrgSharedBot[]): { name: string; shared: OrgSharedBot[]; own: OrgSharedBot[] }[] {
+  const companies = new Map<string, OrgSharedBot[]>()
+  for (const bot of bots) {
+    const key = bot.connection_id || ''
+    companies.set(key, [...(companies.get(key) || []), bot])
+  }
+  return [...companies.values()]
+    .map(rows => ({ name: rows[0].server_name || 'Organization', shared: rows.filter(row => !row.mine), own: rows.filter(row => row.mine) }))
+    .sort((a, b) => a.name.localeCompare(b.name))
 }
 
 /**
  * Organization › Agents (#8903, replacing Organization › Bots #8828 under unified_share): directory
- * of verified Online 24/7 agents admitted for the viewer via Everyone in Organization or chosen
- * Organization Teams & People. Never opens the maker's chat or exposes project files.
+ * of the agents shared with the viewer and the ones the viewer shares, per company. Clicking a row asks the agent;
+ * it never opens the maker's chat or exposes project files. Agents shared with nobody stay in their projects.
  */
 export function OrganizationAgentsPanel({
   unifiedShare: initialUnifiedShare,
@@ -105,9 +111,9 @@ export function OrganizationAgentsPanel({
   const [actionError, setActionError] = useState('')
   const [notice, setNotice] = useState('')
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState<BotFilter>('all')
+  const [unavailable, setUnavailable] = useState<string[]>(() => initialData?.unavailable_servers ?? [])
   const [busyId, setBusyId] = useState<string | null>(null)
-  // Online Agents v1 (#9057), decided by the server: pins save on the server; filters All, Can ask, I maintain.
+  // Online Agents v1 (#9057), decided by the server: pins save on the server.
   const [onlineV1, setOnlineV1] = useState(() => initialData?.online_agents_v1 === true)
   const unifiedShareRef = useRef(unifiedShare)
   unifiedShareRef.current = unifiedShare
@@ -157,6 +163,7 @@ export function OrganizationAgentsPanel({
   const applyResponse = useCallback(
     (resp: OrgSharedBotsResponse) => {
       setBots(resp.bots)
+      setUnavailable(resp.unavailable_servers ?? [])
       setOnlineV1(resp.online_agents_v1 === true)
       setServerConnectionId(resp.connection_id)
       const flagOn = resp.unified_share === true
@@ -215,16 +222,13 @@ export function OrganizationAgentsPanel({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return bots.filter(bot => {
-      if (filter === 'fixed' && !bot.questions_only) return false
-      if (filter === 'free' && bot.questions_only) return false
-      if (filter === 'mine' && !bot.mine) return false
-      if (filter === 'ask' && bot.can_maintain) return false
-      if (filter === 'maintain' && !bot.can_maintain) return false
+      if (!sharedHere(bot)) return false
       if (!q) return true
       const hay = [
         bot.name,
         bot.maker_name,
         bot.project_name,
+        bot.server_name,
         bot.purpose,
         ...(bot.org_ask_teams || []).map(t => t.name),
         ...(bot.org_ask_people || []).map(p => p.name),
@@ -235,7 +239,7 @@ export function OrganizationAgentsPanel({
         .toLowerCase()
       return hay.includes(q)
     })
-  }, [bots, query, filter])
+  }, [bots, query])
 
   const noun = unifiedShare ? 'agent' : 'bot'
   const plural = unifiedShare ? 'agents' : 'bots'
@@ -282,7 +286,7 @@ export function OrganizationAgentsPanel({
     setNotice(`Open any chat and mention #${bot.name}${question ? ` (${question})` : ''} to ask this ${noun}.`)
   }
 
-  const handleTurnOff = async (bot: OrgSharedBot) => {
+  const handleStopSharing = async (bot: OrgSharedBot) => {
     if (busyId) return
     setBusyId(bot.id)
     setActionError('')
@@ -291,80 +295,130 @@ export function OrganizationAgentsPanel({
       await orgAgentsApi.turnOff(bot.project_id, bot.id, bot.connection_id)
       setBots(prev => prev.filter(item => item.id !== bot.id))
       teamChanged()
-      setNotice(`Turned off organization sharing for ${bot.name}. Access was revoked immediately.`)
+      setNotice(`${bot.name} is no longer shared with the organization. It stays online.`)
     } catch (cause) {
-      setActionError(errorText(cause, `Could not turn off ${bot.name}.`))
+      setActionError(errorText(cause, `Could not stop sharing ${bot.name}.`))
     } finally {
       setBusyId(null)
     }
   }
 
-  const hasFilters = Boolean(query.trim()) || filter !== 'all'
+  const searching = Boolean(query.trim())
+  const companies = byCompany(filtered)
+
+  const togglePinned = (bot: OrgSharedBot, pinned: boolean) => {
+    if (!onlineV1) {
+      togglePin(toPinnedOrgAgent(bot))
+      return
+    }
+    setBots(current => current.map(b => (b.id === bot.id ? { ...b, pinned: !pinned } : b)))
+    orgAgentsApi.pin(bot.project_id, bot.chat_key, !pinned, bot.connection_id).catch(cause => {
+      setBots(current => current.map(b => (b.id === bot.id ? { ...b, pinned } : b)))
+      setActionError(errorText(cause, 'Could not save the pin. Try again.'))
+    })
+  }
+
+  const row = (bot: OrgSharedBot) => {
+    const pinned = onlineV1 ? bot.pinned === true : isPinned(bot.id) || isPinned(bot.address)
+    return (
+      <li key={bot.address || bot.id} className="flex items-center gap-1 rounded-lg pr-2 hover:bg-muted/60">
+        <button
+          type="button"
+          aria-label={`Ask ${bot.name}`}
+          onClick={() => handleAsk(bot)}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span aria-hidden="true" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-xs font-bold text-primary">
+            {bot.name.trim().slice(0, 2).toUpperCase() || 'AG'}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium text-foreground">{bot.name}</span>
+            <span className="block truncate text-xs text-muted-foreground">
+              {bot.purpose || `In ${bot.project_name}`}
+              {bot.questions_only ? ' · Answers set questions only' : ''}
+            </span>
+          </span>
+          <span className="max-w-[35%] shrink-0 truncate text-xs text-muted-foreground">
+            {bot.mine ? sharedWith(bot) : `From ${bot.maker_name}`}
+          </span>
+        </button>
+        {unifiedShare && !bot.mine && (
+          <button
+            type="button"
+            aria-pressed={pinned}
+            aria-label={pinned ? `Unpin ${bot.name}` : `Pin ${bot.name}`}
+            title={pinned ? 'Remove from the left menu' : 'Keep in the left menu'}
+            onClick={() => togglePinned(bot, pinned)}
+            className={`grid h-7 w-7 shrink-0 place-items-center rounded-md hover:bg-muted ${pinned ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            {pinned ? <PinOff aria-hidden="true" className="h-3.5 w-3.5" /> : <Pin aria-hidden="true" className="h-3.5 w-3.5" />}
+          </button>
+        )}
+        {bot.can_manage && (
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger
+              aria-label={`More for ${bot.name}`}
+              disabled={busyId === bot.id}
+              className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              <MoreHorizontal aria-hidden="true" className="h-4 w-4" />
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8} className="z-[9999] min-w-40 rounded-lg border border-border bg-background p-1 text-sm text-foreground shadow-lg">
+                <DropdownMenu.Item onSelect={() => void handleStopSharing(bot)} className="cursor-pointer rounded-md px-2 py-1.5 text-destructive outline-none data-[highlighted]:bg-muted">
+                  Stop sharing
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        )}
+      </li>
+    )
+  }
+
+  const group = (title: string, rows: OrgSharedBot[]) =>
+    rows.length > 0 && (
+      <section aria-label={title}>
+        <h3 className="px-3 pb-1 text-xs font-medium text-muted-foreground">{title}</h3>
+        <ul>{rows.map(row)}</ul>
+      </section>
+    )
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4">
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
-          <span>
-            <strong className="font-semibold text-foreground">Organization {plural}</strong> run{' '}
-            <strong className="font-semibold text-foreground">Online 24/7</strong> and answer questions from{' '}
-            {unifiedShare ? 'chosen Organization Teams, people, or everyone here' : 'anyone here'} (or their agent).
-            Chats and project files stay private.
-          </span>
-          <button
-            type="button"
-            onClick={() => void load()}
-            disabled={loading}
-            className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
-          >
-            <RefreshCw aria-hidden="true" className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[220px] flex-1">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
             <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <input
               type="search"
               aria-label={`Search organization ${plural}`}
               value={query}
               onChange={e => setQuery(e.target.value)}
-              placeholder={`Search ${plural} by name, purpose, question, or function…`}
+              placeholder={`Search ${plural}…`}
               className="h-8 w-full rounded-md border border-border bg-background pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           </div>
-          <div role="group" aria-label={`Filter organization ${plural}`} className="flex flex-wrap gap-1">
-            {(
-              (onlineV1
-                ? [
-                    ['all', 'All'],
-                    ['ask', 'Can ask'],
-                    ['maintain', 'I maintain'],
-                  ]
-                : [
-                    ['all', 'All'],
-                    ['free', 'Free-form'],
-                    ['fixed', 'Fixed questions'],
-                    ['mine', 'Mine'],
-                  ]) as ReadonlyArray<readonly [BotFilter, string]>
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={filter === id}
-                onClick={() => setFilter(id)}
-                className={`rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-                  filter === id
-                    ? 'border-primary bg-primary/10 text-primary'
-                    : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <button
+            type="button"
+            aria-label="Refresh"
+            title="Refresh"
+            onClick={() => void load()}
+            disabled={loading}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+          >
+            <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
         </div>
+        <p className="text-xs text-muted-foreground">
+          Click an {noun === 'agent' ? 'agent' : 'available bot'} to ask it a question. You only see its answers, not its chat or files.
+        </p>
+
+        {unavailable.length > 0 && !loadError && (
+          <div role="status" className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-foreground">
+            Could not load {plural} from {unavailable.join(', ')}. Check that sign-in in Settings, then refresh.
+          </div>
+        )}
 
         {notice && (
           <div role="status" className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-foreground">
@@ -390,176 +444,29 @@ export function OrganizationAgentsPanel({
             </button>
           </div>
         ) : loading ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div role="status" aria-label={`Loading ${plural}`} className="space-y-2">
             {[0, 1, 2].map(item => (
-              <div key={item} className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3.5">
-                <div className="flex items-center gap-2.5">
-                  <div className="h-8 w-8 animate-pulse rounded-lg bg-muted" />
-                  <div className="flex-1 space-y-1.5">
-                    <div className="h-3.5 w-2/3 animate-pulse rounded bg-muted" />
-                    <div className="h-2.5 w-1/2 animate-pulse rounded bg-muted" />
-                  </div>
-                </div>
-                <div className="h-3 w-full animate-pulse rounded bg-muted" />
-                <div className="h-3 w-4/5 animate-pulse rounded bg-muted" />
-              </div>
+              <div key={item} className="h-12 animate-pulse rounded-lg bg-muted" />
             ))}
           </div>
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border px-5 py-10 text-center">
             <Bot aria-hidden="true" className="h-6 w-6 text-muted-foreground" />
-            <h2 className="text-sm font-semibold text-foreground">
-              {hasFilters ? `No matching ${plural}` : `No organization ${plural} yet`}
-            </h2>
+            <h2 className="text-sm font-semibold text-foreground">{searching ? `No matching ${plural}` : `No shared ${plural} yet`}</h2>
             <p className="max-w-md text-xs text-muted-foreground">
-              {hasFilters
-                ? `Try a different search or clear your filter to see all online ${plural} shared with you.`
-                : unifiedShare
-                  ? 'Open any Online 24/7 agent and choose an Organization audience under Share › People to make it available here.'
-                  : 'Open any Online 24/7 agent and turn on Share › Organization to make it available here for everyone in the organization.'}
+              {searching
+                ? 'Try a different search.'
+                : `To share one, open an online agent and choose Share${unifiedShare ? ' › People' : ' › Organization'}.`}
             </p>
-            {hasFilters && (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery('')
-                  setFilter('all')
-                }}
-                className="mt-1 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
-              >
-                Clear filters
-              </button>
-            )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {filtered.map(bot => {
-              const initials = bot.name.trim().slice(0, 2).toUpperCase() || 'AG'
-              const isScoped = bot.audience === 'scoped'
-              return (
-                <article
-                  key={bot.address || bot.id}
-                  className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5 transition-colors hover:border-primary/40"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <div
-                      aria-hidden="true"
-                      className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-xs font-bold text-primary"
-                    >
-                      {initials}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <h3 className="truncate text-sm font-semibold text-foreground">{bot.name}</h3>
-                      <p className="truncate text-[11.5px] text-muted-foreground">
-                        {bot.mine ? 'You' : bot.maker_name} · {bot.project_name}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[10.5px] font-semibold text-success">
-                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-                      Online 24/7
-                    </span>
-                    {unifiedShare && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10.5px] font-medium text-primary">
-                        {isScoped ? <Users aria-hidden="true" className="h-2.5 w-2.5" /> : <Globe aria-hidden="true" className="h-2.5 w-2.5" />}
-                        {audienceBadgeLabel(bot)}
-                      </span>
-                    )}
-                    {bot.questions_only && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-warning/10 px-2 py-0.5 text-[10.5px] font-semibold text-warning">
-                        <Lock aria-hidden="true" className="h-2.5 w-2.5" />
-                        Fixed questions only
-                      </span>
-                    )}
-                    {bot.functions.map(fn => (
-                      <span
-                        key={fn.name}
-                        className="rounded-full bg-muted px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground"
-                        title={fn.description || fn.name}
-                      >
-                        {fn.name}()
-                      </span>
-                    ))}
-                  </div>
-
-                  {bot.purpose && <p className="text-xs leading-relaxed text-foreground [overflow-wrap:anywhere]">{bot.purpose}</p>}
-
-                  {bot.examples.length > 0 && (
-                    <div role="group" aria-label="Questions you can ask" className="flex flex-wrap gap-1.5">
-                      {bot.examples.map(q => (
-                        <button
-                          key={q}
-                          type="button"
-                          onClick={() => handleAsk(bot, q)}
-                          title={q}
-                          className="max-w-full truncate rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-left text-[11px] text-foreground transition-colors hover:border-primary hover:bg-primary/10 hover:text-primary"
-                        >
-                          {q}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="mt-auto flex items-center justify-between gap-2 border-t border-border pt-2.5">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleAsk(bot)}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:brightness-105"
-                      >
-                        <MessageSquare aria-hidden="true" className="h-3 w-3" />
-                        Ask
-                      </button>
-                      {unifiedShare && !bot.mine && !(onlineV1 && bot.can_maintain) && (() => {
-                        const pinned = onlineV1 ? bot.pinned === true : isPinned(bot.id) || isPinned(bot.address)
-                        return (
-                          <button
-                            type="button"
-                            aria-pressed={pinned}
-                            aria-label={pinned ? `Unpin ${bot.name}` : `Pin ${bot.name}`}
-                            title={pinned ? 'Remove from Shared with you' : 'Pin to Shared with you'}
-                            onClick={() => {
-                              if (!onlineV1) {
-                                togglePin(toPinnedOrgAgent(bot))
-                                return
-                              }
-                              setBots(current => current.map(b => (b.id === bot.id ? { ...b, pinned: !pinned } : b)))
-                              orgAgentsApi.pin(bot.project_id, bot.chat_key, !pinned, bot.connection_id).catch(cause => {
-                                setBots(current => current.map(b => (b.id === bot.id ? { ...b, pinned } : b)))
-                                setActionError(errorText(cause, 'Could not save the pin. Try again.'))
-                              })
-                            }}
-                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors ${
-                              pinned
-                                ? 'border-primary/40 bg-primary/10 text-primary'
-                                : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
-                            }`}
-                          >
-                            {pinned ? <PinOff aria-hidden="true" className="h-3 w-3" /> : <Pin aria-hidden="true" className="h-3 w-3" />}
-                            {pinned ? 'Pinned' : 'Pin'}
-                          </button>
-                        )
-                      })()}
-                    </div>
-                    {bot.can_manage ? sharedHere(bot) && (
-                      <button
-                        type="button"
-                        disabled={busyId === bot.id}
-                        onClick={() => void handleTurnOff(bot)}
-                        className="text-xs font-medium text-destructive hover:underline disabled:opacity-50"
-                      >
-                        {busyId === bot.id ? 'Turning off…' : 'Turn off'}
-                      </button>
-                    ) : (
-                      <span className="text-[11px] text-muted-foreground">Ask-only · chat stays private</span>
-                    )}
-                  </div>
-                </article>
-              )
-            })}
-          </div>
+          companies.map(company => (
+            <div key={company.name + (company.own[0] || company.shared[0]).connection_id} className="flex flex-col gap-4">
+              {companies.length > 1 && <h2 className="border-b border-border px-3 pb-1.5 text-sm font-semibold text-foreground">{company.name}</h2>}
+              {group('Shared with you', company.shared)}
+              {group('Shared by you', company.own)}
+            </div>
+          ))
         )}
       </div>
     </div>

@@ -538,10 +538,11 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 			}
 		}
 		for _, row := range rows {
-			if stringField(row["scope"]) != "organization" || !isMentionableAgentRow(row) || !mentionRowMessageable(row) {
+			ownOnline := row["own_online"] == true && row["yours"] == true
+			if (!ownOnline && stringField(row["scope"]) != "organization") || !isMentionableAgentRow(row) || !mentionRowMessageable(row) {
 				continue
 			}
-			if row["yours"] == true || mentionRowBelongsToProjectIDs(row, thisProjectIDs) {
+			if (row["yours"] == true && !ownOnline) || mentionRowBelongsToProjectIDs(row, thisProjectIDs) {
 				continue
 			}
 			targetKey := strings.ToLower(firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"])))
@@ -549,7 +550,11 @@ func buildMentionPickerPayload(ctx context.Context, claims *UserClaims, api *Str
 				continue
 			}
 			seenOrg[targetKey] = true
-			item := mentionRowToItem(row, "org_agent", "", "", "", "")
+			kind := "org_agent"
+			if ownOnline {
+				kind = "own_agent"
+			}
+			item := mentionRowToItem(row, kind, "", "", "", "")
 			if mentionItemMatchesQuery(item, q) {
 				mp.OrgAgents = append(mp.OrgAgents, item)
 			}

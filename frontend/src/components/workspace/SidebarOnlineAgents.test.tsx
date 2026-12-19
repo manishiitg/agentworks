@@ -12,6 +12,7 @@ vi.mock('../../api/orgAgents', async importOriginal => ({
 }))
 vi.mock('./SidebarPinnedOrgAgents', () => ({ SidebarPinnedOrgAgents: () => <div data-testid="old-pins" /> }))
 
+import { orgAgentsApi } from '../../api/orgAgents'
 import { SidebarOnlineAgents } from './SidebarOnlineAgents'
 
 const bot = (id: string, extra: Partial<OrgSharedBot>): OrgSharedBot => ({
@@ -28,7 +29,7 @@ async function render() {
   return { host, root }
 }
 
-afterEach(() => { document.body.innerHTML = '' })
+afterEach(() => { document.body.innerHTML = ''; localStorage.clear() })
 
 describe('SidebarOnlineAgents', () => {
   it('Online agents shows maintained then pinned; no space rows', async () => {
@@ -51,6 +52,18 @@ describe('SidebarOnlineAgents', () => {
     act(() => more.click())
     expect(rows()).toBe(7)
     act(() => root.unmount())
+  })
+
+  it('shows the most recently used first, and says so when loading fails', async () => {
+    const own = { can_maintain: true }
+    state.resp = { bots: [bot('old', { ...own, last_active_at: '2026-01-01T00:00:00Z' }), bot('new', { ...own, last_active_at: '2026-02-01T00:00:00Z' })], can_share_online: true, online_agents_v1: true }
+    let r = await render()
+    expect([...r.host.querySelectorAll('[data-testid="sidebar-online-agent"]')].map(el => el.textContent)).toEqual([expect.stringContaining('new'), expect.stringContaining('old')])
+    act(() => r.root.unmount())
+    vi.mocked(orgAgentsApi.list).mockRejectedValueOnce(new Error('offline'))
+    r = await render()
+    expect(r.host.textContent).toContain('Could not load online agents.')
+    act(() => r.root.unmount())
   })
 
   it('says how to add one when empty, and keeps the old section with the flag off', async () => {

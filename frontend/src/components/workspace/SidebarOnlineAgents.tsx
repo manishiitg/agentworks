@@ -10,9 +10,9 @@ import { sidebarAgentRowClass } from './sidebarAgentLayout'
 
 const FIRST_ROWS = 5
 
-/** The left menu's agents, in the order the person reaches for them: the ones they maintain, then the ones they pinned. */
+/** The left menu's agents: the ones they maintain, most recently used first, then the ones they pinned. */
 export function onlineAgentRows(bots: OrgSharedBot[]): OrgSharedBot[] {
-  const maintained = bots.filter(bot => bot.can_maintain)
+  const maintained = bots.filter(bot => bot.can_maintain).sort((a, b) => (b.last_active_at || '').localeCompare(a.last_active_at || ''))
   const pinned = bots.filter(bot => !bot.can_maintain && bot.pinned)
   return [...maintained, ...pinned]
 }
@@ -36,6 +36,12 @@ function askTarget(bot: OrgSharedBot): PinnedAskAgent {
   }
 }
 
+// Whether this screen has shown the section before: only then does a failed load say so instead of staying out of the way.
+const SEEN_KEY = 'agentworks:online-agents-seen'
+function seenBefore(): boolean {
+  try { return localStorage.getItem(SEEN_KEY) === '1' } catch { return false }
+}
+
 /**
  * Online Agents v1 (#9057): the left menu's "Online agents" section — agents the person maintains, then the ones they
  * pinned (saved on the server, so every device shows the same list). Online spaces never show as extra projects. With
@@ -44,30 +50,43 @@ function askTarget(bot: OrgSharedBot): PinnedAskAgent {
 export function SidebarOnlineAgents({ activeServer }: { activeServer: string }) {
   const selectedProjectId = useProductSurfaceStore(state => state?.selectedWorkProjectId) || ''
   const [showAll, setShowAll] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [attempt, retry] = useState(0)
   const [state, setState] = useState<{ v1: boolean; rows: OrgSharedBot[] } | null>(null)
 
   useEffect(() => {
     let alive = true
+    let timer: ReturnType<typeof setTimeout> | undefined
     const load = () => {
       orgAgentsApi
         .list()
         .then(resp => {
-          if (alive) setState({ v1: resp.online_agents_v1 === true, rows: onlineAgentRows(resp.bots) })
+          if (!alive) return
+          setFailed(false)
+          setState({ v1: resp.online_agents_v1 === true, rows: onlineAgentRows(resp.bots) })
+          try { localStorage.setItem(SEEN_KEY, resp.online_agents_v1 === true ? '1' : '0') } catch { /* this screen only */ }
         })
         .catch(() => {
-          if (alive) setState(current => current ?? { v1: false, rows: [] })
+          if (!alive) return
+          setFailed(true)
+          setState(current => current ?? { v1: seenBefore(), rows: [] })
+          clearTimeout(timer)
+          timer = setTimeout(load, 30000)
         })
     }
     load()
     window.addEventListener(ONLINE_AGENTS_CHANGED_EVENT, load)
     return () => {
       alive = false
+      clearTimeout(timer)
       window.removeEventListener(ONLINE_AGENTS_CHANGED_EVENT, load)
     }
-  }, [])
+  }, [attempt])
 
   if (!state) return null
   if (!state.v1) return <SidebarPinnedOrgAgents activeServer={activeServer} />
+
+  const severalCompanies = new Set(state.rows.map(bot => bot.connection_id || '')).size > 1
 
   return (
     <section aria-label="Online agents" data-testid="sidebar-online-agents" className="mb-2.5 shrink-0 space-y-0.5">
@@ -75,7 +94,12 @@ export function SidebarOnlineAgents({ activeServer }: { activeServer: string }) 
         <h2 className="text-xs font-medium text-muted-foreground">Online agents</h2>
         {state.rows.length > 0 && <span className="text-[11px] tabular-nums text-muted-foreground">{state.rows.length}</span>}
       </div>
-      {state.rows.length === 0 ? (
+      {state.rows.length === 0 && failed ? (
+        <p className="px-2 text-[11px] text-muted-foreground">
+          Could not load online agents.{' '}
+          <button type="button" onClick={() => retry(n => n + 1)} className="underline hover:text-foreground">Try again</button>
+        </p>
+      ) : state.rows.length === 0 ? (
         <p className="px-2 text-[11px] text-muted-foreground">None yet. Use the cloud icon on a chat.</p>
       ) : (
         <div role="list" aria-label="Online agents" className="space-y-0.5">
@@ -98,7 +122,7 @@ export function SidebarOnlineAgents({ activeServer }: { activeServer: string }) 
               <Avatar name={bot.maker_name || bot.name} connection={bot.connection_id} className="h-4 w-4 shrink-0 rounded-full text-[8px]" />
               <span className="block min-w-0 truncate">{bot.name}</span>
               <span className="flex-1" />
-              {bot.can_maintain && <span className="shrink-0 text-[10px] text-muted-foreground">Maintain</span>}
+              {severalCompanies && bot.server_name && <span className="max-w-[40%] shrink-0 truncate text-[10px] text-muted-foreground">{bot.server_name}</span>}
               {bot.online && <span aria-label="Online" className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" />}
             </button>
           ))}

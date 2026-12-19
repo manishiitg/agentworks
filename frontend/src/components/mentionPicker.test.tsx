@@ -74,6 +74,11 @@ describe('buildGroupsFromMentionPicker (#7862)', () => {
     expect(orgGroup?.items[0].badge).toBe('Security Desk')
     expect(orgGroup?.items[0].online).toBe(true)
 
+    const own = { ...withOrg.org_agents![0], id: 'agent:me/notes', target: 'agent:me/notes', kind: 'own_agent' as const, name: 'Release notes', project_name: 'Docs online' }
+    const both = buildGroupsFromMentionPicker({ ...withOrg, org_agents: [...withOrg.org_agents!, own] }, '')
+    expect(both.groups.map(g => g.title)).toEqual(['Your agents', 'Team members', 'Shared agents', 'Your online agents', 'Organization', 'Backend API'])
+    expect(both.groups[3].items.map(i => [i.label, i.badge])).toEqual([['Release notes', 'Docs online']])
+
     const filtered = buildGroupsFromMentionPicker(withOrg, 'security')
     expect(filtered.groups.map(g => g.title)).toEqual(['Organization'])
   })

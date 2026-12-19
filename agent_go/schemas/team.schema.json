@@ -932,6 +932,9 @@
         "id": {
           "type": "string"
         },
+        "last_active_at": {
+          "type": "string"
+        },
         "maker_id": {
           "type": "string"
         },
@@ -1024,6 +1027,12 @@
         },
         "server_name": {
           "type": "string"
+        },
+        "unavailable_servers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "unified_share": {
           "type": "boolean"
