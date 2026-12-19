@@ -244,6 +244,7 @@ func (api *StreamingAPI) crewRelayRegister(ctx context.Context, claims *UserClai
 	}
 	sock.mu.Unlock()
 	api.deliverCrewMacWaitingAll(sock)
+	go noteAskedTeamComments(sock)
 	return sock, nil
 }
 

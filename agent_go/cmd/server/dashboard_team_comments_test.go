@@ -117,4 +117,11 @@ func TestArtifactCommentsOnATeamCopyBelongToTheTeam(t *testing.T) {
 	if got := comments(call("maker", http.MethodPost, plan, `{"action":"answer","comment_id":"`+id2+`","text":"Fixed","agent":"Planner"}`, 200)); got.Comments[0].Status != artifactCommentAnswered {
 		t.Fatalf("A3 real maker cannot answer after teammate resave: %+v", got)
 	}
+	// A comment tagged while the maker's Mac was reconnecting is told to it when it connects, and to nobody else's (#9181).
+	call("member", http.MethodPost, plan, `{"action":"add","text":"Add a date","ask":true}`, 200)
+	for user, want := range map[string]int{"maker": 1, "member": 0} {
+		if got, err := askedTeamCommentProjects(user); err != nil || len(got) != want {
+			t.Fatalf("Teams with comments waiting for %s: %v %v, want %d", user, got, err, want)
+		}
+	}
 }

@@ -364,6 +364,44 @@ func teamArtifactByCode(claims *UserClaims, code string) (crewTeamArtifactSource
 	return crewTeamArtifactSource{}, crewTeamArtifact{}, false
 }
 
+// noteAskedTeamComments tells a Mac that just connected which Teams' pages its person made have comments tagged for the
+// agent: the note sent when each was written is lost on a Mac that was off or reconnecting (#9181).
+func noteAskedTeamComments(sock *crewMacSocket) {
+	projects, err := askedTeamCommentProjects(sock.owner)
+	sent := 0
+	for _, project := range projects {
+		if sock.send != nil && sock.send(crewRelayMessage{Type: "team.changed", Project: project, State: crewTeamNoteComments}) == nil {
+			sent++
+		}
+	}
+	if err != nil || len(projects) > 0 {
+		log.Printf("[ARTIFACT_COMMENTS] event=asked_noted_on_connect user=%s device=%s projects=%d sent=%d err=%v", sanitizeUserIDForPath(sock.owner), sock.device, len(projects), sent, err)
+	}
+}
+
+// askedTeamCommentProjects are the Teams with a comment waiting for the agent on a page this person made.
+func askedTeamCommentProjects(maker string) ([]string, error) {
+	store, err := openArtifactCommentStore()
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	rows, err := store.db.Query(`SELECT DISTINCT m.project FROM artifact_team_makers m JOIN artifact_comments c ON c.root=?||m.project AND c.dashboard=m.path WHERE m.maker=? AND c.status=?`, artifactTeamRoot, maker, artifactCommentAsked)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	projects := []string{}
+	for rows.Next() {
+		var project string
+		if err := rows.Scan(&project); err != nil {
+			return projects, err
+		}
+		projects = append(projects, project)
+	}
+	return projects, rows.Err()
+}
+
 // Team members hand a comment to the page's agent by tagging it (#8970). Their Team's server can't reach that agent, so
 // the maker's Mac, told of every Team comment, sends the tagged ones on its own pages' Team copies, as the maker. One
 // sweep per project at a time; a note that arrives during one runs one more after it.

@@ -2,8 +2,10 @@ package dashboards
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -383,6 +385,33 @@ func TestDashboardCanvasFollowsBundledCSS(t *testing.T) {
 		}
 		if strings.Contains(files["index.html"], " data-authored-css") != styled {
 			t.Fatalf("unexpected canvas for imported CSS = %t", styled)
+		}
+	}
+}
+
+// A page that imports a name the runtime doesn't export saved as valid, then opened as React error #130 (#9181).
+func TestTSXImportsOnlyWhatTheRuntimeExports(t *testing.T) {
+	for source, missing := range map[string]string{
+		`import { ButtonGroup, RefreshButton } from '@agentworks/dashboard'; import React, { useState, type FC } from 'react'; import { Treemap } from 'recharts'; const Page: FC = () => { useState(0); return <React.Fragment><ButtonGroup/><RefreshButton/><Treemap/></React.Fragment> }; export default Page`: "",
+		`import { ButtonGrid } from '@agentworks/dashboard'; export default () => <ButtonGrid/>`: "ButtonGrid",
+		`import * as Kit from '@agentworks/dashboard'; export default () => <Kit.ButtonGrid/>`:   "ButtonGrid",
+	} {
+		files, err := CompileTSX("Example", map[string]string{"index.tsx": source})
+		if missing == "" {
+			if err != nil || strings.Contains(files["dashboard-app.js"], "Carousel") {
+				t.Fatalf("exported names must compile, and unused ones stay out of the page: %v", err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), `@agentworks/dashboard does not export "`+missing+`"`) {
+			t.Fatalf("missing export must be named: %v", err)
+		}
+	}
+	var catalog struct{ Components map[string]any }
+	if err := json.Unmarshal(ComponentCatalog, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	for name := range catalog.Components {
+		if !slices.Contains(runtimeExports()["@agentworks/dashboard"], name) {
+			t.Errorf("catalog component %s is not exported", name)
 		}
 	}
 }

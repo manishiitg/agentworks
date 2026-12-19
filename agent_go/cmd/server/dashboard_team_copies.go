@@ -269,6 +269,15 @@ func (p crewTeamArtifactsPlace) remove(rel string) error {
 	return err
 }
 
+// dashboardTeamPage is a page as its Team copy holds it, before the copy's own stamp.
+func dashboardTeamPage(snap dashboards.Snapshot) (string, error) {
+	page, err := dashboards.SelfContained(snap.Files)
+	if err != nil {
+		return "", err
+	}
+	return dashboards.WithHead(page, snap), nil
+}
+
 var dashboardTeamMu sync.Mutex // one Team copy is written or removed at a time
 
 // writeDashboardTeamCopy saves the page as it is now as its Team copy: over its own earlier copy, else as a new file
@@ -287,11 +296,10 @@ func writeDashboardTeamCopy(ctx context.Context, target dashboardTarget, project
 	if err != nil {
 		return "", 0, err
 	}
-	page, err := dashboards.SelfContained(got.Snapshot.Files)
+	page, err := dashboardTeamPage(*got.Snapshot)
 	if err != nil {
 		return "", 0, err
 	}
-	page = dashboards.WithHead(page, *got.Snapshot)
 	rel := path.Join(place.Dirs[0], id+".html")
 	if earlier, ok := place.own(project, id); ok {
 		rel = earlier.Path

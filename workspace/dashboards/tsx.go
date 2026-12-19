@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"html"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/evanw/esbuild/pkg/api"
 )
@@ -25,7 +27,7 @@ func prepareTSXSnapshot(snap *Snapshot) error {
 	}
 	previousHTML := snap.Files["index.html"]
 	const entry = `import Dashboard, * as dashboard from './index.tsx'; import { mount } from '@agentworks/dashboard'; mount({...dashboard, default: Dashboard});`
-	modules := map[string]bool{"react": true, "react-dom": true, "react-dom/client": true, "react/jsx-runtime": true, "react/jsx-dev-runtime": true, "@agentworks/dashboard": true, "recharts": true}
+	modules := runtimeExports()
 	result := api.Build(api.BuildOptions{
 		EntryPoints: []string{"aw:entry"}, Bundle: true, Write: false,
 		Outfile: "dashboard-app.js", Format: api.FormatIIFE, Platform: api.PlatformBrowser,
@@ -44,7 +46,7 @@ func prepareTSXSnapshot(snap *Snapshot) error {
 						return api.OnResolveResult{Path: args.Path, External: true}, nil
 					}
 				}
-				if modules[args.Path] {
+				if modules[args.Path] != nil {
 					return api.OnResolveResult{Path: args.Path, Namespace: "dashboard-runtime"}, nil
 				}
 				if !strings.HasPrefix(args.Path, "./") && !strings.HasPrefix(args.Path, "../") && args.Kind != api.ResolveCSSURLToken && args.Kind != api.ResolveCSSImportRule {
@@ -65,8 +67,7 @@ func prepareTSXSnapshot(snap *Snapshot) error {
 				return api.OnLoadResult{Contents: stringPtr(entry), Loader: api.LoaderJS}, nil
 			})
 			build.OnLoad(api.OnLoadOptions{Filter: ".*", Namespace: "dashboard-runtime"}, func(args api.OnLoadArgs) (api.OnLoadResult, error) {
-				name, _ := json.Marshal(args.Path)
-				source := "module.exports = window.__agentworksDashboard.modules[" + string(name) + "];"
+				source := runtimeModuleSource(args.Path, modules[args.Path])
 				return api.OnLoadResult{Contents: &source, Loader: api.LoaderJS}, nil
 			})
 			build.OnLoad(api.OnLoadOptions{Filter: ".*", Namespace: "dashboard-source"}, func(args api.OnLoadArgs) (api.OnLoadResult, error) {
@@ -83,7 +84,18 @@ func prepareTSXSnapshot(snap *Snapshot) error {
 			})
 		}}},
 	})
+	// <Kit.Missing/> through `import * as Kit` is only a warning to esbuild, and fails the same way when the page opens.
+	for _, w := range result.Warnings {
+		if missingRuntimeExport.MatchString(w.Text) {
+			result.Errors = append(result.Errors, w)
+		}
+	}
 	if len(result.Errors) != 0 {
+		for i, e := range result.Errors {
+			if m := missingRuntimeExport.FindStringSubmatch(e.Text); m != nil {
+				result.Errors[i].Text = fmt.Sprintf("%s does not export %q, so nothing was saved. Use a name get_dashboard_catalog lists, or your own component", m[2]+m[3], m[1]+m[4])
+			}
+		}
 		return fail(400, "Dashboard TSX could not compile:\n"+strings.Join(api.FormatMessages(result.Errors, api.FormatMessagesOptions{Kind: api.ErrorMessage, Color: false}), "\n"))
 	}
 	delete(snap.Files, "dashboard-app.js")
@@ -116,6 +128,33 @@ func prepareTSXSnapshot(snap *Snapshot) error {
 		snap.Files["index.html"] = marked
 	}
 	return nil
+}
+
+// runtimeExportsJSON lists the names each runtime module exports, written with the component catalog from the shared
+// runtime's own sources (npm run catalog in frontend/dashboard-runtime).
+//
+//go:embed runtime-exports.json
+var runtimeExportsJSON []byte
+
+var runtimeExports = sync.OnceValue(func() map[string][]string {
+	modules := map[string][]string{}
+	_ = json.Unmarshal(runtimeExportsJSON, &modules)
+	return modules
+})
+
+// esbuild's two wordings: an unknown name in an import, and one read from a namespace import.
+var missingRuntimeExport = regexp.MustCompile(`^(?:Import "([^"]+)" will always be undefined because there is no matching export in "dashboard-runtime:([^"]+)"|No matching export in "dashboard-runtime:([^"]+)" for import "([^"]+)")$`)
+
+// runtimeModuleSource names each export, so an import the runtime doesn't have fails the save instead of the open page
+// (#9181). Unused names are dropped from the compiled page.
+func runtimeModuleSource(module string, names []string) string {
+	quoted, _ := json.Marshal(module)
+	var b strings.Builder
+	b.WriteString("const __module = window.__agentworksDashboard.modules[" + string(quoted) + "];\nconst __get = name => __module[name];\nexport default __module;\n")
+	for _, name := range names {
+		fmt.Fprintf(&b, "export const %s = /* @__PURE__ */ __get(%q);\n", name, name)
+	}
+	return b.String()
 }
 
 // CompileTSX uses the same restricted compiler for defaults and the one-off
@@ -151,7 +190,7 @@ func AuthoringCatalog() map[string]any {
 		}
 	}
 	sort.Strings(names)
-	catalog["tsx_components"] = map[string]any{"module": "@agentworks/dashboard", "components": names, "exports": []string{"components", "RefreshButton", "UploadZone", "MediaGallery", "MediaPreview", "useDashboardRefresh", "createDashboardStore", "useDashboardStore", "useDashboardBinding"}, "contract": "Import shared shadcn components from @agentworks/dashboard. Common components have named exports; the complete catalog is available as components.Name. Use direct props and children, onPress for Button, on={{event: callback}} for component events, and bindings for optional shared state. Props match this catalog; nullable props may be omitted. Use React for conditions, loops, state and layout. Charts use Recharts; import recharts directly for bespoke charts."}
+	catalog["tsx_components"] = map[string]any{"module": "@agentworks/dashboard", "components": names, "exports": runtimeExports()["@agentworks/dashboard"], "contract": "Import shared shadcn components from @agentworks/dashboard. Every component has a named export; an import the runtime doesn't export fails the save. Use direct props and children, onPress for Button, on={{event: callback}} for component events, and bindings for optional shared state. Props match this catalog; nullable props may be omitted. Use React for conditions, loops, state and layout. Charts use Recharts; import recharts directly for bespoke charts."}
 	catalog["formats"] = map[string]any{
 		"tsx": map[string]any{"entry": "index.tsx", "runtime_modules": []string{"react", "react-dom", "react-dom/client", "react/jsx-runtime", "@agentworks/dashboard", "recharts"},
 			"contract": "Default-export a React component receiving {data, report}. Use ordinary React markup or optional @agentworks/dashboard components. Import CSS to own the full canvas, including gutters. Use React composition; JSON dashboard specifications are not supported. Optionally export async loadData(report) for initial data and refresh. Relative TSX/TS/JS/JSON/CSS/assets are bundled by the server. TypeScript is transpiled; type checking is the author's responsibility. No separate npm app or server. Shared UploadZone, MediaGallery and MediaPreview support Crew references and saved media/document results. UploadZone uses the signed-in Crew attachment route and its current limits; onUploaded receives saved paths. MediaGallery accepts {id, kind, title, revision, payload} items loaded from ui_presentations. Its mounted player and selection survive unrelated live data updates. Use ordinary CSS; arbitrary Tailwind classes are not generated. Generated index.html/dashboard-app.js/dashboard-app.css are replaced on every save. Imports outside the runtime modules and submitted files are unsupported.",

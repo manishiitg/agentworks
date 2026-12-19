@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, type ReactNode }
 import { createDashboardStore, DashboardStateProvider, useDashboardStore } from './state'
 import { shadcnComponents } from './shadcn/components'
 import { MotionToolbar } from './MotionToolbar'
+import type { components as catalog } from '../catalog.mjs'
 import { BarChart as RechartsBarChart, LineChart as RechartsLineChart, Bar, Line, CartesianGrid, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
 const Environment = createContext<{ refresh: () => Promise<void>; clock?: any }>({ refresh: async () => {} })
 export function DashboardProviders({ children, store: supplied, refresh, clock }: { children: ReactNode; store?: ReturnType<typeof createDashboardStore>; refresh: () => Promise<void>; clock?: any }) {
@@ -80,7 +81,7 @@ export const componentRenderers = {
     LineChart: (context: any) => <Chart {...context} line />,
     MotionControls: MotionControlsRenderer,
     FunctionButton: ({ props }: any) => <button type="button" className={props.className ?? 'dashboard-button'} data-report-action={props.name} data-report-action-label={props.label} data-report-action-defaults={JSON.stringify(props.defaults ?? {})}>{props.label}</button>,
-}
+} satisfies Record<keyof typeof catalog, unknown>
 // These wrappers expose the same shared shadcn primitives to authored TSX.
 type DirectProps = Record<string, any> & { children?: ReactNode; slots?: Record<string, ReactNode>; on?: Record<string, () => void>; onPress?: () => void; bindings?: Record<string, string> }
 function direct(name: keyof typeof componentRenderers) {
@@ -93,8 +94,7 @@ function direct(name: keyof typeof componentRenderers) {
   }
 }
 export const components = Object.fromEntries(Object.keys(componentRenderers).map(name => [name, direct(name as keyof typeof componentRenderers)])) as Record<keyof typeof componentRenderers, React.ComponentType<DirectProps>>
-export const { Card, Stack, Grid, Heading, Text, Metric, Table, BarChart, LineChart, Button, Tabs, Accordion, Collapsible, Alert, Badge, Input, Select, Checkbox, FunctionButton, MotionControls: DashboardMotionControls } = components
-export { DashboardMotionControls as MotionControls }
+const { Button } = components
 export function RefreshButton({ label = 'Refresh data', ...props }: DirectProps) {
   const { refresh } = useContext(Environment)
   const [busy, setBusy] = useState(false)

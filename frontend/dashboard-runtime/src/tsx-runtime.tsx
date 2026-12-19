@@ -5,6 +5,7 @@ import * as JSXRuntime from 'react/jsx-runtime'
 import * as JSXDevRuntime from 'react/jsx-dev-runtime'
 import './style.css'
 import * as platform from './components'
+import type { platformExports } from './exports'
 import * as Recharts from 'recharts'
 
 declare global { interface Window { report: any } }
@@ -83,6 +84,9 @@ function mount(module: DashboardModule) {
   window.report.ready(refresh)
 }
 
+// Every catalog component is importable by name, as `components.Name` is (#9181).
+const dashboard = { ...platform.components, ...platform, report, mount } satisfies Record<keyof typeof platform.components | (typeof platformExports)[number], unknown>
+
 // Compiled dashboard imports resolve only to this pinned runtime or files in
 // that dashboard's immutable bundle. There is a single React instance per page.
 Object.assign(window, { __agentworksDashboard: { modules: {
@@ -91,6 +95,6 @@ Object.assign(window, { __agentworksDashboard: { modules: {
   'react-dom/client': ReactDOMClient,
   'react/jsx-runtime': JSXRuntime,
   'react/jsx-dev-runtime': JSXDevRuntime,
-  '@agentworks/dashboard': { ...platform, report, mount },
+  '@agentworks/dashboard': dashboard,
   recharts: Recharts,
 } } })
