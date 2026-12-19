@@ -350,7 +350,7 @@ func testLinkedAskReply(t *testing.T, f *externalToolsFixture, ctx, otherCtx con
 	// Keep the fixture's state root: it holds both registered Crew owners.
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	// From inside a Crew, another Team's agents are reachable only when that Team's Crew is linked (owner, 19 Nov).
-	f.write(t, callerState+"/workflow.json", `{"id":"calling","label":"Calling Team","created_by":"other","workflow_context_paths":["`+externalCommandCrewRoot+`"]}`)
+	f.write(t, callerState+"/workflow.json", `{"id":"calling","label":"Calling Team","created_by":"other","linked_projects":["`+externalCommandCrewRoot+`"]}`)
 	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}}
 	team.Agents = crewTeamAgentFixtures("team", map[string]map[string]bool{"owner": {coach.ConversationKey: true, private.ConversationKey: false}})
