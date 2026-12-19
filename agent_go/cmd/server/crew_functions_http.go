@@ -46,7 +46,7 @@ func (s *ProjectActionDispatcher) crewFunctionTarget(r *http.Request, manage boo
 		return triggerTarget{}, false, http.StatusNotFound, "Project not found"
 	}
 	if crewCollaboratorRestricted(projectID, userID) {
-		logCollaboratorViewRefusal(projectID, "", userID, "functions", "not_maintainer")
+		logCollaboratorViewRefusal(projectID, "", userID, "functions", "pair_only")
 		return triggerTarget{}, false, http.StatusForbidden, "Only this project's maintainers can view its functions."
 	}
 	profile, err := s.registry.Resolve(profileID, 0, userID)

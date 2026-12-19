@@ -78,7 +78,7 @@ func (api *StreamingAPI) handleCrewAppUses(w http.ResponseWriter, r *http.Reques
 	}
 	projectID := strings.TrimSpace(r.URL.Query().Get("crew_id"))
 	if crewCollaboratorRestricted(projectID, caller) {
-		logCollaboratorViewRefusal(projectID, "", caller, "mcps", "not_maintainer")
+		logCollaboratorViewRefusal(projectID, "", caller, "mcps", "pair_only")
 		http.Error(w, "This project is unavailable. Open a project shared with you.", 403)
 		return
 	}

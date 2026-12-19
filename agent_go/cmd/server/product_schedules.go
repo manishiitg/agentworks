@@ -599,7 +599,7 @@ func (s *ProjectActionDispatcher) JobsForBuilderWorkspace(ctx context.Context, u
 	}
 	if owner, ok := crewProjectOwnerID(workspaceFilter); ok && owner != "" && owner != userID {
 		if projectID := crewProjectIDForWorkspace(workspaceFilter); crewCollaboratorRestricted(projectID, userID) {
-			logCollaboratorViewRefusal(projectID, "", userID, "schedules", "not_maintainer")
+			logCollaboratorViewRefusal(projectID, "", userID, "schedules", "pair_only")
 			return jobs, nil
 		}
 		var teamSet *crewCallerTeamProjectSet

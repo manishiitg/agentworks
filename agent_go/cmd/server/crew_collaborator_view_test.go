@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
+	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
 type collaboratorViewFixture struct {
@@ -54,13 +56,14 @@ func setupCollaboratorViewFixture(t *testing.T) collaboratorViewFixture {
 		{"id":"owner","username":"owner","role":"member","products":["work"]},
 		{"id":"coowner","username":"coowner","role":"member","products":["work"]},
 		{"id":"teammate","username":"teammate","role":"member","products":["work"]},
+		{"id":"unpaired","username":"unpaired","role":"member","products":["work"]},
 		{"id":"outsider","username":"outsider","role":"member","products":["work"]},
 		{"id":"asker","username":"asker","role":"member","products":["work"]},
 		{"id":"stranger","username":"stranger","role":"member","products":["work"]}
 	]}`)
-	activateTestAccounts(t, "owner", "coowner", "teammate", "outsider", "asker", "stranger")
+	activateTestAccounts(t, "owner", "coowner", "teammate", "unpaired", "outsider", "asker", "stranger")
 
-	// Mark project private (default for new Spaces), add co-owner and Team member (User).
+	// Mark project private (default for new Spaces), add co-owner and project Users (teammate + unpaired).
 	if err := defaultProjectOwners().SetPrivate("work", "test-team", true); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +71,9 @@ func setupCollaboratorViewFixture(t *testing.T) collaboratorViewFixture {
 		t.Fatal(err)
 	}
 	if _, err := defaultProjectOwners().AddUser("work", "test-team", "teammate"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProjectOwners().AddUser("work", "test-team", "unpaired"); err != nil {
 		t.Fatal(err)
 	}
 	resetCrewOwnerCache()
@@ -79,8 +85,12 @@ func setupCollaboratorViewFixture(t *testing.T) collaboratorViewFixture {
 	sessionA := "sess-collab-alpha"
 	sessionB := "sess-collab-beta"
 
-	// Create a project file and a project skill to prove Collaborators cannot read Space internals.
+	// Create project files (unreferenced, Alpha-chat-referenced, Beta-chat-referenced) and a skill.
 	f.write(t, root+"/notes.md", "private project notes")
+	f.write(t, root+"/uploads/alpha-photo.png", "png-alpha")
+	f.write(t, root+"/reports/alpha-summary.pdf", "pdf-alpha")
+	f.write(t, root+"/charts/alpha-chart.png", "chart-alpha")
+	f.write(t, root+"/uploads/beta-secret.png", "png-beta")
 	f.write(t, root+"/skills/deploy/SKILL.md", "---\nname: deploy\ndescription: deploy\n---\nDeploy steps")
 
 	saveTestConversationRecord(t, "owner", ProductConversationRecord{
@@ -104,6 +114,50 @@ func setupCollaboratorViewFixture(t *testing.T) collaboratorViewFixture {
 	}
 	f.api.eventStore.SetSessionOwner(sessionA, "owner")
 	f.api.eventStore.SetSessionOwner(sessionB, "owner")
+
+	// Seed Alpha's paired chat with an image attachment, a /file?path= reply link, a markdown image,
+	// and a private file link (which must stay blocked by confineSharedProjectPath).
+	alphaPhoto := root + "/uploads/alpha-photo.png"
+	alphaSummaryEncoded := base64.StdEncoding.EncodeToString([]byte(root + "/reports/alpha-summary.pdf"))
+	f.api.eventStore.AddEvent(sessionA, events.Event{
+		ID:   "ev-alpha-user",
+		Type: string(unifiedevents.UserMessage),
+		Data: unifiedevents.NewAgentEvent(&unifiedevents.UserMessageEvent{
+			BaseEventData: unifiedevents.BaseEventData{
+				Metadata: map[string]any{
+					"attachments": []map[string]string{{"path": alphaPhoto, "name": "alpha-photo.png", "kind": "image"}},
+				},
+			},
+			Content: "Check this photo" + filesInContextMarker + " " + alphaPhoto,
+		}),
+	})
+	f.api.eventStore.AddEvent(sessionA, events.Event{
+		ID:   "ev-alpha-reply",
+		Type: "unified_completion",
+		Data: unifiedevents.NewAgentEvent(unifiedevents.NewUnifiedCompletionEvent(
+			"agent",
+			"normal",
+			"Check this photo",
+			"See [Summary](/file?path="+alphaSummaryEncoded+"), ![Chart](charts/alpha-chart.png), and [Manifest](product.json).",
+			"completed",
+			0,
+			1,
+		)),
+	})
+	// Seed Beta's unpaired chat with its own attachment (must NOT be readable by outsider paired only on Alpha).
+	betaSecret := root + "/uploads/beta-secret.png"
+	f.api.eventStore.AddEvent(sessionB, events.Event{
+		ID:   "ev-beta-user",
+		Type: string(unifiedevents.UserMessage),
+		Data: unifiedevents.NewAgentEvent(&unifiedevents.UserMessageEvent{
+			BaseEventData: unifiedevents.BaseEventData{
+				Metadata: map[string]any{
+					"attachments": []map[string]string{{"path": betaSecret, "name": "beta-secret.png", "kind": "image"}},
+				},
+			},
+			Content: "Beta file" + filesInContextMarker + " " + betaSecret,
+		}),
+	})
 
 	agentAID := "team-agent-aaaa1111-1111-1111-1111-111111111111"
 	agentBID := "team-agent-bbbb2222-2222-2222-2222-222222222222"
@@ -338,27 +392,29 @@ func TestCollaboratorViewEndpointAndPanels(t *testing.T) {
 func TestCollaboratorSpaceInternalsRefusedAndCoOwnerUnchanged(t *testing.T) {
 	fx := setupCollaboratorViewFixture(t)
 
-	// 1. Secrets: GET /api/secrets/workflow/sources & DELETE /api/secrets/workflow/store/KEY refused for both Collaborators, allowed for Co-owner.
-	for _, collab := range []string{"teammate", "outsider"} {
+	// 1. Secret-store checks stay enforced for every non-maintainer (both project Users and pair-only Outsiders).
+	for _, nonMaintainer := range []string{"unpaired", "teammate", "outsider"} {
 		w := httptest.NewRecorder()
-		fx.api.handleSecretSources(w, collabReq(http.MethodGet, "/api/secrets/workflow/sources?workspace_path="+fx.root, nil, collab, nil))
+		fx.api.handleSecretSources(w, collabReq(http.MethodGet, "/api/secrets/workflow/sources?workspace_path="+fx.root, nil, nonMaintainer, nil))
 		if w.Code != http.StatusForbidden && w.Code != http.StatusBadRequest {
-			t.Fatalf("handleSecretSources(%s) = %d %s, want 400 or 403", collab, w.Code, w.Body.String())
+			t.Fatalf("handleSecretSources(%s) = %d %s, want 400 or 403", nonMaintainer, w.Code, w.Body.String())
 		}
 
 		w = httptest.NewRecorder()
-		fx.api.handleDeleteWorkflowSecret(w, collabReq(http.MethodDelete, "/api/secrets/workflow/store/DEMO?workspace_path="+fx.root, nil, collab, map[string]string{"name": "DEMO"}))
+		fx.api.handleDeleteWorkflowSecret(w, collabReq(http.MethodDelete, "/api/secrets/workflow/store/DEMO?workspace_path="+fx.root, nil, nonMaintainer, map[string]string{"name": "DEMO"}))
 		if w.Code != http.StatusForbidden && w.Code != http.StatusBadRequest {
-			t.Fatalf("handleDeleteWorkflowSecret(%s) = %d %s, want 400 or 403", collab, w.Code, w.Body.String())
+			t.Fatalf("handleDeleteWorkflowSecret(%s) = %d %s, want 400 or 403", nonMaintainer, w.Code, w.Body.String())
 		}
+	}
 
-		// Project Vault & Company Apps scope refused for both Collaborators.
+	// 2. Pair-only Collaborator (access comes from pairing alone): every Space internal is refused.
+	{
+		collab := "outsider"
 		if _, err := personalConnectionItemScope(collabReq(http.MethodGet, "/", nil, collab, nil), fx.root, false, "Vault", "Secrets"); err == nil {
 			t.Fatalf("personalConnectionItemScope(%s) succeeded, want refused", collab)
 		}
 
-		// MCP connections & crew-app-uses refused.
-		w = httptest.NewRecorder()
+		w := httptest.NewRecorder()
 		fx.api.handleMyVaultServers(w, collabReq(http.MethodGet, "/api/vault/connections?workspace_path="+fx.root, nil, collab, nil))
 		if w.Code != http.StatusForbidden {
 			t.Fatalf("handleMyVaultServers(%s) = %d %s, want 403", collab, w.Code, w.Body.String())
@@ -369,7 +425,6 @@ func TestCollaboratorSpaceInternalsRefusedAndCoOwnerUnchanged(t *testing.T) {
 			t.Fatalf("handleCrewAppUses(%s) = %d %s, want 403", collab, w.Code, w.Body.String())
 		}
 
-		// Files & direct file links refused.
 		w = httptest.NewRecorder()
 		fx.api.handleListSharedProjectFiles(w, collabReq(http.MethodGet, "/api/agent-profiles/work/shared-projects/"+fx.project+"/files", nil, collab, map[string]string{"id": "work", "project_id": fx.project}))
 		if w.Code != http.StatusNotFound {
@@ -377,7 +432,7 @@ func TestCollaboratorSpaceInternalsRefusedAndCoOwnerUnchanged(t *testing.T) {
 		}
 		w = httptest.NewRecorder()
 		if _, _, _, handled, ok := fx.api.crewReaderSharedAsset(w, collabReq(http.MethodGet, "/api/public/file?path="+fx.root+"/notes.md", nil, collab, nil), fx.root+"/notes.md"); !handled || ok || w.Code != http.StatusForbidden {
-			t.Fatalf("crewReaderSharedAsset(%s) handled=%t ok=%t code=%d, want 403", collab, handled, ok, w.Code)
+			t.Fatalf("crewReaderSharedAsset(%s, unreferenced notes.md) handled=%t ok=%t code=%d, want 403", collab, handled, ok, w.Code)
 		}
 		w = httptest.NewRecorder()
 		fx.api.handleCrewChatUpload(w, collabReq(http.MethodPost, "/api/agent-profiles/work/projects/"+fx.project+"/uploads", nil, collab, map[string]string{"id": "work", "project_id": fx.project}))
@@ -385,7 +440,6 @@ func TestCollaboratorSpaceInternalsRefusedAndCoOwnerUnchanged(t *testing.T) {
 			t.Fatalf("handleCrewChatUpload(%s) = %d %s, want 403", collab, w.Code, w.Body.String())
 		}
 
-		// Skills refused.
 		w = httptest.NewRecorder()
 		called := false
 		workspaceSkillRoute(false, func(rw http.ResponseWriter, r *http.Request) { called = true })(w, collabReq(http.MethodGet, "/api/skills?workspace_path="+fx.root, nil, collab, nil))
@@ -393,19 +447,16 @@ func TestCollaboratorSpaceInternalsRefusedAndCoOwnerUnchanged(t *testing.T) {
 			t.Fatalf("workspaceSkillRoute(%s) called=%t code=%d, want 403", collab, called, w.Code)
 		}
 
-		// Share settings refused.
 		w = httptest.NewRecorder()
 		fx.api.handleCrewSharePage(w, collabReq(http.MethodGet, "/api/crew-teams/"+fx.project+"/share", nil, collab, map[string]string{"project": fx.project}))
 		if w.Code != http.StatusForbidden {
 			t.Fatalf("handleCrewSharePage(%s) = %d %s, want 403", collab, w.Code, w.Body.String())
 		}
 
-		// Functions refused.
 		if _, _, status, _ := fx.api.projectActions.crewFunctionTarget(collabReq(http.MethodGet, "/api/crew-functions?project_id="+fx.project, nil, collab, nil), false); status != http.StatusForbidden {
 			t.Fatalf("crewFunctionTarget(%s) = %d, want 403", collab, status)
 		}
 
-		// # menu (pair-refs) returns empty projects, agents, and skills; pair-send refuses #project/#agent/!skill.
 		w = httptest.NewRecorder()
 		fx.api.handleCrewTeamPairRefs(w, collabReq(http.MethodGet, "/api/crew-teams/"+fx.project+"/pair-refs?agent_id="+fx.agentAID, nil, collab, map[string]string{"project": fx.project}))
 		if w.Code != http.StatusOK {
@@ -432,6 +483,80 @@ func TestCollaboratorSpaceInternalsRefusedAndCoOwnerUnchanged(t *testing.T) {
 		if _, _, ok := fx.api.crewPairRefsFromRequest(w, collabReq(http.MethodPost, "/", nil, collab, nil), fx.project, admitted, nil, nil, "deploy"); ok || w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "not_in_scope") {
 			t.Fatalf("pair-send skill tag(%s) = ok:%t code:%d body:%s, want 403 not_in_scope", collab, ok, w.Code, w.Body.String())
 		}
+	}
+
+	// 3. Project Users keep exact pre-#9172 access: unpaired User opens file links & Skills read,
+	//    and the SAME person still opens them after being paired on an agent (pairing never takes access away).
+	assertProjectUserKeepsAccess := func(stage, user string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		if _, _, _, handled, ok := fx.api.crewReaderSharedAsset(w, collabReq(http.MethodGet, "/api/public/file?path="+fx.root+"/notes.md", nil, user, nil), fx.root+"/notes.md"); !handled || !ok {
+			t.Fatalf("[%s] crewReaderSharedAsset(%s, notes.md) handled=%t ok=%t code=%d, want allowed", stage, user, handled, ok, w.Code)
+		}
+		w = httptest.NewRecorder()
+		skillReadOK := false
+		workspaceSkillRoute(false, func(rw http.ResponseWriter, r *http.Request) { skillReadOK = true; rw.WriteHeader(http.StatusOK) })(w, collabReq(http.MethodGet, "/api/skills?workspace_path="+fx.root, nil, user, nil))
+		if !skillReadOK || w.Code != http.StatusOK {
+			t.Fatalf("[%s] workspaceSkillRoute read(%s) ok=%t code=%d, want 200", stage, user, skillReadOK, w.Code)
+		}
+		w = httptest.NewRecorder()
+		skillWriteCalled := false
+		workspaceSkillRoute(true, func(rw http.ResponseWriter, r *http.Request) { skillWriteCalled = true; rw.WriteHeader(http.StatusOK) })(w, collabReq(http.MethodPost, "/api/skills?workspace_path="+fx.root, nil, user, nil))
+		if skillWriteCalled || w.Code != http.StatusForbidden {
+			t.Fatalf("[%s] workspaceSkillRoute write(%s) called=%t code=%d, want 403", stage, user, skillWriteCalled, w.Code)
+		}
+		w = httptest.NewRecorder()
+		fx.api.handleListSharedProjectFiles(w, collabReq(http.MethodGet, "/api/agent-profiles/work/shared-projects/"+fx.project+"/files", nil, user, map[string]string{"id": "work", "project_id": fx.project}))
+		if w.Code != http.StatusOK {
+			t.Fatalf("[%s] handleListSharedProjectFiles(%s) = %d %s, want 200", stage, user, w.Code, w.Body.String())
+		}
+		w = httptest.NewRecorder()
+		fx.api.handleCrewAppUses(w, collabReq(http.MethodGet, "/api/crew-app-uses?crew_id="+fx.project, nil, user, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("[%s] handleCrewAppUses(%s) = %d %s, want 200", stage, user, w.Code, w.Body.String())
+		}
+		if _, _, status, _ := fx.api.projectActions.crewFunctionTarget(collabReq(http.MethodGet, "/api/crew-functions?project_id="+fx.project, nil, user, nil), false); status != 0 {
+			t.Fatalf("[%s] crewFunctionTarget read(%s) = %d, want 0 (allowed)", stage, user, status)
+		}
+		if _, _, status, _ := fx.api.projectActions.crewFunctionTarget(collabReq(http.MethodDelete, "/api/crew-functions?project_id="+fx.project, nil, user, nil), true); status != http.StatusForbidden {
+			t.Fatalf("[%s] crewFunctionTarget manage(%s) = %d, want 403", stage, user, status)
+		}
+	}
+
+	assertProjectUserKeepsAccess("unpaired", "unpaired")
+	assertProjectUserKeepsAccess("paired-teammate", "teammate")
+
+	// Pair "unpaired" onto Alpha and verify pairing never takes away file links or Skills read,
+	// while /collaborator-view returns the simpler right-side display choice.
+	teamNow, err := readCrewTeam(fx.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alpha := teamNow.Agents[fx.agentAID]
+	alpha.People = append(alpha.People, "unpaired")
+	alpha.PairAccess.People["unpaired"] = "type"
+	teamNow.Agents[fx.agentAID] = alpha
+	if err := writeCrewTeamAgentFixture(teamNow); err != nil {
+		t.Fatal(err)
+	}
+	assertProjectUserKeepsAccess("after-pairing", "unpaired")
+	wView := httptest.NewRecorder()
+	fx.api.handleCrewCollaboratorView(wView, collabReq(http.MethodGet, "/api/crew-teams/"+fx.project+"/collaborator-view?agent_id="+fx.agentAID, nil, "unpaired", map[string]string{"project": fx.project}))
+	if wView.Code != http.StatusOK {
+		t.Fatalf("after-pairing collaborator-view(unpaired) = %d %s, want 200", wView.Code, wView.Body.String())
+	}
+	var pairedUserView crewCollaboratorViewResponse
+	if err := json.Unmarshal(wView.Body.Bytes(), &pairedUserView); err != nil {
+		t.Fatal(err)
+	}
+	if !pairedUserView.Collaborator || pairedUserView.DefaultRightOpen || !pairedUserView.InTeam {
+		t.Fatalf("after-pairing collaborator-view(unpaired) mismatch: %+v", pairedUserView)
+	}
+	// Secret-store checks still refuse the paired project User.
+	wSec := httptest.NewRecorder()
+	fx.api.handleSecretSources(wSec, collabReq(http.MethodGet, "/api/secrets/workflow/sources?workspace_path="+fx.root, nil, "unpaired", nil))
+	if wSec.Code != http.StatusForbidden && wSec.Code != http.StatusBadRequest {
+		t.Fatalf("after-pairing handleSecretSources(unpaired) = %d, want 400 or 403", wSec.Code)
 	}
 
 	// Co-owner keeps full Space access unchanged.
@@ -484,8 +609,9 @@ func TestCollaboratorArtifactsLiveAppsDirectLinksAndOutsiderSessionRead(t *testi
 		return w
 	}
 
-	for _, collab := range []string{"teammate", "outsider"} {
-		// List returns ONLY Alpha's Artifact and Alpha's Live App (never Beta's).
+	// Pair-only Outsider Collaborator: dashboards, /d/<code> links, and comments are scoped strictly to Alpha.
+	{
+		collab := "outsider"
 		w := postDash(collab, map[string]any{"action": "list", "workspace": fx.root})
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s dashboards list = %d %s", collab, w.Code, w.Body.String())
@@ -549,23 +675,49 @@ func TestCollaboratorArtifactsLiveAppsDirectLinksAndOutsiderSessionRead(t *testi
 		if w.Code != http.StatusNotFound {
 			t.Fatalf("%s get comments on artB = %d %s, want 404", collab, w.Code, w.Body.String())
 		}
+
+		// Paired-chat files (Rule 3): attachments, /file?path= links, and markdown images in Alpha's chat open;
+		// unreferenced Space files, unpaired Beta's chat files, private manifests, and folder/archive ops stay refused.
+		for _, allowedRel := range []string{"uploads/alpha-photo.png", "reports/alpha-summary.pdf", "charts/alpha-chart.png"} {
+			w = httptest.NewRecorder()
+			full := fx.root + "/" + allowedRel
+			if _, rel, _, handled, ok := fx.api.crewReaderSharedAsset(w, collabReq(http.MethodGet, "/api/public/file?path="+full, nil, collab, nil), full); !handled || !ok || rel != allowedRel {
+				t.Fatalf("outsider paired-chat file %s: handled=%t ok=%t rel=%q code=%d body=%s, want allowed", allowedRel, handled, ok, rel, w.Code, w.Body.String())
+			}
+		}
+		for _, blockedRel := range []string{"notes.md", "uploads/beta-secret.png", "product.json"} {
+			w = httptest.NewRecorder()
+			full := fx.root + "/" + blockedRel
+			if _, _, _, handled, ok := fx.api.crewReaderSharedAsset(w, collabReq(http.MethodGet, "/api/public/file?path="+full, nil, collab, nil), full); !handled || ok || w.Code != http.StatusForbidden {
+				t.Fatalf("outsider blocked file %s: handled=%t ok=%t code=%d, want 403", blockedRel, handled, ok, w.Code)
+			}
+		}
+		for _, op := range []string{"list", "archive"} {
+			w = httptest.NewRecorder()
+			full := fx.root + "/uploads/alpha-photo.png"
+			if _, _, _, handled, ok := fx.api.crewReaderSharedAssetForOp(w, collabReq(http.MethodGet, "/api/public/folder?path="+full, nil, collab, nil), full, op); !handled || ok || w.Code != http.StatusForbidden {
+				t.Fatalf("outsider op=%s on chat file: handled=%t ok=%t code=%d, want 403", op, handled, ok, w.Code)
+			}
+		}
 	}
 
-	// Co-owner still sees all 4 dashboards/artifacts in the Space.
-	w := postDash("coowner", map[string]any{"action": "list", "workspace": fx.root})
-	if w.Code != http.StatusOK {
-		t.Fatalf("coowner dashboards list = %d %s", w.Code, w.Body.String())
-	}
-	var coListed struct {
-		Dashboards []struct {
-			ID string `json:"dashboard_id"`
-		} `json:"dashboards"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &coListed); err != nil {
-		t.Fatal(err)
-	}
-	if len(coListed.Dashboards) != 4 {
-		t.Fatalf("coowner dashboards count = %d, want 4", len(coListed.Dashboards))
+	// Teammate (project User) and Co-owner keep access to all 4 project dashboards (pairing never takes access away).
+	for _, member := range []string{"teammate", "coowner"} {
+		w := postDash(member, map[string]any{"action": "list", "workspace": fx.root})
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s dashboards list = %d %s", member, w.Code, w.Body.String())
+		}
+		var memberListed struct {
+			Dashboards []struct {
+				ID string `json:"dashboard_id"`
+			} `json:"dashboards"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &memberListed); err != nil {
+			t.Fatal(err)
+		}
+		if len(memberListed.Dashboards) != 4 {
+			t.Fatalf("%s dashboards count = %d, want 4", member, len(memberListed.Dashboards))
+		}
 	}
 
 	// Outsider Collaborator can read ONLY Alpha's session, binding, and chat presence — never Beta's.
@@ -581,7 +733,7 @@ func TestCollaboratorArtifactsLiveAppsDirectLinksAndOutsiderSessionRead(t *testi
 	if fx.api.crewSessionTabPeer(collabReq(http.MethodGet, "/api/sessions/"+fx.sessionB+"/events", nil, "outsider", nil), fx.sessionB) {
 		t.Fatal("outsider must be refused unpaired agent Beta session via crewSessionTabPeer")
 	}
-	w = httptest.NewRecorder()
+	w := httptest.NewRecorder()
 	fx.api.handleCrewTeamChatPresence(w, collabReq(http.MethodGet, "/api/crew-teams/"+fx.project+"/chat-presence?agent_id="+fx.agentAID, nil, "outsider", map[string]string{"project": fx.project}))
 	if w.Code != http.StatusOK {
 		t.Fatalf("outsider chat-presence Alpha = %d %s, want 200", w.Code, w.Body.String())

@@ -80,7 +80,7 @@ func (api *StreamingAPI) handleCrewChatUpload(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if crewCollaboratorRestricted(projectID, claims.UserID) {
-		logCollaboratorViewRefusal(projectID, "", claims.UserID, "files", "not_maintainer")
+		logCollaboratorViewRefusal(projectID, "", claims.UserID, "files", "pair_only")
 		writeAgentProfileError(w, http.StatusForbidden, "This project is unavailable. Ask its owner to share it with you, then attach the file again.")
 		return
 	}

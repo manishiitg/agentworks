@@ -197,7 +197,7 @@ func (api *StreamingAPI) servePublicAsset(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	crewRoot, crewPath, crewRootView, handled, crewOK := api.crewReaderSharedAsset(w, r, full)
+	crewRoot, crewPath, crewRootView, handled, crewOK := api.crewReaderSharedAssetForOp(w, r, full, operation)
 	if handled && !crewOK {
 		return
 	}

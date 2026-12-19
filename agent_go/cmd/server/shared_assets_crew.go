@@ -30,6 +30,10 @@ var crewLinkReadAllowed = func(api *StreamingAPI, claims *UserClaims, crewRoot s
 // Returning the Crew root keeps file guards relative to the project rather
 // than to its parent's Chats folder.
 func (api *StreamingAPI) crewReaderSharedAsset(w http.ResponseWriter, r *http.Request, full string) (root, relative string, crewRootView, handled, ok bool) {
+	return api.crewReaderSharedAssetForOp(w, r, full, "read")
+}
+
+func (api *StreamingAPI) crewReaderSharedAssetForOp(w http.ResponseWriter, r *http.Request, full, operation string) (root, relative string, crewRootView, handled, ok bool) {
 	claims := GetUserFromContext(r.Context())
 	if claims == nil {
 		return "", "", false, false, false
@@ -43,14 +47,36 @@ func (api *StreamingAPI) crewReaderSharedAsset(w http.ResponseWriter, r *http.Re
 		return "", "", false, false, false
 	}
 	crewRoot, crewRelative := strings.Join(parts[:2], "/"), strings.Join(parts[2:], "/")
-	if projectID := crewProjectIDForWorkspace(crewRoot); crewCollaboratorRestricted(projectID, claims.UserID) {
-		logCollaboratorViewRefusal(projectID, "", claims.UserID, "files", "not_maintainer")
-		externalError(w, 403, "forbidden", "You do not have access to this project.")
-		return "", "", false, true, false
-	}
 	if !crewLinkReadAllowed(api, claims, crewRoot) {
-		externalError(w, 403, "forbidden", "You do not have access to this project.")
-		return "", "", false, true, false
+		// Pair-only Collaborator (#9151): allow reading individual files referenced
+		// in a paired chat they can currently read (images, attachments, agent links),
+		// never folder listings, archives, or arbitrary Space files.
+		if projectID := crewProjectIDForWorkspace(crewRoot); crewCollaboratorRestricted(projectID, claims.UserID) {
+			if operation == "read" && crewRelative != "" && api.crewCollaboratorChatFileAllowed(r.Context(), projectID, crewRoot, crewRelative, claims.UserID) {
+				logOnChange(
+					"collab_chat_file|"+projectID+"|"+claims.UserID+"|"+crewRelative,
+					"%s",
+					onlineAgentLine("collaborator_view",
+						"project", projectID,
+						"viewer", teamLogID(claims.UserID),
+						"surface", "files",
+						"outcome", "allowed",
+						"reason", "in_chat",
+					),
+				)
+			} else {
+				reason := "not_in_chat"
+				if operation != "read" || crewRelative == "" {
+					reason = "folder_not_allowed"
+				}
+				logCollaboratorViewRefusal(projectID, "", claims.UserID, "files", reason)
+				externalError(w, 403, "forbidden", "You do not have access to this project.")
+				return "", "", false, true, false
+			}
+		} else {
+			externalError(w, 403, "forbidden", "You do not have access to this project.")
+			return "", "", false, true, false
+		}
 	}
 	if token := claims.AccessToken; token != nil {
 		manifest, err := readCrewProjectManifests(r.Context(), "work", crewRoot)

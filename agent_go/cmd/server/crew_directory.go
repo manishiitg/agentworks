@@ -627,7 +627,7 @@ func (api *StreamingAPI) authorizeCrewProjectRead(r *http.Request, projectID str
 		return productConversationBinding{}, productProjectManifest{}, false
 	}
 	if crewCollaboratorRestricted(strings.TrimSpace(projectID), claims.UserID) {
-		logCollaboratorViewRefusal(strings.TrimSpace(projectID), "", claims.UserID, "files", "not_maintainer")
+		logCollaboratorViewRefusal(strings.TrimSpace(projectID), "", claims.UserID, "files", "pair_only")
 		return productConversationBinding{}, productProjectManifest{}, false
 	}
 	crew, err := resolveCrewProjectBinding(r.Context(), claims.UserID, profile, strings.TrimSpace(projectID), "")
