@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -78,4 +79,15 @@ func askReplyAllowed(e agentMessageEndpoint, text string) bool {
 		}
 	}
 	return true
+}
+
+// Also protect views that read live state or diagnostic snapshots rather
+// than saved history. Use the matched route variable, not the URL spelling.
+func protectAskSessionReads(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && refuseRawAsk(w, mux.Vars(r)["session_id"]) {
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

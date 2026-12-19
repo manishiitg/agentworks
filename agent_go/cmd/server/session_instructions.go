@@ -35,6 +35,9 @@ func sessionInstructionPath(userID, sessionID string) (string, error) {
 }
 
 func saveSessionInstructions(userID, sessionID, workspacePath, prompt string) error {
+	if privateAskSession(sessionID) {
+		return nil
+	}
 	if strings.TrimSpace(prompt) == "" {
 		return nil
 	}

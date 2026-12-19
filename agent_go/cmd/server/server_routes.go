@@ -38,6 +38,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.Use(api.crewRootRequestMiddleware)
 	apiRouter.Use(api.apiRequestLogMiddleware)
 	apiRouter.Use(agentBridgeAPIMiddleware)
+	apiRouter.Use(protectAskSessionReads)
 	apiRouter.Use(api.crewChatRelayMiddleware)
 	apiRouter.HandleFunc("/crews/{project}/panel", api.handleCrewPanel).Methods("GET")
 	apiRouter.HandleFunc("/crews/{project}/linked-projects", api.handleCrewLinkedProjects).Methods("GET", "POST", "DELETE", "OPTIONS")

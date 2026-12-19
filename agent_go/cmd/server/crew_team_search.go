@@ -459,6 +459,9 @@ func buildServerChatHistoryTimes(history []llmtypes.MessageContent, uiEvents []c
 // readServerChatJSONForTeamSearch reads the persisted server conversation JSON (with timestamps
 // and ui_events intact) from continuity archive, direct workspace/disk lookup, or live path.
 func (api *StreamingAPI) readServerChatJSONForTeamSearch(userID, sessionID, workspacePath string) ([]byte, bool) {
+	if privateAskSession(sessionID) {
+		return nil, false
+	}
 	if remembered, ok := continuityArchives.Load(sessionID); ok {
 		if data, exists, err := readChatHistoryConversationDataFromPath(remembered.(string)); err == nil && exists && len(data) > 0 {
 			return data, true

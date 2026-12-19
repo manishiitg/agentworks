@@ -148,13 +148,16 @@ func validateCrewAgentShare(ctx context.Context, caller, root string, change cre
 // Current project admission and connection bounds are checked by the caller's
 // existing Crew resolver. A selected tab grants messaging/history, not control.
 func sharedCrewAgentChat(ctx context.Context, user, root, chatID string) (*codeChat, bool) {
+	if isAskThreadKey(chatID) {
+		return nil, false
+	}
 	claims := &UserClaims{UserID: user}
 	if userAccessForClaims(claims).Disabled || !userAllowedProduct(claims, crewProfileID) {
 		return nil, false
 	}
 	if identity, ok := projectIdentityOf(root); ok && identity.Product == crewProfileID {
 		if record, known := defaultProjectOwners().Lookup(identity.Product, identity.Folder); known {
-			if chat, admitted := crewTeamSharedChat(ctx, user, record.ProjectID, chatID); admitted {
+			if chat, admitted := crewTeamSharedChat(ctx, user, record.ProjectID, chatID); admitted && chat != nil && !privateAskSession(chat.SessionID) {
 				return chat, true
 			}
 		}
@@ -171,6 +174,9 @@ func sharedCrewAgentChat(ctx context.Context, user, root, chatID string) (*codeC
 			continue
 		}
 		tab := agent.tab
+		if privateAskSession(tab.Record.SessionID) {
+			return nil, false
+		}
 		return &codeChat{OwnerID: tab.OwnerID, Key: agent.ChatID, ID: agent.ChatID, Name: agent.Name, Purpose: agent.Purpose, Examples: agent.Examples, SessionID: tab.Record.SessionID, UpdatedAt: tab.Record.UpdatedAt}, true
 	}
 	return nil, false
