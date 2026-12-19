@@ -426,13 +426,9 @@ function useWorkSessions(product: ProjectProductConfig) {
     if (!project) throw new Error(`This ${product.itemNoun} is no longer available.`)
     // Shared rows fail in deleteWorkSession below; skip the session stop for
     // the reader-side stub, which has no session of its own to stop.
-    if (!project.shared) {
-      try {
-        await agentApi.stopSession(project.sessionId, true)
-      } catch (cause) {
-        const status = (cause as { response?: { status?: number } })?.response?.status
-        if (status !== 404) throw cause
-      }
+    // A failed stop never blocks the delete: the server itself refuses a project that is still working.
+    if (!project.shared && project.sessionId) {
+      await agentApi.stopSession(project.sessionId, true).catch(() => undefined)
     }
     const deleteResult = await deleteWorkSession(project, options)
     const deletedConnection = project.connectionId || remoteProjectConnection(project.id)
@@ -2683,7 +2679,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
         useChatStore.getState().addToast(`Deleted ${product.noun} “${title}” and its server files.`, 'success')
       }
     } catch (cause) {
-      const serverMessage = (cause as { response?: { data?: { error?: string } } })?.response?.data?.error
+      const detail = (cause as { response?: { data?: { error?: string | { message?: string } } } })?.response?.data?.error
+      const serverMessage = typeof detail === 'string' ? detail : detail?.message
       const message = serverMessage || (cause instanceof Error ? cause.message : `Could not delete ${product.noun}.`)
       setDeleteError(message)
       useChatStore.getState().addToast(`Failed to delete ${product.noun}: ${message}`, 'error')
