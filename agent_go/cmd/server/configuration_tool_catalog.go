@@ -47,7 +47,7 @@ func configurationExternalMembers(catalog []externalTool) ([]externalTool, error
 				member.InputSchema["required"] = []any{"crew_id"}
 				if set {
 					member.Name, member.Description, member.mutates = "set_tab_model", "Change one of your project chat models using its existing tab ownership and account checks. An empty engine uses the project's fallback: the owner's last-used model. idle_compaction changes that chat's Auto-compact when idle; without engine only the switches change.", true
-					keep = append(keep, "engine", "model_id", "connection_id", "reasoning_effort", "idle_compaction", "compact_early", "access_mode", "reply_style", "next_steps", "goal_plan", "track_steps", "worker", "unrelated_task", "message_limit")
+					keep = append(keep, "engine", "model_id", "connection_id", "reasoning_effort", "idle_compaction", "compact_early", "access_mode", "reply_style", "next_steps", "goal_plan", "suggest_learning", "track_steps", "worker", "unrelated_task", "message_limit")
 					member.InputSchema["required"] = []any{"crew_id", "chat_id"}
 					// The app's existing reset sends an empty engine.
 					engine, ok := props["engine"].(map[string]any)

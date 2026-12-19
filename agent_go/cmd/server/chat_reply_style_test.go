@@ -65,8 +65,8 @@ func TestChatReplyStyleAcceptsOnlyOfferedStyles(t *testing.T) {
 		t.Fatal("an unknown style must be refused")
 	}
 	view := chatRepliesViewFor(ProductAgentIdentity{})
-	if view.Style != "default" || !view.NextSteps || !view.GoalPlan || view.UnrelatedTask != "ask" {
-		t.Fatalf("a new chat defaults to Default style with Ask me, Summary and next steps, and Suggest Goal or Plan first on, got %+v", view)
+	if view.Style != "default" || !view.NextSteps || !view.GoalPlan || !view.SuggestLearning || view.UnrelatedTask != "ask" {
+		t.Fatalf("a new chat defaults to Default style with Ask me, Summary and next steps, Suggest Goal or Plan first, and Suggest learning on, got %+v", view)
 	}
 	if chatRepliesViewFor(ProductAgentIdentity{NextSteps: "off"}).NextSteps {
 		t.Fatal("a chat that turned the card off shows it off")
@@ -155,6 +155,30 @@ func TestChatRepliesArePerPersonWithGoalPlanSwitch(t *testing.T) {
 	if steps := pref.changed(true, chatA, chatRepliesChange{TrackSteps: &off}); !steps.TrackStepsOff || strings.Contains(chatReplyStylePrompt(steps.applyTo(chatA)), "Track steps") || chatRepliesViewFor(steps.applyTo(chatA)).TrackSteps {
 		t.Fatalf("Track steps off is saved, leaves the prompt and shows off, got %+v", steps)
 	}
+	// Suggest learning (#9152): on by default, persisted per user, disabled when either Suggest learning or Summary and next steps is off.
+	if !chatSuggestLearningActive(ProductAgentIdentity{}) {
+		t.Fatal("Suggest learning must be active by default")
+	}
+	if chatSuggestLearningActive(ProductAgentIdentity{NextSteps: "off"}) {
+		t.Fatal("turning Summary and next steps off must also disable Suggest learning")
+	}
+	learnOff := pref.changed(true, chatA, chatRepliesChange{SuggestLearning: &off})
+	if !learnOff.SuggestLearningOff || chatRepliesViewFor(learnOff.applyTo(chatA)).SuggestLearning || chatSuggestLearningActive(learnOff.applyTo(chatA)) {
+		t.Fatalf("Suggest learning off must persist, show unchecked, and disable active state, got %+v", learnOff)
+	}
+	if learnBack := learnOff.changed(true, chatA, chatRepliesChange{SuggestLearning: &on}); learnBack.SuggestLearningOff || !chatRepliesViewFor(learnBack.applyTo(chatA)).SuggestLearning || !chatSuggestLearningActive(learnBack.applyTo(chatA)) {
+		t.Fatalf("Suggest learning must turn back on cleanly, got %+v", learnBack)
+	}
+	const sampleLearnPrompt = " Optional learn pill."
+	if got := chatNextStepsPrompt(ProductAgentIdentity{NextSteps: "on"}, sampleLearnPrompt); !strings.Contains(got, sampleLearnPrompt) {
+		t.Fatalf("expected learn prompt when both Summary and next steps and Suggest learning are on, got %q", got)
+	}
+	if got := chatNextStepsPrompt(ProductAgentIdentity{NextSteps: "on", SuggestLearningOff: true}, sampleLearnPrompt); strings.Contains(got, sampleLearnPrompt) {
+		t.Fatalf("expected learn prompt omitted when Suggest learning is off, got %q", got)
+	}
+	if got := chatNextStepsPrompt(ProductAgentIdentity{NextSteps: "off"}, sampleLearnPrompt); got != "" {
+		t.Fatalf("expected empty next-steps prompt when Summary and next steps is off, got %q", got)
+	}
 	prompt := chatReplyStylePrompt(chatB)
 	if !strings.Contains(prompt, "```next") || strings.Contains(prompt, "Plan first") {
 		t.Fatalf("with Suggest Goal or Plan first off the card has no goal or plan answers, got %q", prompt)
@@ -190,7 +214,7 @@ func TestSetTabModelCatalogRetainsRepliesAndTrackStepsFields(t *testing.T) {
 		t.Fatal("set_tab_model missing from external tool catalog")
 	}
 	props, _ := tool.InputSchema["properties"].(map[string]any)
-	for _, field := range []string{"reply_style", "next_steps", "goal_plan", "track_steps", "unrelated_task", "message_limit"} {
+	for _, field := range []string{"reply_style", "next_steps", "goal_plan", "suggest_learning", "track_steps", "unrelated_task", "message_limit"} {
 		if _, exists := props[field]; !exists {
 			t.Fatalf("set_tab_model catalog schema missing %q", field)
 		}

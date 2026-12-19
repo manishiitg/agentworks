@@ -366,13 +366,14 @@ type ChatAccessView struct {
 }
 
 type ChatRepliesView struct {
-	Style          ChatReplyStyle      `json:"style"`
-	Styles         []ChatReplyStyle    `json:"styles"`
-	NextSteps      bool                `json:"next_steps"`
-	UnrelatedTask  ChatUnrelatedTask   `json:"unrelated_task"`
-	UnrelatedTasks []ChatUnrelatedTask `json:"unrelated_tasks"`
-	GoalPlan       bool                `json:"goal_plan"`
-	TrackSteps     bool                `json:"track_steps"`
+	Style           ChatReplyStyle      `json:"style"`
+	Styles          []ChatReplyStyle    `json:"styles"`
+	NextSteps       bool                `json:"next_steps"`
+	UnrelatedTask   ChatUnrelatedTask   `json:"unrelated_task"`
+	UnrelatedTasks  []ChatUnrelatedTask `json:"unrelated_tasks"`
+	GoalPlan        bool                `json:"goal_plan"`
+	SuggestLearning bool                `json:"suggest_learning"`
+	TrackSteps      bool                `json:"track_steps"`
 }
 
 type ChatMessageLimitTurn struct {

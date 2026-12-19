@@ -691,6 +691,9 @@
           },
           "type": "array"
         },
+        "suggest_learning": {
+          "type": "boolean"
+        },
         "track_steps": {
           "type": "boolean"
         },
@@ -711,6 +714,7 @@
         "unrelated_task",
         "unrelated_tasks",
         "goal_plan",
+        "suggest_learning",
         "track_steps"
       ],
       "type": "object"

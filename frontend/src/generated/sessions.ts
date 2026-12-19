@@ -299,6 +299,7 @@ export interface ChatRepliesView {
   next_steps: boolean;
   style: ChatReplyStyle;
   styles: ChatReplyStyle[];
+  suggest_learning: boolean;
   track_steps: boolean;
   unrelated_task: ChatUnrelatedTask;
   unrelated_tasks: ChatUnrelatedTask[];
