@@ -36,6 +36,65 @@ func dashboardPageAction(action string) bool {
 	return action == "get" || action == "list" || action == "link" || action == "videos" || action == "comments"
 }
 
+func dashboardPageIDFromArgs(id, document string) string {
+	id = strings.TrimSpace(id)
+	document = strings.TrimSpace(document)
+	if strings.HasPrefix(id, "db/reports/") {
+		document = id
+		id = ""
+	}
+	if id != "" {
+		return id
+	}
+	if strings.HasPrefix(document, dashboards.Prefix) {
+		parts := strings.Split(strings.TrimPrefix(document, dashboards.Prefix), "/")
+		if len(parts) >= 2 {
+			return strings.TrimSpace(parts[0])
+		}
+	}
+	return ""
+}
+
+// dashboardPageTargetForPage enforces per-agent Artifact & Live App scoping for paired
+// Collaborators under online_agents_v1 (#9151 slice B), admitting both Team-member and
+// outsider Collaborators to view/comment on ONLY their paired agent's Artifacts and Live
+// Apps while refusing other agents' pages in the same Space. Owners, co-owners, Ask-only
+// viewers, and non-paired Run-mode viewers fall through to dashboardPageTarget unchanged.
+func (api *StreamingAPI) dashboardPageTargetForPage(ctx context.Context, claims *UserClaims, root, dashboardID string) (dashboardTarget, error) {
+	if claims != nil && claims.UserID != "" {
+		if clean, err := wf.CleanRelative(root); err == nil && clean == root {
+			if crew, ok := resolveCrewPath(ctx, claims.UserID, clean); ok && crew.Rest == "" {
+				projectID := crewProjectIDForWorkspace(crew.Root)
+				if crewCollaboratorRestricted(projectID, claims.UserID) {
+					if allowedIDs, paired := crewCollaboratorAllowedDashboardIDs(ctx, projectID, crew.Root, claims.UserID); paired {
+						if dashboardID != "" && !allowedIDs[dashboardID] {
+							logCollaboratorViewRefusal(projectID, "", claims.UserID, "dashboard", "not_agent_artifact", "dashboard", dashboardID)
+							return dashboardTarget{}, dashboardFailure(404, "dashboard unavailable")
+						}
+						product, _, _ := projectProductForPath(crew.Root)
+						manifest, readErr := readCrewProjectManifests(ctx, product.ProfileID, crew.Root)
+						if readErr != nil {
+							return dashboardTarget{}, dashboardFailure(404, "project unavailable")
+						}
+						id, title := path.Base(crew.Root), path.Base(crew.Root)
+						if manifest.ID != "" {
+							id = manifest.ID
+						}
+						if displayTitle := manifest.displayTitle(); displayTitle != "" {
+							title = displayTitle
+						}
+						if claims.AccessToken != nil && !workspaceDashboardTokenAllows(claims, product.ProfileID, id) {
+							return dashboardTarget{}, dashboardFailure(404, "project unavailable")
+						}
+						return dashboardTarget{Root: crew.Root, Kind: "crew", ID: id, Title: title, PageOnly: true}, nil
+					}
+				}
+			}
+		}
+	}
+	return api.dashboardPageTarget(ctx, claims, root)
+}
+
 // dashboardPageTarget is dashboardTarget for reading the pages themselves: it also admits someone the project's
 // dashboard is shared with (people added or anyone at the company) as PageOnly. Never use it for anything but pages.
 func (api *StreamingAPI) dashboardPageTarget(ctx context.Context, claims *UserClaims, root string) (dashboardTarget, error) {
@@ -386,7 +445,7 @@ func (api *StreamingAPI) resolveDashboardDocument(r *http.Request, root, p strin
 		return p, nil
 	}
 	claims := GetUserFromContext(r.Context())
-	target, err := api.dashboardPageTarget(r.Context(), claims, root)
+	target, err := api.dashboardPageTargetForPage(r.Context(), claims, root, dashboardPageIDFromArgs("", p))
 	// A preview token was minted after the ordinary target authorization.
 	edit := false
 	if claims != nil && claims.Scope == reportPreviewScope && claims.ScopeWorkspace == root && claims.PreviewConnectionID == "" {
@@ -515,9 +574,14 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		api.listAccessibleDashboards(w, r, args.Limit, args.Offset, args.SharedWithMe, pageLook)
 		return
 	}
-	target, err := api.dashboardTarget(r.Context(), claims, args.Workspace)
-	if err != nil && dashboardPageAction(args.Action) {
-		target, err = api.dashboardPageTarget(r.Context(), claims, args.Workspace)
+	var (
+		target dashboardTarget
+		err    error
+	)
+	if dashboardPageAction(args.Action) {
+		target, err = api.dashboardPageTargetForPage(r.Context(), claims, args.Workspace, dashboardPageIDFromArgs(args.ID, args.Document))
+	} else {
+		target, err = api.dashboardTarget(r.Context(), claims, args.Workspace)
 	}
 	if err != nil {
 		if args.Action == "share" {
@@ -633,8 +697,16 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 				externalError(w, 403, "protected_path", "outside connection read grants")
 				return
 			}
-			// Legacy documents remain available through the same validation/preview/link service.
+			// Legacy documents remain available through the same validation/preview/link service,
+			// except for paired Collaborators who may open only their paired agent's Artifacts/Live Apps.
 			if !strings.HasPrefix(p, dashboards.Prefix) {
+				if target.Kind == "crew" && crewCollaboratorRestricted(target.ID, claims.UserID) {
+					if _, paired := crewCollaboratorPairedAgents(target.ID, claims.UserID); len(paired) > 0 {
+						logCollaboratorViewRefusal(target.ID, "", claims.UserID, "dashboard", "not_agent_artifact")
+						dashboardError(w, dashboardFailure(404, "dashboard unavailable"))
+						return
+					}
+				}
 				api.dashboardDocumentAction(w, r, target, args.Action, p, args.Theme, args.Width, "", "")
 				return
 			}
@@ -715,9 +787,18 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if args.Action == "list" {
+		var collabAllowed map[string]bool
+		if target.Kind == "crew" && crewCollaboratorRestricted(target.ID, claims.UserID) {
+			if allowedIDs, paired := crewCollaboratorAllowedDashboardIDs(r.Context(), target.ID, target.Root, claims.UserID); paired {
+				collabAllowed = allowedIDs
+			}
+		}
 		rows := []map[string]any{}
 		resources := []dashboardQuestionDiscovery{}
 		for _, d := range result.Dashboards {
+			if collabAllowed != nil && !collabAllowed[d.ID] {
+				continue
+			}
 			viewTarget := target
 			viewTarget.Edit = canEdit
 			row := dashboardDiscoveryRow(viewTarget, d)

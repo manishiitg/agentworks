@@ -422,6 +422,11 @@ func (api *StreamingAPI) handleMyVaultServers(w http.ResponseWriter, r *http.Req
 			return
 		}
 		root = roots[0]
+		if crew, ok := resolveCrewPath(r.Context(), actor, root); ok && crewCollaboratorRestricted(crewProjectIDForWorkspace(crew.Root), actor) {
+			logCollaboratorViewRefusal(crewProjectIDForWorkspace(crew.Root), "", actor, "mcps", "not_maintainer")
+			writeUsersError(w, 403, "project unavailable")
+			return
+		}
 		owner = api.projectSecretsOwner(actor, root)
 	}
 	access, err := vaultAccessFor(r.Context(), owner)

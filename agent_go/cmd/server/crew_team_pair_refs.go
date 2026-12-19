@@ -161,9 +161,11 @@ func (api *StreamingAPI) crewPairRefsFromRequest(w http.ResponseWriter, r *http.
 		return nil, nil, true
 	}
 	teammateLog := logUsernameForUserID(admitted.senderID)
-	if admitted.outsider && (len(refs) > 0 || len(agents) > 0) {
+	restricted := admitted.outsider || crewCollaboratorRestricted(project, admitted.senderID)
+	if restricted && (len(refs) > 0 || len(agents) > 0 || skillID != "") {
 		log.Printf("[CREW_PAIR] event=pair_send_refs project=%s agent=%s teammate=%s refs=%d refused=%d reason=not_in_scope", project, admitted.agent.ID, teammateLog, len(refs)+len(agents), len(refs)+len(agents))
-		externalError(w, http.StatusForbidden, "not_in_scope", "You can tag skills here, but not other projects or agents. Ask "+admitted.ownerName+" to add you to the Team.")
+		logCollaboratorViewRefusal(project, admitted.agent.ID, admitted.senderID, "hash_menu", "not_in_scope")
+		externalError(w, http.StatusForbidden, "not_in_scope", "Other projects, agents, and Space skills are not available from this shared chat.")
 		return nil, nil, false
 	}
 	skills := 0
@@ -238,10 +240,12 @@ func (api *StreamingAPI) handleCrewTeamPairRefs(w http.ResponseWriter, r *http.R
 
 	// Projects: Crews the owner can open, the same check a # project tag gets on send. The chat's own project is
 	// already the turn's home, so it is not offered.
+	// Collaborators (outsiders or non-maintainers under online_agents_v1) see only this agent:
+	// no other projects, other agents, or Space skills (#9151).
+	restricted := admitted.outsider || crewCollaboratorRestricted(project, admitted.senderID)
 	ownerReq := context.WithValue(r.Context(), UserContextKey, owner)
 	projects := []crewPairRefProject{}
-	// Someone chosen from outside the Team sees only this agent: no other projects or agents of the owner.
-	if ownerRows, err := listAccessibleWorkspaceProjects(ownerReq, owner, ""); err == nil && !admitted.outsider {
+	if ownerRows, err := listAccessibleWorkspaceProjects(ownerReq, owner, ""); err == nil && !restricted {
 		seen := map[string]bool{}
 		for _, row := range ownerRows {
 			id, path := stringField(row["id"]), stringField(row["workspace_path"])
@@ -262,7 +266,7 @@ func (api *StreamingAPI) handleCrewTeamPairRefs(w http.ResponseWriter, r *http.R
 	if here != "" {
 		ownerCtx = withDirectoryThisCrew(ownerCtx, here)
 	}
-	if ownerDir, err := listAgentDirectory(ownerCtx, owner, api); err == nil && !admitted.outsider {
+	if ownerDir, err := listAgentDirectory(ownerCtx, owner, api); err == nil && !restricted {
 		rows, _ := ownerDir["agents"].([]map[string]interface{})
 		for _, row := range rows {
 			if agentDirectoryProjectKind(stringField(row["kind"])) || stringField(row["chat_id"]) == admitted.agent.ChatKey {
@@ -272,8 +276,14 @@ func (api *StreamingAPI) handleCrewTeamPairRefs(w http.ResponseWriter, r *http.R
 		}
 	}
 
-	// Skills: this chat's own skills, the ones its turn can actually use (the owner's project and program).
-	skills := api.crewPairSkillCatalog(r, project, admitted)
+	// Skills: hidden for restricted Collaborators; otherwise this chat's own skills.
+	skills := nativeSkillCatalog{Skills: []nativeSkillChoice{}}
+	if !restricted {
+		skills = api.crewPairSkillCatalog(r, project, admitted)
+	} else {
+		logOnChange("collab_pair_refs|"+project+"|"+admitted.agent.ID+"|"+admitted.senderID, "%s",
+			onlineAgentLine("collaborator_view", "project", project, "agent", admitted.agent.ID, "viewer", teamLogID(admitted.senderID), "surface", "hash_menu", "outcome", "scoped", "reason", "collaborator"))
+	}
 	log.Printf("[CREW_PAIR] event=pair_refs project=%s agent=%s teammate=%s place=%s outsider=%t projects=%d agents=%d skills=%d", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), admitted.agent.Place, admitted.outsider, len(projects), len(agents), len(skills.Skills))
 	w.Header().Set("Cache-Control", "no-store")
 	externalJSON(w, map[string]any{"projects": projects, "agents": agents, "skills": skills, "this_project_id": hereID})

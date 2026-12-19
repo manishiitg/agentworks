@@ -80,7 +80,7 @@ func (api *StreamingAPI) resolveDashboardQuestionResource(ctx context.Context, c
 	if claims == nil || claims.UserID == "" || claims.Provider == "bot_route" || !dashboardReadPurposeAllowed(claims) {
 		return out, dashboardFailure(404, "dashboard unavailable")
 	}
-	target, err := api.dashboardPageTarget(ctx, claims, out.Resource.Root)
+	target, err := api.dashboardPageTargetForPage(ctx, claims, out.Resource.Root, out.Resource.Dashboard)
 	if err != nil || target.Kind != out.Resource.Kind || target.ID != out.Resource.ProjectID {
 		return out, dashboardFailure(404, "dashboard unavailable")
 	}

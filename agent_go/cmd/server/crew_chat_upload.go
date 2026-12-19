@@ -79,6 +79,11 @@ func (api *StreamingAPI) handleCrewChatUpload(w http.ResponseWriter, r *http.Req
 		writeAgentProfileError(w, http.StatusNotFound, "Open an available project, then attach the file again.")
 		return
 	}
+	if crewCollaboratorRestricted(projectID, claims.UserID) {
+		logCollaboratorViewRefusal(projectID, "", claims.UserID, "files", "not_maintainer")
+		writeAgentProfileError(w, http.StatusForbidden, "This project is unavailable. Ask its owner to share it with you, then attach the file again.")
+		return
+	}
 	crew, _, _, ok := api.externalCrewResolve(r.Context(), claims, projectID)
 	if !ok {
 		writeAgentProfileError(w, http.StatusNotFound, "This project is unavailable. Ask its owner to share it with you, then attach the file again.")

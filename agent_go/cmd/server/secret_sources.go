@@ -159,10 +159,19 @@ func (api *StreamingAPI) handleSecretSources(w http.ResponseWriter, r *http.Requ
 		writeUsersError(w, http.StatusBadRequest, "Open this product's Settings to inspect its secret sources.")
 		return
 	}
-	manifest, _, _ := readWorkflowManifest(r.Context(), workspace, false)
-	if workflowAccessForManifest(GetUserFromContext(r.Context()), manifest) == WorkflowAccessNone {
-		writeWorkflowPermissionDenied(w, "read")
-		return
+	claims := GetUserFromContext(r.Context())
+	if crew, ok := resolveCrewPath(r.Context(), GetUserIDFromContext(r.Context()), workspace); ok {
+		if crew.Rest != "" || crewAccessFor(claims, crew) != crewAccessOwner {
+			logCollaboratorViewRefusal(crewProjectIDForWorkspace(crew.Root), "", GetUserIDFromContext(r.Context()), "secrets", "not_maintainer")
+			writeWorkflowPermissionDenied(w, "read")
+			return
+		}
+	} else {
+		manifest, _, _ := readWorkflowManifest(r.Context(), workspace, false)
+		if workflowAccessForManifest(claims, manifest) == WorkflowAccessNone {
+			writeWorkflowPermissionDenied(w, "read")
+			return
+		}
 	}
 	writeUsersJSON(w, http.StatusOK, api.secretSources(r.Context(), GetUserIDFromContext(r.Context()), workspace))
 }

@@ -135,7 +135,13 @@ func crewTeamForDashboards(w http.ResponseWriter, r *http.Request) (crewTeam, *U
 	project := mux.Vars(r)["project"]
 	if !IsLocalMode() && crewTeamClaims(claims, project, false) && crewLivesOnServer(project) {
 		root, owner := crewProjectRootByID(project), ownerOfCrewProjectID(project)
-		if root != "" && owner != "" && crewTeamAccountActive(owner) && crewIsProjectUser(root, claims.UserID) {
+		if root != "" && owner != "" && crewTeamAccountActive(owner) && (crewIsProjectUser(root, claims.UserID) || func() bool {
+			if !crewCollaboratorRestricted(project, claims.UserID) {
+				return false
+			}
+			_, paired := crewCollaboratorPairedAgents(project, claims.UserID)
+			return len(paired) > 0
+		}()) {
 			t, err := readCrewTeam(project)
 			if err != nil {
 				if !os.IsNotExist(err) {
@@ -178,6 +184,12 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 	// Run independent dashboard list, share-status, and Team artifacts reads
 	// concurrently. Only the Artifacts page (all/artifact) uses share-status
 	// and Team shared artifacts; dashboard, motion, and sidebar skip them (#7072).
+	var collabAllowed map[string]bool
+	if crewCollaboratorRestricted(t.ProjectID, claims.UserID) {
+		if allowedIDs, paired := crewCollaboratorAllowedDashboardIDs(r.Context(), t.ProjectID, root, claims.UserID); paired {
+			collabAllowed = allowedIDs
+		}
+	}
 	var (
 		rows        []crewTeamDashboard
 		rowsStatus  int
@@ -188,7 +200,7 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 		hasTeamDir  bool
 		// artifactProject is whose own pages these are, to tell their Team copies from a teammate's of the same name.
 		artifactProject string
-		readShared      = filter == "all" || filter == "artifact"
+		readShared      = (filter == "all" || filter == "artifact") && collabAllowed == nil
 	)
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -222,6 +234,9 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 	tab := crewDashboardsTab{Workspace: root, Intro: "Artifacts made in this project.", CanChange: owner && !crewOwnerOnlineOfMacCrew(r, t.ProjectID, GetUserIDFromContext(r.Context())), OnMac: onMac, PutOnline: owner && onMac, Filter: filter, Items: []crewDashboardsTabItem{}}
 	counts := map[string]int{}
 	for _, row := range rows {
+		if collabAllowed != nil && !collabAllowed[row.ID] {
+			continue
+		}
 		key, label := crewDashboardKind(row)
 		counts[key]++
 		if !shown(key) {
@@ -240,7 +255,7 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 		tab.Items = append(tab.Items, item)
 	}
 	sort.SliceStable(tab.Items, func(i, j int) bool { return tab.Items[i].updated.After(tab.Items[j].updated) })
-	if filter == "dashboard" || filter == "motion" || filter == "sidebar" {
+	if (filter == "dashboard" || filter == "motion" || filter == "sidebar") && collabAllowed == nil {
 		tab.Items = append(tab.Items, api.crewTeamProjectDashboards(r, t, filter)...)
 	}
 	// Pages in the Team's shared artifacts/ folder: this project's own copies mark their row; the rest are listed

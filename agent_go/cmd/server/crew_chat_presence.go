@@ -424,6 +424,13 @@ func (api *StreamingAPI) handleCrewTeamChatPresence(w http.ResponseWriter, r *ht
 		}
 	} else if st, sa, _, found := crewServerPairAgent(r.Context(), project, claims.UserID, agentID); found {
 		t, a, ok = st, sa, true
+	} else if err == nil {
+		if ca, found := resolveCollaboratorAgent(t, agentID); found && crewPairChosenOutsider(t, ca, claims.UserID) {
+			a, ok = ca, true
+		} else {
+			refuse("team_forbidden", "This Team is not available to you.")
+			return
+		}
 	} else {
 		refuse("team_forbidden", "This Team is not available to you.")
 		return
