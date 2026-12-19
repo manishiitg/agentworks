@@ -1,5 +1,3 @@
-/* Import VS Code Light Theme (dark mode overrides live below without duplicating vscode-dark.css) */
-@import './themes/vscode-light.css';
 @import './assets/chat-fonts/fonts.css';
 @import './themes/app-tokens.css';
 @import './themes/loading-indicator.css';
@@ -244,1160 +242,378 @@
 /* Menus, tooltips and dialogs use the shared appearance tokens. Do not override
    bg-popover globally: forcing dark here also makes light-mode menus dark. */
 
-/* ===== DARK MODE OVERRIDES - VS CODE DARK THEME ===== */
-
-/* Use CSS custom properties for proper theme integration */
-.dark .bg-gray-50 {
-  background-color: hsl(var(--muted)) !important;
-}
-
-.dark .bg-gray-100 {
-  background-color: hsl(var(--muted)) !important;
-}
-
-.dark .bg-gray-200 {
-  background-color: hsl(var(--border)) !important;
-}
-
-.dark .bg-gray-300 {
-  background-color: hsl(var(--border)) !important;
-}
-
-.dark .bg-gray-400 {
-  background-color: hsl(var(--border)) !important;
-}
-
-.dark .bg-gray-500 {
-  background-color: hsl(var(--border)) !important;
-}
-
-.dark .bg-gray-600 {
-  background-color: hsl(var(--muted)) !important;
-}
-
-.dark .bg-gray-700 {
-  background-color: hsl(var(--muted)) !important;
-}
-
-.dark .bg-gray-800 {
-  background-color: hsl(var(--card)) !important;
-}
-
-.dark .bg-gray-900 {
-  background-color: hsl(var(--background)) !important;
-}
-
-/* Text colors using CSS custom properties */
-.dark .text-gray-100 {
-  color: hsl(var(--foreground)) !important;
-}
-
-.dark .text-gray-200 {
-  color: hsl(var(--foreground)) !important;
-}
-
-.dark .text-gray-300 {
-  color: hsl(var(--muted-foreground)) !important;
-}
-
-.dark .text-gray-400 {
-  color: hsl(var(--muted-foreground)) !important;
-}
-
-.dark .text-gray-500 {
-  color: hsl(var(--muted-foreground)) !important;
-}
-
-.dark .text-gray-600 {
-  color: hsl(var(--muted-foreground)) !important;
-}
-
-.dark .text-gray-700 {
-  color: hsl(var(--foreground)) !important;
-}
-
-.dark .text-gray-800 {
-  color: hsl(var(--foreground)) !important;
-}
-
-.dark .text-gray-900 {
-  color: hsl(var(--foreground)) !important;
-}
-
-/* Additional text color overrides for dark mode */
-.dark .text-white {
-  color: hsl(var(--foreground)) !important;
-}
-
-.dark .text-black {
-  color: hsl(var(--foreground)) !important;
-}
-
-.dark .text-slate-100 {
-  color: hsl(var(--foreground)) !important;
-}
-
-.dark .text-slate-200 {
-  color: hsl(var(--foreground)) !important;
-}
-
-.dark .text-slate-300 {
-  color: hsl(var(--muted-foreground)) !important;
-}
-
-.dark .text-slate-400 {
-  color: hsl(var(--muted-foreground)) !important;
-}
-
-.dark .text-slate-500 {
-  color: hsl(var(--muted-foreground)) !important;
-}
-
-.dark .text-slate-600 {
-  color: hsl(var(--muted-foreground)) !important;
-}
-
-.dark .text-slate-700 {
-  color: hsl(var(--foreground)) !important;
-}
-
-.dark .text-slate-800 {
-  color: hsl(var(--foreground)) !important;
-}
-
-.dark .text-slate-900 {
-  color: hsl(var(--foreground)) !important;
-}
-
-/* Use CSS custom properties for theme colors */
-.dark .text-foreground {
-  color: hsl(var(--foreground)) !important;
-}
-
-.dark .text-muted-foreground {
-  color: hsl(var(--muted-foreground)) !important;
-}
-
-.dark .text-card-foreground {
-  color: hsl(var(--card-foreground)) !important;
-}
-
-.dark .text-popover-foreground {
-  color: hsl(var(--popover-foreground)) !important;
-}
-
-.dark .text-secondary-foreground {
-  color: hsl(var(--secondary-foreground)) !important;
-}
-
-.dark .text-accent-foreground {
-  color: hsl(var(--accent-foreground)) !important;
-}
-
-.dark .text-destructive-foreground {
-  color: hsl(var(--destructive-foreground)) !important;
-}
-
-/* Border colors using CSS custom properties */
-.dark .border-gray-100 {
-  border-color: hsl(var(--muted)) !important;
-}
-
-.dark .border-gray-200 {
-  border-color: hsl(var(--border)) !important;
-}
-
-.dark .border-gray-300 {
-  border-color: hsl(var(--border)) !important;
-}
-
-.dark .border-gray-400 {
-  border-color: hsl(var(--border)) !important;
-}
-
-.dark .border-gray-500 {
-  border-color: hsl(var(--border)) !important;
-}
-
-.dark .border-gray-600 {
-  border-color: hsl(var(--border)) !important;
-}
-
-.dark .border-gray-700 {
-  border-color: hsl(var(--border)) !important;
-}
-
-.dark .border-gray-800 {
-  border-color: hsl(var(--card)) !important;
-}
-
-.dark .border-gray-900 {
-  border-color: hsl(var(--background)) !important;
-}
-
-/* Additional background color overrides for dark mode */
-.dark .bg-white {
-  background-color: hsl(var(--card)) !important;
-}
-
-.dark .bg-slate-50 {
-  background-color: hsl(var(--muted)) !important;
-}
-
-.dark .bg-slate-100 {
-  background-color: hsl(var(--muted)) !important;
-}
-
-.dark .bg-slate-200 {
-  background-color: hsl(var(--border)) !important;
-}
-
-.dark .bg-slate-300 {
-  background-color: hsl(var(--border)) !important;
-}
-
-.dark .bg-slate-400 {
-  background-color: hsl(var(--border)) !important;
-}
-
-.dark .bg-slate-500 {
-  background-color: hsl(var(--border)) !important;
-}
-
-.dark .bg-slate-600 {
-  background-color: hsl(var(--muted)) !important;
-}
-
-.dark .bg-slate-700 {
-  background-color: hsl(var(--muted)) !important;
-}
-
-.dark .bg-slate-800 {
-  background-color: hsl(var(--card)) !important;
-}
-
-.dark .bg-slate-900 {
-  background-color: hsl(var(--background)) !important;
-}
-
-/* Additional text color overrides for dark mode */
-.dark .text-slate-300 {
-  color: hsl(var(--muted-foreground)) !important;
-}
-
-.dark .text-slate-400 {
-  color: hsl(var(--muted-foreground)) !important;
-}
-
-.dark .text-slate-500 {
-  color: hsl(var(--muted-foreground)) !important;
-}
-
-.dark .text-slate-600 {
-  color: hsl(var(--muted-foreground)) !important;
-}
-
-.dark .text-slate-700 {
-  color: hsl(var(--foreground)) !important;
-}
-
-.dark .text-slate-800 {
-  color: hsl(var(--foreground)) !important;
-}
-
-.dark .text-slate-900 {
-  color: hsl(var(--foreground)) !important;
-}
-
-/* Additional border color overrides for dark mode */
-.dark .border-slate-200 {
-  border-color: hsl(var(--border)) !important;
-}
-
-.dark .border-slate-300 {
-  border-color: hsl(var(--border)) !important;
-}
-
-.dark .border-slate-400 {
-  border-color: hsl(var(--border)) !important;
-}
-
-.dark .border-slate-500 {
-  border-color: hsl(var(--border)) !important;
-}
-
-.dark .border-slate-600 {
-  border-color: hsl(var(--border)) !important;
-}
-
-.dark .border-slate-700 {
-  border-color: hsl(var(--border)) !important;
-}
-
-.dark .border-slate-800 {
-  border-color: hsl(var(--card)) !important;
-}
-
-.dark .border-slate-900 {
-  border-color: hsl(var(--background)) !important;
-}
-
-/* ===== PRIMARY UTILITY CLASSES ===== */
-/* Primary color utilities using CSS custom properties */
-.bg-primary {
-  background-color: hsl(var(--primary)) !important;
-}
-
-.bg-primary\/10 {
-  background-color: hsl(var(--primary) / 0.1) !important;
-}
-
-.text-primary {
-  color: hsl(var(--primary)) !important;
-}
-
-.border-primary {
-  border-color: hsl(var(--primary)) !important;
-}
-
-/* ===== SUCCESS UTILITY CLASSES ===== */
-/* Success color utilities using CSS custom properties */
-.bg-success {
-  background-color: hsl(var(--success)) !important;
-}
-
-.text-success {
-  color: hsl(var(--success)) !important;
-}
-
-.border-success {
-  border-color: hsl(var(--success)) !important;
-}
-
-/* ===== WARNING UTILITY CLASSES ===== */
-/* Warning color utilities using CSS custom properties */
-.bg-warning {
-  background-color: hsl(var(--warning)) !important;
-}
-
-.bg-warning\/20 {
-  background-color: hsl(var(--warning) / 0.2) !important;
-}
-
-.text-warning {
-  color: hsl(var(--warning)) !important;
-}
-
-.border-warning {
-  border-color: hsl(var(--warning)) !important;
-}
-
-/* ===== INFO UTILITY CLASSES ===== */
-/* Info color utilities using CSS custom properties */
-.bg-info {
-  background-color: hsl(var(--info)) !important;
-}
-
-.bg-info\/10 {
-  background-color: hsl(var(--info) / 0.1) !important;
-}
-
-.bg-info\/30 {
-  background-color: hsl(var(--info) / 0.3) !important;
-}
-
-.text-info {
-  color: hsl(var(--info)) !important;
-}
-
-.border-info {
-  border-color: hsl(var(--info)) !important;
-}
-
-.border-info\/30 {
-  border-color: hsl(var(--info) / 0.3) !important;
-}
-
-/* ===== DESTRUCTIVE UTILITY CLASSES ===== */
-/* Destructive color utilities using CSS custom properties */
-.bg-destructive {
-  background-color: hsl(var(--destructive)) !important;
-}
-
-.text-destructive {
-  color: hsl(var(--destructive)) !important;
-}
-
-.border-destructive {
-  border-color: hsl(var(--destructive)) !important;
-}
-
-/* ===== VS CODE DARK THEME EVENT COLORS ===== */
-
-/* Orange color variants (used in tool events) - VS Code orange #ce9178 */
-.dark .bg-orange-50 {
-  background-color: hsl(20 30% 18%) !important;     /* Dark orange background */
-}
-
-.dark .bg-orange-100 {
-  background-color: hsl(20 30% 20%) !important;
-}
-
-.dark .bg-orange-200 {
-  background-color: hsl(20 30% 22%) !important;
-}
-
-.dark .bg-orange-300 {
-  background-color: hsl(20 30% 25%) !important;
-}
-
-.dark .bg-orange-400 {
-  background-color: hsl(20 30% 28%) !important;
-}
-
-.dark .bg-orange-500 {
-  background-color: hsl(20 30% 32%) !important;
-}
-
-.dark .bg-orange-600 {
-  background-color: hsl(20 30% 36%) !important;
-}
-
-.dark .bg-orange-700 {
-  background-color: hsl(20 30% 40%) !important;     /* VS Code orange #ce9178 */
-}
-
-.dark .bg-orange-800 {
-  background-color: hsl(20 30% 45%) !important;
-}
-
-.dark .bg-orange-900 {
-  background-color: hsl(20 30% 50%) !important;
-}
-
-.dark .text-orange-100 {
-  color: hsl(20 60% 90%) !important;                /* Light orange text */
-}
-
-.dark .text-orange-200 {
-  color: hsl(20 60% 85%) !important;
-}
-
-.dark .text-orange-300 {
-  color: hsl(20 60% 80%) !important;
-}
-
-.dark .text-orange-400 {
-  color: hsl(20 60% 75%) !important;
-}
-
-.dark .text-orange-500 {
-  color: hsl(20 60% 70%) !important;
-}
-
-.dark .text-orange-600 {
-  color: hsl(20 60% 65%) !important;
-}
-
-.dark .text-orange-700 {
-  color: hsl(20 60% 60%) !important;                /* VS Code orange #ce9178 */
-}
-
-.dark .text-orange-800 {
-  color: hsl(20 60% 55%) !important;
-}
-
-.dark .text-orange-900 {
-  color: hsl(20 60% 50%) !important;
-}
-
-/* Amber color variants (used in tool call events) - amber hue ~40 */
-.dark .bg-amber-50 {
-  background-color: hsl(40 30% 15%) !important;
-}
-
-.dark .bg-amber-100 {
-  background-color: hsl(40 30% 18%) !important;
-}
-
-.dark .bg-amber-200 {
-  background-color: hsl(40 30% 22%) !important;
-}
-
-.dark .bg-amber-300 {
-  background-color: hsl(40 30% 26%) !important;
-}
-
-.dark .bg-amber-400 {
-  background-color: hsl(40 30% 30%) !important;
-}
-
-.dark .bg-amber-500 {
-  background-color: hsl(40 30% 34%) !important;
-}
-
-.dark .bg-amber-600 {
-  background-color: hsl(40 30% 38%) !important;
-}
-
-.dark .bg-amber-700 {
-  background-color: hsl(40 30% 42%) !important;
-}
-
-.dark .bg-amber-800 {
-  background-color: hsl(40 30% 46%) !important;
-}
-
-.dark .bg-amber-900 {
-  background-color: hsl(40 30% 50%) !important;
-}
-
-.dark .text-amber-100 {
-  color: hsl(40 70% 90%) !important;
-}
-
-.dark .text-amber-200 {
-  color: hsl(40 70% 85%) !important;
-}
-
-.dark .text-amber-300 {
-  color: hsl(40 70% 80%) !important;
-}
-
-.dark .text-amber-400 {
-  color: hsl(40 70% 75%) !important;
-}
-
-.dark .text-amber-500 {
-  color: hsl(40 70% 70%) !important;
-}
-
-.dark .text-amber-600 {
-  color: hsl(40 70% 65%) !important;
-}
-
-.dark .text-amber-700 {
-  color: hsl(40 70% 60%) !important;
-}
-
-.dark .text-amber-800 {
-  color: hsl(40 70% 55%) !important;
-}
-
-.dark .text-amber-900 {
-  color: hsl(40 70% 50%) !important;
-}
-
-.dark .border-amber-200 {
-  border-color: hsl(40 30% 30%) !important;
-}
-
-.dark .border-amber-300 {
-  border-color: hsl(40 30% 35%) !important;
-}
-
-.dark .border-amber-400 {
-  border-color: hsl(40 40% 40%) !important;
-}
-
-.dark .border-amber-500 {
-  border-color: hsl(40 50% 45%) !important;
-}
-
-.dark .border-amber-700 {
-  border-color: hsl(40 50% 50%) !important;
-}
-
-.dark .border-amber-800 {
-  border-color: hsl(40 50% 45%) !important;
-}
-
-.dark .border-orange-200 {
-  border-color: hsl(20 30% 30%) !important;
-}
-
-.dark .border-orange-300 {
-  border-color: hsl(20 30% 35%) !important;
-}
-
-.dark .border-orange-400 {
-  border-color: hsl(20 40% 40%) !important;
-}
-
-.dark .border-orange-500 {
-  border-color: hsl(20 50% 45%) !important;
-}
-
-.dark .border-orange-700 {
-  border-color: hsl(20 50% 50%) !important;
-}
-
-.dark .border-orange-800 {
-  border-color: hsl(20 50% 45%) !important;
-}
-
-/* Green color variants (used in success events) - VS Code green #4ec9b0 */
-.dark .bg-green-50 {
-  background-color: hsl(180 30% 18%) !important;    /* Dark green background */
-}
-
-.dark .bg-green-100 {
-  background-color: hsl(180 30% 20%) !important;
-}
-
-.dark .bg-green-200 {
-  background-color: hsl(180 30% 22%) !important;
-}
-
-.dark .bg-green-300 {
-  background-color: hsl(180 30% 25%) !important;
-}
-
-.dark .bg-green-400 {
-  background-color: hsl(180 30% 28%) !important;
-}
-
-.dark .bg-green-500 {
-  background-color: hsl(180 30% 32%) !important;
-}
-
-.dark .bg-green-600 {
-  background-color: hsl(180 30% 36%) !important;
-}
-
-.dark .bg-green-700 {
-  background-color: hsl(180 30% 40%) !important;    /* VS Code green #4ec9b0 */
-}
-
-.dark .bg-green-800 {
-  background-color: hsl(180 30% 45%) !important;
-}
-
-.dark .bg-green-900 {
-  background-color: hsl(180 30% 50%) !important;
-}
-
-.dark .text-green-100 {
-  color: hsl(180 60% 90%) !important;               /* Light green text */
-}
-
-.dark .text-green-200 {
-  color: hsl(180 60% 85%) !important;
-}
-
-.dark .text-green-300 {
-  color: hsl(180 60% 80%) !important;
-}
-
-.dark .text-green-400 {
-  color: hsl(180 60% 75%) !important;
-}
-
-.dark .text-green-500 {
-  color: hsl(180 60% 70%) !important;
-}
-
-.dark .text-green-600 {
-  color: hsl(180 60% 65%) !important;
-}
-
-.dark .text-green-700 {
-  color: hsl(180 60% 60%) !important;               /* VS Code green #4ec9b0 */
-}
-
-.dark .text-green-800 {
-  color: hsl(180 60% 55%) !important;
-}
-
-.dark .text-green-900 {
-  color: hsl(180 60% 50%) !important;
-}
-
-/* Red color variants (used in error events) - VS Code red #f44747 */
-.dark .bg-red-50 {
-  background-color: hsl(0 40% 18%) !important;      /* Dark red background */
-}
-
-.dark .bg-red-100 {
-  background-color: hsl(0 40% 20%) !important;
-}
-
-.dark .bg-red-200 {
-  background-color: hsl(0 40% 22%) !important;
-}
-
-.dark .bg-red-300 {
-  background-color: hsl(0 40% 25%) !important;
-}
-
-.dark .bg-red-400 {
-  background-color: hsl(0 40% 28%) !important;
-}
-
-.dark .bg-red-500 {
-  background-color: hsl(0 40% 32%) !important;
-}
-
-.dark .bg-red-600 {
-  background-color: hsl(0 40% 36%) !important;
-}
-
-.dark .bg-red-700 {
-  background-color: hsl(0 40% 40%) !important;      /* VS Code red #f44747 */
-}
-
-.dark .bg-red-800 {
-  background-color: hsl(0 40% 45%) !important;
-}
-
-.dark .bg-red-900 {
-  background-color: hsl(0 40% 50%) !important;
-}
-
-.dark .text-red-100 {
-  color: hsl(0 60% 90%) !important;                 /* Light red text */
-}
-
-.dark .text-red-200 {
-  color: hsl(0 60% 85%) !important;
-}
-
-.dark .text-red-300 {
-  color: hsl(0 60% 80%) !important;
-}
-
-.dark .text-red-400 {
-  color: hsl(0 60% 75%) !important;
-}
-
-.dark .text-red-500 {
-  color: hsl(0 60% 70%) !important;
-}
-
-.dark .text-red-600 {
-  color: hsl(0 60% 65%) !important;
-}
-
-.dark .text-red-700 {
-  color: hsl(0 60% 60%) !important;                 /* VS Code red #f44747 */
-}
-
-.dark .text-red-800 {
-  color: hsl(0 60% 55%) !important;
-}
-
-.dark .text-red-900 {
-  color: hsl(0 60% 50%) !important;
-}
-
-/* Blue color variants (used in tool events and user messages) - VS Code blue #007acc */
-.dark .bg-blue-50 {
-  background-color: hsl(200 40% 18%) !important;    /* Dark blue background */
-}
-
-.dark .bg-blue-100 {
-  background-color: hsl(200 40% 20%) !important;
-}
-
-.dark .bg-blue-200 {
-  background-color: hsl(200 40% 22%) !important;
-}
-
-.dark .bg-blue-300 {
-  background-color: hsl(200 40% 25%) !important;
-}
-
-.dark .bg-blue-400 {
-  background-color: hsl(200 40% 28%) !important;
-}
-
-.dark .bg-blue-500 {
-  background-color: hsl(200 40% 32%) !important;
-}
-
-.dark .bg-blue-600 {
-  background-color: hsl(200 40% 36%) !important;
-}
-
-.dark .bg-blue-700 {
-  background-color: hsl(200 40% 40%) !important;    /* VS Code blue #007acc */
-}
-
-.dark .bg-blue-800 {
-  background-color: hsl(200 40% 45%) !important;
-}
-
-.dark .bg-blue-900 {
-  background-color: hsl(200 40% 50%) !important;
-}
-
-.dark .text-blue-100 {
-  color: hsl(200 60% 90%) !important;               /* Light blue text */
-}
-
-.dark .text-blue-200 {
-  color: hsl(200 60% 85%) !important;
-}
-
-.dark .text-blue-300 {
-  color: hsl(200 60% 80%) !important;
-}
-
-.dark .text-blue-400 {
-  color: hsl(200 60% 75%) !important;
-}
-
-.dark .text-blue-500 {
-  color: hsl(200 60% 70%) !important;
-}
-
-.dark .text-blue-600 {
-  color: hsl(200 60% 65%) !important;
-}
-
-.dark .text-blue-700 {
-  color: hsl(200 60% 60%) !important;               /* VS Code blue #007acc */
-}
-
-.dark .text-blue-800 {
-  color: hsl(200 60% 55%) !important;
-}
-
-.dark .text-blue-900 {
-  color: hsl(200 60% 50%) !important;
-}
-
-.dark .border-blue-200 {
-  border-color: hsl(200 40% 25%) !important;
-}
-
-.dark .border-blue-300 {
-  border-color: hsl(200 40% 30%) !important;
-}
-
-.dark .border-blue-400 {
-  border-color: hsl(200 40% 35%) !important;
-}
-
-.dark .border-blue-500 {
-  border-color: hsl(200 40% 40%) !important;
-}
-
-/* Yellow color variants (used in warning events) */
-.dark .bg-yellow-50 {
-  background-color: hsl(45 25% 15%) !important;
-}
-
-.dark .bg-yellow-100 {
-  background-color: hsl(45 25% 18%) !important;
-}
-
-.dark .bg-yellow-200 {
-  background-color: hsl(45 25% 22%) !important;
-}
-
-.dark .bg-yellow-300 {
-  background-color: hsl(45 25% 26%) !important;
-}
-
-.dark .bg-yellow-400 {
-  background-color: hsl(45 25% 30%) !important;
-}
-
-.dark .bg-yellow-500 {
-  background-color: hsl(45 25% 35%) !important;
-}
-
-.dark .bg-yellow-600 {
-  background-color: hsl(45 25% 40%) !important;
-}
-
-.dark .bg-yellow-700 {
-  background-color: hsl(45 25% 45%) !important;
-}
-
-.dark .bg-yellow-800 {
-  background-color: hsl(45 25% 50%) !important;
-}
-
-.dark .bg-yellow-900 {
-  background-color: hsl(45 25% 55%) !important;
-}
-
-.dark .text-yellow-100 {
-  color: hsl(45 25% 95%) !important;
-}
-
-.dark .text-yellow-200 {
-  color: hsl(45 25% 90%) !important;
-}
-
-.dark .text-yellow-300 {
-  color: hsl(45 25% 85%) !important;
-}
-
-.dark .text-yellow-400 {
-  color: hsl(45 25% 80%) !important;
-}
-
-.dark .text-yellow-500 {
-  color: hsl(45 25% 75%) !important;
-}
-
-.dark .text-yellow-600 {
-  color: hsl(45 25% 70%) !important;
-}
-
-.dark .text-yellow-700 {
-  color: hsl(45 25% 65%) !important;
-}
-
-.dark .text-yellow-800 {
-  color: hsl(45 25% 60%) !important;
-}
-
-.dark .text-yellow-900 {
-  color: hsl(45 25% 55%) !important;
-}
-
-/* Purple color variants (used in some events) */
-.dark .bg-purple-50 {
-  background-color: hsl(280 25% 15%) !important;
-}
-
-.dark .bg-purple-100 {
-  background-color: hsl(280 25% 18%) !important;
-}
-
-.dark .bg-purple-200 {
-  background-color: hsl(280 25% 22%) !important;
-}
-
-.dark .bg-purple-300 {
-  background-color: hsl(280 25% 26%) !important;
-}
-
-.dark .bg-purple-400 {
-  background-color: hsl(280 25% 30%) !important;
-}
-
-.dark .bg-purple-500 {
-  background-color: hsl(280 25% 35%) !important;
-}
-
-.dark .bg-purple-600 {
-  background-color: hsl(280 25% 40%) !important;
-}
-
-.dark .bg-purple-700 {
-  background-color: hsl(280 25% 45%) !important;
-}
-
-.dark .bg-purple-800 {
-  background-color: hsl(280 25% 50%) !important;
-}
-
-.dark .bg-purple-900 {
-  background-color: hsl(280 25% 55%) !important;
-}
-
-.dark .text-purple-100 {
-  color: hsl(280 25% 95%) !important;
-}
-
-.dark .text-purple-200 {
-  color: hsl(280 25% 90%) !important;
-}
-
-.dark .text-purple-300 {
-  color: hsl(280 25% 85%) !important;
-}
-
-.dark .text-purple-400 {
-  color: hsl(280 25% 80%) !important;
-}
-
-.dark .text-purple-500 {
-  color: hsl(280 25% 75%) !important;
-}
-
-.dark .text-purple-600 {
-  color: hsl(280 25% 70%) !important;
-}
-
-.dark .text-purple-700 {
-  color: hsl(280 25% 65%) !important;
-}
-
-.dark .text-purple-800 {
-  color: hsl(280 25% 60%) !important;
-}
-
-.dark .text-purple-900 {
-  color: hsl(280 25% 55%) !important;
-}
-
-/* Indigo color variants (used in user message events) */
-.dark .bg-indigo-50 {
-  background-color: hsl(240 25% 15%) !important;
-}
-
-.dark .bg-indigo-100 {
-  background-color: hsl(240 25% 18%) !important;
-}
-
-.dark .bg-indigo-200 {
-  background-color: hsl(240 25% 22%) !important;
-}
-
-.dark .bg-indigo-300 {
-  background-color: hsl(240 25% 26%) !important;
-}
-
-.dark .bg-indigo-400 {
-  background-color: hsl(240 25% 30%) !important;
-}
-
-.dark .bg-indigo-500 {
-  background-color: hsl(240 25% 35%) !important;
-}
-
-.dark .bg-indigo-600 {
-  background-color: hsl(240 25% 40%) !important;
-}
-
-.dark .bg-indigo-700 {
-  background-color: hsl(240 25% 45%) !important;
-}
-
-.dark .bg-indigo-800 {
-  background-color: hsl(240 25% 50%) !important;
-}
-
-.dark .bg-indigo-900 {
-  background-color: hsl(240 25% 55%) !important;
-}
-
-.dark .text-indigo-100 {
-  color: hsl(240 25% 95%) !important;
-}
-
-.dark .text-indigo-200 {
-  color: hsl(240 25% 90%) !important;
-}
-
-.dark .text-indigo-300 {
-  color: hsl(240 25% 85%) !important;
-}
-
-.dark .text-indigo-400 {
-  color: hsl(240 25% 80%) !important;
-}
-
-.dark .text-indigo-500 {
-  color: hsl(240 25% 75%) !important;
-}
-
-.dark .text-indigo-600 {
-  color: hsl(240 25% 70%) !important;
-}
-
-.dark .text-indigo-700 {
-  color: hsl(240 25% 65%) !important;
-}
-
-.dark .text-indigo-800 {
-  color: hsl(240 25% 60%) !important;
-}
-
-.dark .text-indigo-900 {
-  color: hsl(240 25% 55%) !important;
-}
-
-.dark .border-indigo-200 {
-  border-color: hsl(240 25% 25%) !important;
-}
-
-.dark .border-indigo-300 {
-  border-color: hsl(240 25% 30%) !important;
-}
-
-.dark .border-indigo-400 {
-  border-color: hsl(240 25% 35%) !important;
-}
-
-.dark .border-indigo-500 {
-  border-color: hsl(240 25% 40%) !important;
-}
-
-/* Hover states for dark mode */
-.dark .hover\:bg-gray-100:hover {
-  background-color: hsl(215 28% 20%) !important;
-}
-
-.dark .hover\:bg-gray-200:hover {
-  background-color: hsl(215 28% 25%) !important;
-}
-
-.dark .hover\:bg-gray-300:hover {
-  background-color: hsl(215 28% 30%) !important;
-}
-
-.dark .hover\:bg-orange-50:hover {
-  background-color: hsl(20 25% 20%) !important;
-}
-
-.dark .hover\:bg-orange-100:hover {
-  background-color: hsl(20 25% 25%) !important;
-}
-
-.dark .hover\:bg-green-50:hover {
-  background-color: hsl(120 25% 20%) !important;
-}
-
-.dark .hover\:bg-green-100:hover {
-  background-color: hsl(120 25% 25%) !important;
-}
-
-.dark .hover\:bg-red-50:hover {
-  background-color: hsl(0 25% 20%) !important;
-}
-
-.dark .hover\:bg-red-100:hover {
-  background-color: hsl(0 25% 25%) !important;
-}
-
-.dark .hover\:bg-blue-50:hover {
-  background-color: hsl(200 25% 20%) !important;
-}
-
-.dark .hover\:bg-blue-100:hover {
-  background-color: hsl(200 25% 25%) !important;
-}
-
-.dark .hover\:bg-yellow-50:hover {
-  background-color: hsl(45 25% 20%) !important;
-}
-
-.dark .hover\:bg-yellow-100:hover {
-  background-color: hsl(45 25% 25%) !important;
-}
-
-.dark .hover\:bg-purple-50:hover {
-  background-color: hsl(280 25% 20%) !important;
-}
-
-.dark .hover\:bg-purple-100:hover {
-  background-color: hsl(280 25% 25%) !important;
-}
-
-.dark .hover\:bg-indigo-50:hover {
-  background-color: hsl(240 25% 20%) !important;
-}
-
-.dark .hover\:bg-indigo-100:hover {
-  background-color: hsl(240 25% 25%) !important;
-}
+/* ===== LEGACY TAILWIND PALETTE REMAPS (NO !important, #9144) ===== */
+/* Placed after @tailwind utilities so legacy gray/slate/event classes follow theme tokens
+   without !important, letting custom Appearance themes (adoptedStyleSheets) override cleanly. */
+:is(.bg-gray-50, .bg-gray-100, .bg-slate-50, .bg-slate-100) { background-color: hsl(var(--muted)); }
+:is(.bg-gray-200, .bg-gray-300, .bg-slate-200, .bg-slate-300) { background-color: hsl(var(--border)); }
+:is(.bg-gray-400, .bg-gray-500, .bg-gray-600, .bg-gray-700, .bg-slate-400, .bg-slate-500, .bg-slate-600, .bg-slate-700) { background-color: hsl(var(--muted-foreground)); }
+:is(.bg-gray-800, .bg-slate-800) { background-color: hsl(var(--card)); }
+:is(.bg-gray-900, .bg-white, .bg-slate-900) { background-color: hsl(var(--background)); }
+:is(.text-gray-100, .text-gray-200, .text-gray-700, .text-gray-800, .text-gray-900, .text-slate-50, .text-slate-100, .text-slate-200, .text-slate-700, .text-slate-800, .text-slate-900) { color: hsl(var(--foreground)); }
+:is(.text-gray-300, .text-gray-400, .text-gray-500, .text-gray-600, .text-slate-300, .text-slate-400, .text-slate-500, .text-slate-600) { color: hsl(var(--muted-foreground)); }
+:is(.border-gray-100, .border-slate-50, .border-slate-100) { border-color: hsl(var(--muted)); }
+:is(.border-gray-200, .border-gray-300, .border-slate-200, .border-slate-300) { border-color: hsl(var(--border)); }
+:is(.border-gray-400, .border-gray-500, .border-gray-600, .border-gray-700, .border-slate-400, .border-slate-500, .border-slate-600, .border-slate-700) { border-color: hsl(var(--muted-foreground)); }
+:is(.border-gray-800, .border-slate-800) { border-color: hsl(var(--card)); }
+:is(.border-gray-900, .border-slate-900) { border-color: hsl(var(--background)); }
+.bg-orange-50 { background-color: hsl(20 30% 95%); }
+.bg-orange-100 { background-color: hsl(20 30% 90%); }
+.bg-orange-200 { background-color: hsl(20 30% 85%); }
+.bg-orange-300 { background-color: hsl(20 30% 80%); }
+.bg-orange-400 { background-color: hsl(20 30% 75%); }
+.bg-orange-500 { background-color: hsl(20 30% 70%); }
+.bg-orange-600 { background-color: hsl(20 30% 65%); }
+.bg-orange-700 { background-color: hsl(20 30% 60%); }
+.bg-orange-800 { background-color: hsl(20 30% 55%); }
+.bg-orange-900 { background-color: hsl(20 30% 50%); }
+.text-orange-100 { color: hsl(20 60% 95%); }
+.text-orange-200 { color: hsl(20 60% 90%); }
+.text-orange-300 { color: hsl(20 60% 85%); }
+.text-orange-400 { color: hsl(20 60% 80%); }
+.text-orange-500 { color: hsl(20 60% 75%); }
+.text-orange-600 { color: hsl(20 60% 70%); }
+.text-orange-700 { color: hsl(20 60% 60%); }
+.text-orange-800 { color: hsl(20 60% 55%); }
+.text-orange-900 { color: hsl(20 60% 50%); }
+.bg-green-50 { background-color: hsl(180 30% 95%); }
+.bg-green-100 { background-color: hsl(180 30% 90%); }
+.bg-green-200 { background-color: hsl(180 30% 85%); }
+.bg-green-300 { background-color: hsl(180 30% 80%); }
+.bg-green-400 { background-color: hsl(180 30% 75%); }
+.bg-green-500 { background-color: hsl(180 30% 70%); }
+.bg-green-600 { background-color: hsl(180 30% 65%); }
+.bg-green-700 { background-color: hsl(180 30% 60%); }
+.bg-green-800 { background-color: hsl(180 30% 55%); }
+.bg-green-900 { background-color: hsl(180 30% 50%); }
+.text-green-100 { color: hsl(180 60% 95%); }
+.text-green-200 { color: hsl(180 60% 90%); }
+.text-green-300 { color: hsl(180 60% 85%); }
+.text-green-400 { color: hsl(180 60% 80%); }
+.text-green-500 { color: hsl(180 60% 75%); }
+.text-green-600 { color: hsl(180 60% 70%); }
+.text-green-700 { color: hsl(180 60% 60%); }
+.text-green-800 { color: hsl(180 60% 55%); }
+.text-green-900 { color: hsl(180 60% 50%); }
+.bg-red-50 { background-color: hsl(0 30% 95%); }
+.bg-red-100 { background-color: hsl(0 30% 90%); }
+.bg-red-200 { background-color: hsl(0 30% 85%); }
+.bg-red-300 { background-color: hsl(0 30% 80%); }
+.bg-red-400 { background-color: hsl(0 30% 75%); }
+.bg-red-500 { background-color: hsl(0 30% 70%); }
+.bg-red-600 { background-color: hsl(0 30% 65%); }
+.bg-red-700 { background-color: hsl(0 30% 60%); }
+.bg-red-800 { background-color: hsl(0 30% 55%); }
+.bg-red-900 { background-color: hsl(0 30% 50%); }
+.text-red-100 { color: hsl(0 60% 95%); }
+.text-red-200 { color: hsl(0 60% 90%); }
+.text-red-300 { color: hsl(0 60% 85%); }
+.text-red-400 { color: hsl(0 60% 80%); }
+.text-red-500 { color: hsl(0 60% 75%); }
+.text-red-600 { color: hsl(0 60% 70%); }
+.text-red-700 { color: hsl(0 60% 60%); }
+.text-red-800 { color: hsl(0 60% 55%); }
+.text-red-900 { color: hsl(0 60% 50%); }
+.bg-blue-50 { background-color: hsl(200 40% 95%); }
+.bg-blue-100 { background-color: hsl(200 40% 90%); }
+.bg-blue-200 { background-color: hsl(200 40% 85%); }
+.bg-blue-300 { background-color: hsl(200 40% 80%); }
+.bg-blue-400 { background-color: hsl(200 40% 75%); }
+.bg-blue-500 { background-color: hsl(200 40% 70%); }
+.bg-blue-600 { background-color: hsl(200 40% 65%); }
+.bg-blue-700 { background-color: hsl(200 40% 60%); }
+.bg-blue-800 { background-color: hsl(200 40% 55%); }
+.bg-blue-900 { background-color: hsl(200 40% 50%); }
+.text-blue-100 { color: hsl(200 60% 95%); }
+.text-blue-200 { color: hsl(200 60% 90%); }
+.text-blue-300 { color: hsl(200 60% 85%); }
+.text-blue-400 { color: hsl(200 60% 80%); }
+.text-blue-500 { color: hsl(200 60% 75%); }
+.text-blue-600 { color: hsl(200 60% 70%); }
+.text-blue-700 { color: hsl(200 60% 60%); }
+.text-blue-800 { color: hsl(200 60% 55%); }
+.text-blue-900 { color: hsl(200 60% 50%); }
+.border-blue-200 { border-color: hsl(200 40% 85%); }
+.border-blue-300 { border-color: hsl(200 40% 80%); }
+.border-blue-400 { border-color: hsl(200 40% 75%); }
+.border-blue-500 { border-color: hsl(200 40% 70%); }
+.bg-yellow-50 { background-color: hsl(45 25% 95%); }
+.bg-yellow-100 { background-color: hsl(45 25% 90%); }
+.bg-yellow-200 { background-color: hsl(45 25% 85%); }
+.bg-yellow-300 { background-color: hsl(45 25% 80%); }
+.bg-yellow-400 { background-color: hsl(45 25% 75%); }
+.bg-yellow-500 { background-color: hsl(45 25% 70%); }
+.bg-yellow-600 { background-color: hsl(45 25% 65%); }
+.bg-yellow-700 { background-color: hsl(45 25% 60%); }
+.bg-yellow-800 { background-color: hsl(45 25% 55%); }
+.bg-yellow-900 { background-color: hsl(45 25% 50%); }
+.text-yellow-100 { color: hsl(45 25% 95%); }
+.text-yellow-200 { color: hsl(45 25% 90%); }
+.text-yellow-300 { color: hsl(45 25% 85%); }
+.text-yellow-400 { color: hsl(45 25% 80%); }
+.text-yellow-500 { color: hsl(45 25% 75%); }
+.text-yellow-600 { color: hsl(45 25% 70%); }
+.text-yellow-700 { color: hsl(45 25% 65%); }
+.text-yellow-800 { color: hsl(45 25% 60%); }
+.text-yellow-900 { color: hsl(45 25% 55%); }
+.bg-purple-50 { background-color: hsl(280 25% 95%); }
+.bg-purple-100 { background-color: hsl(280 25% 90%); }
+.bg-purple-200 { background-color: hsl(280 25% 85%); }
+.bg-purple-300 { background-color: hsl(280 25% 80%); }
+.bg-purple-400 { background-color: hsl(280 25% 75%); }
+.bg-purple-500 { background-color: hsl(280 25% 70%); }
+.bg-purple-600 { background-color: hsl(280 25% 65%); }
+.bg-purple-700 { background-color: hsl(280 25% 60%); }
+.bg-purple-800 { background-color: hsl(280 25% 55%); }
+.bg-purple-900 { background-color: hsl(280 25% 50%); }
+.text-purple-100 { color: hsl(280 25% 95%); }
+.text-purple-200 { color: hsl(280 25% 90%); }
+.text-purple-300 { color: hsl(280 25% 85%); }
+.text-purple-400 { color: hsl(280 25% 80%); }
+.text-purple-500 { color: hsl(280 25% 75%); }
+.text-purple-600 { color: hsl(280 25% 70%); }
+.text-purple-700 { color: hsl(280 25% 65%); }
+.text-purple-800 { color: hsl(280 25% 60%); }
+.text-purple-900 { color: hsl(280 25% 55%); }
+.bg-indigo-50 { background-color: hsl(240 25% 95%); }
+.bg-indigo-100 { background-color: hsl(240 25% 90%); }
+.bg-indigo-200 { background-color: hsl(240 25% 85%); }
+.bg-indigo-300 { background-color: hsl(240 25% 80%); }
+.bg-indigo-400 { background-color: hsl(240 25% 75%); }
+.bg-indigo-500 { background-color: hsl(240 25% 70%); }
+.bg-indigo-600 { background-color: hsl(240 25% 65%); }
+.bg-indigo-700 { background-color: hsl(240 25% 60%); }
+.bg-indigo-800 { background-color: hsl(240 25% 55%); }
+.bg-indigo-900 { background-color: hsl(240 25% 50%); }
+.text-indigo-100 { color: hsl(240 25% 95%); }
+.text-indigo-200 { color: hsl(240 25% 90%); }
+.text-indigo-300 { color: hsl(240 25% 85%); }
+.text-indigo-400 { color: hsl(240 25% 80%); }
+.text-indigo-500 { color: hsl(240 25% 75%); }
+.text-indigo-600 { color: hsl(240 25% 70%); }
+.text-indigo-700 { color: hsl(240 25% 65%); }
+.text-indigo-800 { color: hsl(240 25% 60%); }
+.text-indigo-900 { color: hsl(240 25% 55%); }
+.border-indigo-200 { border-color: hsl(240 25% 85%); }
+.border-indigo-300 { border-color: hsl(240 25% 80%); }
+.border-indigo-400 { border-color: hsl(240 25% 75%); }
+.border-indigo-500 { border-color: hsl(240 25% 70%); }
+.hover\:bg-gray-100:hover { background-color: hsl(0 0% 92%); }
+.hover\:bg-gray-200:hover { background-color: hsl(0 0% 88%); }
+.hover\:bg-gray-300:hover { background-color: hsl(0 0% 82%); }
+.hover\:bg-orange-50:hover { background-color: hsl(20 25% 92%); }
+.hover\:bg-orange-100:hover { background-color: hsl(20 25% 88%); }
+.hover\:bg-green-50:hover { background-color: hsl(120 25% 92%); }
+.hover\:bg-green-100:hover { background-color: hsl(120 25% 88%); }
+.hover\:bg-red-50:hover { background-color: hsl(0 25% 92%); }
+.hover\:bg-red-100:hover { background-color: hsl(0 25% 88%); }
+.hover\:bg-blue-50:hover { background-color: hsl(200 25% 92%); }
+.hover\:bg-blue-100:hover { background-color: hsl(200 25% 88%); }
+.hover\:bg-yellow-50:hover { background-color: hsl(45 25% 92%); }
+.hover\:bg-yellow-100:hover { background-color: hsl(45 25% 88%); }
+.hover\:bg-purple-50:hover { background-color: hsl(280 25% 92%); }
+.hover\:bg-purple-100:hover { background-color: hsl(280 25% 88%); }
+.hover\:bg-indigo-50:hover { background-color: hsl(240 25% 92%); }
+.hover\:bg-indigo-100:hover { background-color: hsl(240 25% 88%); }
+
+/* Dark mode legacy palette remaps (scoped out of .force-light, zero !important, #9144) */
+.dark :is(.bg-gray-50, .bg-gray-100, .bg-gray-600, .bg-gray-700, .bg-slate-50, .bg-slate-100, .bg-slate-600, .bg-slate-700):not(:where(.force-light, .force-light *)) { background-color: hsl(var(--muted)); }
+.dark :is(.bg-gray-200, .bg-gray-300, .bg-gray-400, .bg-gray-500, .bg-slate-200, .bg-slate-300, .bg-slate-400, .bg-slate-500):not(:where(.force-light, .force-light *)) { background-color: hsl(var(--border)); }
+.dark :is(.bg-gray-800, .bg-white, .bg-slate-800):not(:where(.force-light, .force-light *)) { background-color: hsl(var(--card)); }
+.dark :is(.bg-gray-900, .bg-slate-900):not(:where(.force-light, .force-light *)) { background-color: hsl(var(--background)); }
+.dark :is(.text-gray-100, .text-gray-200, .text-gray-700, .text-gray-800, .text-gray-900, .text-white, .text-black, .text-slate-100, .text-slate-200, .text-slate-700, .text-slate-800, .text-slate-900):not(:where(.force-light, .force-light *)) { color: hsl(var(--foreground)); }
+.dark :is(.text-gray-300, .text-gray-400, .text-gray-500, .text-gray-600, .text-slate-300, .text-slate-400, .text-slate-500, .text-slate-600):not(:where(.force-light, .force-light *)) { color: hsl(var(--muted-foreground)); }
+.dark .border-gray-100:not(:where(.force-light, .force-light *)) { border-color: hsl(var(--muted)); }
+.dark :is(.border-gray-200, .border-gray-300, .border-gray-400, .border-gray-500, .border-gray-600, .border-gray-700, .border-slate-200, .border-slate-300, .border-slate-400, .border-slate-500, .border-slate-600, .border-slate-700):not(:where(.force-light, .force-light *)) { border-color: hsl(var(--border)); }
+.dark :is(.border-gray-800, .border-slate-800):not(:where(.force-light, .force-light *)) { border-color: hsl(var(--card)); }
+.dark :is(.border-gray-900, .border-slate-900):not(:where(.force-light, .force-light *)) { border-color: hsl(var(--background)); }
+.dark .bg-orange-50:not(:where(.force-light, .force-light *)) { background-color: hsl(20 30% 18%); }
+.dark .bg-orange-100:not(:where(.force-light, .force-light *)) { background-color: hsl(20 30% 20%); }
+.dark .bg-orange-200:not(:where(.force-light, .force-light *)) { background-color: hsl(20 30% 22%); }
+.dark .bg-orange-300:not(:where(.force-light, .force-light *)) { background-color: hsl(20 30% 25%); }
+.dark .bg-orange-400:not(:where(.force-light, .force-light *)) { background-color: hsl(20 30% 28%); }
+.dark .bg-orange-500:not(:where(.force-light, .force-light *)) { background-color: hsl(20 30% 32%); }
+.dark .bg-orange-600:not(:where(.force-light, .force-light *)) { background-color: hsl(20 30% 36%); }
+.dark .bg-orange-700:not(:where(.force-light, .force-light *)) { background-color: hsl(20 30% 40%); }
+.dark .bg-orange-800:not(:where(.force-light, .force-light *)) { background-color: hsl(20 30% 45%); }
+.dark .bg-orange-900:not(:where(.force-light, .force-light *)) { background-color: hsl(20 30% 50%); }
+.dark .text-orange-100:not(:where(.force-light, .force-light *)) { color: hsl(20 60% 90%); }
+.dark .text-orange-200:not(:where(.force-light, .force-light *)) { color: hsl(20 60% 85%); }
+.dark .text-orange-300:not(:where(.force-light, .force-light *)) { color: hsl(20 60% 80%); }
+.dark .text-orange-400:not(:where(.force-light, .force-light *)) { color: hsl(20 60% 75%); }
+.dark .text-orange-500:not(:where(.force-light, .force-light *)) { color: hsl(20 60% 70%); }
+.dark .text-orange-600:not(:where(.force-light, .force-light *)) { color: hsl(20 60% 65%); }
+.dark .text-orange-700:not(:where(.force-light, .force-light *)) { color: hsl(20 60% 60%); }
+.dark .text-orange-800:not(:where(.force-light, .force-light *)) { color: hsl(20 60% 55%); }
+.dark .text-orange-900:not(:where(.force-light, .force-light *)) { color: hsl(20 60% 50%); }
+.dark .bg-amber-50:not(:where(.force-light, .force-light *)) { background-color: hsl(40 30% 15%); }
+.dark .bg-amber-100:not(:where(.force-light, .force-light *)) { background-color: hsl(40 30% 18%); }
+.dark .bg-amber-200:not(:where(.force-light, .force-light *)) { background-color: hsl(40 30% 22%); }
+.dark .bg-amber-300:not(:where(.force-light, .force-light *)) { background-color: hsl(40 30% 26%); }
+.dark .bg-amber-400:not(:where(.force-light, .force-light *)) { background-color: hsl(40 30% 30%); }
+.dark .bg-amber-500:not(:where(.force-light, .force-light *)) { background-color: hsl(40 30% 34%); }
+.dark .bg-amber-600:not(:where(.force-light, .force-light *)) { background-color: hsl(40 30% 38%); }
+.dark .bg-amber-700:not(:where(.force-light, .force-light *)) { background-color: hsl(40 30% 42%); }
+.dark .bg-amber-800:not(:where(.force-light, .force-light *)) { background-color: hsl(40 30% 46%); }
+.dark .bg-amber-900:not(:where(.force-light, .force-light *)) { background-color: hsl(40 30% 50%); }
+.dark .text-amber-100:not(:where(.force-light, .force-light *)) { color: hsl(40 70% 90%); }
+.dark .text-amber-200:not(:where(.force-light, .force-light *)) { color: hsl(40 70% 85%); }
+.dark .text-amber-300:not(:where(.force-light, .force-light *)) { color: hsl(40 70% 80%); }
+.dark .text-amber-400:not(:where(.force-light, .force-light *)) { color: hsl(40 70% 75%); }
+.dark .text-amber-500:not(:where(.force-light, .force-light *)) { color: hsl(40 70% 70%); }
+.dark .text-amber-600:not(:where(.force-light, .force-light *)) { color: hsl(40 70% 65%); }
+.dark .text-amber-700:not(:where(.force-light, .force-light *)) { color: hsl(40 70% 60%); }
+.dark .text-amber-800:not(:where(.force-light, .force-light *)) { color: hsl(40 70% 55%); }
+.dark .text-amber-900:not(:where(.force-light, .force-light *)) { color: hsl(40 70% 50%); }
+.dark .border-amber-200:not(:where(.force-light, .force-light *)) { border-color: hsl(40 30% 30%); }
+.dark .border-amber-300:not(:where(.force-light, .force-light *)) { border-color: hsl(40 30% 35%); }
+.dark .border-amber-400:not(:where(.force-light, .force-light *)) { border-color: hsl(40 40% 40%); }
+.dark :is(.border-amber-500, .border-amber-800):not(:where(.force-light, .force-light *)) { border-color: hsl(40 50% 45%); }
+.dark .border-amber-700:not(:where(.force-light, .force-light *)) { border-color: hsl(40 50% 50%); }
+.dark .border-orange-200:not(:where(.force-light, .force-light *)) { border-color: hsl(20 30% 30%); }
+.dark .border-orange-300:not(:where(.force-light, .force-light *)) { border-color: hsl(20 30% 35%); }
+.dark .border-orange-400:not(:where(.force-light, .force-light *)) { border-color: hsl(20 40% 40%); }
+.dark :is(.border-orange-500, .border-orange-800):not(:where(.force-light, .force-light *)) { border-color: hsl(20 50% 45%); }
+.dark .border-orange-700:not(:where(.force-light, .force-light *)) { border-color: hsl(20 50% 50%); }
+.dark .bg-green-50:not(:where(.force-light, .force-light *)) { background-color: hsl(180 30% 18%); }
+.dark .bg-green-100:not(:where(.force-light, .force-light *)) { background-color: hsl(180 30% 20%); }
+.dark .bg-green-200:not(:where(.force-light, .force-light *)) { background-color: hsl(180 30% 22%); }
+.dark .bg-green-300:not(:where(.force-light, .force-light *)) { background-color: hsl(180 30% 25%); }
+.dark .bg-green-400:not(:where(.force-light, .force-light *)) { background-color: hsl(180 30% 28%); }
+.dark .bg-green-500:not(:where(.force-light, .force-light *)) { background-color: hsl(180 30% 32%); }
+.dark .bg-green-600:not(:where(.force-light, .force-light *)) { background-color: hsl(180 30% 36%); }
+.dark .bg-green-700:not(:where(.force-light, .force-light *)) { background-color: hsl(180 30% 40%); }
+.dark .bg-green-800:not(:where(.force-light, .force-light *)) { background-color: hsl(180 30% 45%); }
+.dark .bg-green-900:not(:where(.force-light, .force-light *)) { background-color: hsl(180 30% 50%); }
+.dark .text-green-100:not(:where(.force-light, .force-light *)) { color: hsl(180 60% 90%); }
+.dark .text-green-200:not(:where(.force-light, .force-light *)) { color: hsl(180 60% 85%); }
+.dark .text-green-300:not(:where(.force-light, .force-light *)) { color: hsl(180 60% 80%); }
+.dark .text-green-400:not(:where(.force-light, .force-light *)) { color: hsl(180 60% 75%); }
+.dark .text-green-500:not(:where(.force-light, .force-light *)) { color: hsl(180 60% 70%); }
+.dark .text-green-600:not(:where(.force-light, .force-light *)) { color: hsl(180 60% 65%); }
+.dark .text-green-700:not(:where(.force-light, .force-light *)) { color: hsl(180 60% 60%); }
+.dark .text-green-800:not(:where(.force-light, .force-light *)) { color: hsl(180 60% 55%); }
+.dark .text-green-900:not(:where(.force-light, .force-light *)) { color: hsl(180 60% 50%); }
+.dark .bg-red-50:not(:where(.force-light, .force-light *)) { background-color: hsl(0 40% 18%); }
+.dark .bg-red-100:not(:where(.force-light, .force-light *)) { background-color: hsl(0 40% 20%); }
+.dark .bg-red-200:not(:where(.force-light, .force-light *)) { background-color: hsl(0 40% 22%); }
+.dark .bg-red-300:not(:where(.force-light, .force-light *)) { background-color: hsl(0 40% 25%); }
+.dark .bg-red-400:not(:where(.force-light, .force-light *)) { background-color: hsl(0 40% 28%); }
+.dark .bg-red-500:not(:where(.force-light, .force-light *)) { background-color: hsl(0 40% 32%); }
+.dark .bg-red-600:not(:where(.force-light, .force-light *)) { background-color: hsl(0 40% 36%); }
+.dark .bg-red-700:not(:where(.force-light, .force-light *)) { background-color: hsl(0 40% 40%); }
+.dark .bg-red-800:not(:where(.force-light, .force-light *)) { background-color: hsl(0 40% 45%); }
+.dark .bg-red-900:not(:where(.force-light, .force-light *)) { background-color: hsl(0 40% 50%); }
+.dark .text-red-100:not(:where(.force-light, .force-light *)) { color: hsl(0 60% 90%); }
+.dark .text-red-200:not(:where(.force-light, .force-light *)) { color: hsl(0 60% 85%); }
+.dark .text-red-300:not(:where(.force-light, .force-light *)) { color: hsl(0 60% 80%); }
+.dark .text-red-400:not(:where(.force-light, .force-light *)) { color: hsl(0 60% 75%); }
+.dark .text-red-500:not(:where(.force-light, .force-light *)) { color: hsl(0 60% 70%); }
+.dark .text-red-600:not(:where(.force-light, .force-light *)) { color: hsl(0 60% 65%); }
+.dark .text-red-700:not(:where(.force-light, .force-light *)) { color: hsl(0 60% 60%); }
+.dark .text-red-800:not(:where(.force-light, .force-light *)) { color: hsl(0 60% 55%); }
+.dark .text-red-900:not(:where(.force-light, .force-light *)) { color: hsl(0 60% 50%); }
+.dark .bg-blue-50:not(:where(.force-light, .force-light *)) { background-color: hsl(200 40% 18%); }
+.dark .bg-blue-100:not(:where(.force-light, .force-light *)) { background-color: hsl(200 40% 20%); }
+.dark .bg-blue-200:not(:where(.force-light, .force-light *)) { background-color: hsl(200 40% 22%); }
+.dark .bg-blue-300:not(:where(.force-light, .force-light *)) { background-color: hsl(200 40% 25%); }
+.dark .bg-blue-400:not(:where(.force-light, .force-light *)) { background-color: hsl(200 40% 28%); }
+.dark .bg-blue-500:not(:where(.force-light, .force-light *)) { background-color: hsl(200 40% 32%); }
+.dark .bg-blue-600:not(:where(.force-light, .force-light *)) { background-color: hsl(200 40% 36%); }
+.dark .bg-blue-700:not(:where(.force-light, .force-light *)) { background-color: hsl(200 40% 40%); }
+.dark .bg-blue-800:not(:where(.force-light, .force-light *)) { background-color: hsl(200 40% 45%); }
+.dark .bg-blue-900:not(:where(.force-light, .force-light *)) { background-color: hsl(200 40% 50%); }
+.dark .text-blue-100:not(:where(.force-light, .force-light *)) { color: hsl(200 60% 90%); }
+.dark .text-blue-200:not(:where(.force-light, .force-light *)) { color: hsl(200 60% 85%); }
+.dark .text-blue-300:not(:where(.force-light, .force-light *)) { color: hsl(200 60% 80%); }
+.dark .text-blue-400:not(:where(.force-light, .force-light *)) { color: hsl(200 60% 75%); }
+.dark .text-blue-500:not(:where(.force-light, .force-light *)) { color: hsl(200 60% 70%); }
+.dark .text-blue-600:not(:where(.force-light, .force-light *)) { color: hsl(200 60% 65%); }
+.dark .text-blue-700:not(:where(.force-light, .force-light *)) { color: hsl(200 60% 60%); }
+.dark .text-blue-800:not(:where(.force-light, .force-light *)) { color: hsl(200 60% 55%); }
+.dark .text-blue-900:not(:where(.force-light, .force-light *)) { color: hsl(200 60% 50%); }
+.dark .border-blue-200:not(:where(.force-light, .force-light *)) { border-color: hsl(200 40% 25%); }
+.dark .border-blue-300:not(:where(.force-light, .force-light *)) { border-color: hsl(200 40% 30%); }
+.dark .border-blue-400:not(:where(.force-light, .force-light *)) { border-color: hsl(200 40% 35%); }
+.dark .border-blue-500:not(:where(.force-light, .force-light *)) { border-color: hsl(200 40% 40%); }
+.dark .bg-yellow-50:not(:where(.force-light, .force-light *)) { background-color: hsl(45 25% 15%); }
+.dark .bg-yellow-100:not(:where(.force-light, .force-light *)) { background-color: hsl(45 25% 18%); }
+.dark .bg-yellow-200:not(:where(.force-light, .force-light *)) { background-color: hsl(45 25% 22%); }
+.dark .bg-yellow-300:not(:where(.force-light, .force-light *)) { background-color: hsl(45 25% 26%); }
+.dark .bg-yellow-400:not(:where(.force-light, .force-light *)) { background-color: hsl(45 25% 30%); }
+.dark .bg-yellow-500:not(:where(.force-light, .force-light *)) { background-color: hsl(45 25% 35%); }
+.dark .bg-yellow-600:not(:where(.force-light, .force-light *)) { background-color: hsl(45 25% 40%); }
+.dark .bg-yellow-700:not(:where(.force-light, .force-light *)) { background-color: hsl(45 25% 45%); }
+.dark .bg-yellow-800:not(:where(.force-light, .force-light *)) { background-color: hsl(45 25% 50%); }
+.dark .bg-yellow-900:not(:where(.force-light, .force-light *)) { background-color: hsl(45 25% 55%); }
+.dark .text-yellow-100:not(:where(.force-light, .force-light *)) { color: hsl(45 25% 95%); }
+.dark .text-yellow-200:not(:where(.force-light, .force-light *)) { color: hsl(45 25% 90%); }
+.dark .text-yellow-300:not(:where(.force-light, .force-light *)) { color: hsl(45 25% 85%); }
+.dark .text-yellow-400:not(:where(.force-light, .force-light *)) { color: hsl(45 25% 80%); }
+.dark .text-yellow-500:not(:where(.force-light, .force-light *)) { color: hsl(45 25% 75%); }
+.dark .text-yellow-600:not(:where(.force-light, .force-light *)) { color: hsl(45 25% 70%); }
+.dark .text-yellow-700:not(:where(.force-light, .force-light *)) { color: hsl(45 25% 65%); }
+.dark .text-yellow-800:not(:where(.force-light, .force-light *)) { color: hsl(45 25% 60%); }
+.dark .text-yellow-900:not(:where(.force-light, .force-light *)) { color: hsl(45 25% 55%); }
+.dark .bg-purple-50:not(:where(.force-light, .force-light *)) { background-color: hsl(280 25% 15%); }
+.dark .bg-purple-100:not(:where(.force-light, .force-light *)) { background-color: hsl(280 25% 18%); }
+.dark .bg-purple-200:not(:where(.force-light, .force-light *)) { background-color: hsl(280 25% 22%); }
+.dark .bg-purple-300:not(:where(.force-light, .force-light *)) { background-color: hsl(280 25% 26%); }
+.dark .bg-purple-400:not(:where(.force-light, .force-light *)) { background-color: hsl(280 25% 30%); }
+.dark .bg-purple-500:not(:where(.force-light, .force-light *)) { background-color: hsl(280 25% 35%); }
+.dark .bg-purple-600:not(:where(.force-light, .force-light *)) { background-color: hsl(280 25% 40%); }
+.dark .bg-purple-700:not(:where(.force-light, .force-light *)) { background-color: hsl(280 25% 45%); }
+.dark .bg-purple-800:not(:where(.force-light, .force-light *)) { background-color: hsl(280 25% 50%); }
+.dark .bg-purple-900:not(:where(.force-light, .force-light *)) { background-color: hsl(280 25% 55%); }
+.dark .text-purple-100:not(:where(.force-light, .force-light *)) { color: hsl(280 25% 95%); }
+.dark .text-purple-200:not(:where(.force-light, .force-light *)) { color: hsl(280 25% 90%); }
+.dark .text-purple-300:not(:where(.force-light, .force-light *)) { color: hsl(280 25% 85%); }
+.dark .text-purple-400:not(:where(.force-light, .force-light *)) { color: hsl(280 25% 80%); }
+.dark .text-purple-500:not(:where(.force-light, .force-light *)) { color: hsl(280 25% 75%); }
+.dark .text-purple-600:not(:where(.force-light, .force-light *)) { color: hsl(280 25% 70%); }
+.dark .text-purple-700:not(:where(.force-light, .force-light *)) { color: hsl(280 25% 65%); }
+.dark .text-purple-800:not(:where(.force-light, .force-light *)) { color: hsl(280 25% 60%); }
+.dark .text-purple-900:not(:where(.force-light, .force-light *)) { color: hsl(280 25% 55%); }
+.dark .bg-indigo-50:not(:where(.force-light, .force-light *)) { background-color: hsl(240 25% 15%); }
+.dark .bg-indigo-100:not(:where(.force-light, .force-light *)) { background-color: hsl(240 25% 18%); }
+.dark .bg-indigo-200:not(:where(.force-light, .force-light *)) { background-color: hsl(240 25% 22%); }
+.dark .bg-indigo-300:not(:where(.force-light, .force-light *)) { background-color: hsl(240 25% 26%); }
+.dark .bg-indigo-400:not(:where(.force-light, .force-light *)) { background-color: hsl(240 25% 30%); }
+.dark .bg-indigo-500:not(:where(.force-light, .force-light *)) { background-color: hsl(240 25% 35%); }
+.dark .bg-indigo-600:not(:where(.force-light, .force-light *)) { background-color: hsl(240 25% 40%); }
+.dark .bg-indigo-700:not(:where(.force-light, .force-light *)) { background-color: hsl(240 25% 45%); }
+.dark .bg-indigo-800:not(:where(.force-light, .force-light *)) { background-color: hsl(240 25% 50%); }
+.dark .bg-indigo-900:not(:where(.force-light, .force-light *)) { background-color: hsl(240 25% 55%); }
+.dark .text-indigo-100:not(:where(.force-light, .force-light *)) { color: hsl(240 25% 95%); }
+.dark .text-indigo-200:not(:where(.force-light, .force-light *)) { color: hsl(240 25% 90%); }
+.dark .text-indigo-300:not(:where(.force-light, .force-light *)) { color: hsl(240 25% 85%); }
+.dark .text-indigo-400:not(:where(.force-light, .force-light *)) { color: hsl(240 25% 80%); }
+.dark .text-indigo-500:not(:where(.force-light, .force-light *)) { color: hsl(240 25% 75%); }
+.dark .text-indigo-600:not(:where(.force-light, .force-light *)) { color: hsl(240 25% 70%); }
+.dark .text-indigo-700:not(:where(.force-light, .force-light *)) { color: hsl(240 25% 65%); }
+.dark .text-indigo-800:not(:where(.force-light, .force-light *)) { color: hsl(240 25% 60%); }
+.dark .text-indigo-900:not(:where(.force-light, .force-light *)) { color: hsl(240 25% 55%); }
+.dark .border-indigo-200:not(:where(.force-light, .force-light *)) { border-color: hsl(240 25% 25%); }
+.dark .border-indigo-300:not(:where(.force-light, .force-light *)) { border-color: hsl(240 25% 30%); }
+.dark .border-indigo-400:not(:where(.force-light, .force-light *)) { border-color: hsl(240 25% 35%); }
+.dark .border-indigo-500:not(:where(.force-light, .force-light *)) { border-color: hsl(240 25% 40%); }
+.dark .hover\:bg-gray-100:not(:where(.force-light, .force-light *)):hover { background-color: hsl(215 28% 20%); }
+.dark .hover\:bg-gray-200:not(:where(.force-light, .force-light *)):hover { background-color: hsl(215 28% 25%); }
+.dark .hover\:bg-gray-300:not(:where(.force-light, .force-light *)):hover { background-color: hsl(215 28% 30%); }
+.dark .hover\:bg-orange-50:not(:where(.force-light, .force-light *)):hover { background-color: hsl(20 25% 20%); }
+.dark .hover\:bg-orange-100:not(:where(.force-light, .force-light *)):hover { background-color: hsl(20 25% 25%); }
+.dark .hover\:bg-green-50:not(:where(.force-light, .force-light *)):hover { background-color: hsl(120 25% 20%); }
+.dark .hover\:bg-green-100:not(:where(.force-light, .force-light *)):hover { background-color: hsl(120 25% 25%); }
+.dark .hover\:bg-red-50:not(:where(.force-light, .force-light *)):hover { background-color: hsl(0 25% 20%); }
+.dark .hover\:bg-red-100:not(:where(.force-light, .force-light *)):hover { background-color: hsl(0 25% 25%); }
+.dark .hover\:bg-blue-50:not(:where(.force-light, .force-light *)):hover { background-color: hsl(200 25% 20%); }
+.dark .hover\:bg-blue-100:not(:where(.force-light, .force-light *)):hover { background-color: hsl(200 25% 25%); }
+.dark .hover\:bg-yellow-50:not(:where(.force-light, .force-light *)):hover { background-color: hsl(45 25% 20%); }
+.dark .hover\:bg-yellow-100:not(:where(.force-light, .force-light *)):hover { background-color: hsl(45 25% 25%); }
+.dark .hover\:bg-purple-50:not(:where(.force-light, .force-light *)):hover { background-color: hsl(280 25% 20%); }
+.dark .hover\:bg-purple-100:not(:where(.force-light, .force-light *)):hover { background-color: hsl(280 25% 25%); }
+.dark .hover\:bg-indigo-50:not(:where(.force-light, .force-light *)):hover { background-color: hsl(240 25% 20%); }
+.dark .hover\:bg-indigo-100:not(:where(.force-light, .force-light *)):hover { background-color: hsl(240 25% 25%); }
 
 /* ===== CUSTOM SCROLLBAR STYLING ===== */
 /* Thin, light scrollbars for better aesthetics - only on scrollable elements */
@@ -1509,40 +725,6 @@
     opacity: 0;
     transform: scale(0.95);
   }
-}
-
-/* LLM discovery modal rows use explicit theme colors because the VS Code
-   theme overrides remap generic Tailwind bg/hover utilities globally. */
-.llm-discovery-candidate[data-selected="false"] {
-  background-color: hsl(0 0% 100%) !important;
-}
-
-.llm-discovery-candidate[data-selected="false"]:hover {
-  background-color: hsl(0 0% 96%) !important;
-}
-
-.llm-discovery-candidate[data-selected="true"] {
-  background-color: hsl(200 100% 96%) !important;
-}
-
-.llm-discovery-candidate[data-selected="true"]:hover {
-  background-color: hsl(200 100% 93%) !important;
-}
-
-.dark .llm-discovery-candidate[data-selected="false"] {
-  background-color: hsl(0 0% 15%) !important;
-}
-
-.dark .llm-discovery-candidate[data-selected="false"]:hover {
-  background-color: hsl(0 0% 20%) !important;
-}
-
-.dark .llm-discovery-candidate[data-selected="true"] {
-  background-color: hsl(200 40% 18%) !important;
-}
-
-.dark .llm-discovery-candidate[data-selected="true"]:hover {
-  background-color: hsl(200 40% 22%) !important;
 }
 
 /* ANSI classes for structured terminal pane snapshots — emitted by ansi_up with
@@ -1970,7 +1152,7 @@ html[data-appearance] :is(button, input, select, textarea):not(:where(.force-lig
   border: 0;
   border-radius: var(--aw-inline-code-radius, 0.25rem);
 }
-:where(.dark, .dark-plus) .conversation-markdown :not(pre) > code {
+:where(.dark) .conversation-markdown :not(pre) > code {
   color: var(--aw-inline-code-fg, hsl(var(--foreground) / 0.76));
   background-color: var(--aw-inline-code-bg, rgb(255 255 255 / 0.045));
 }
@@ -2018,54 +1200,18 @@ html[data-appearance] :is(button, input, select, textarea):not(:where(.force-lig
 @keyframes aw-dot-spin {
   to { transform: rotate(360deg); }
 }
-/* Override prose table styles for dark theme */
-.markdown-content.prose table tbody tr,
-.dark .markdown-content.prose table tbody tr,
-.dark-plus .markdown-content.prose table tbody tr {
-  background-color: transparent !important;
+/* Semantic prose table styles: follow the active theme without !important or hardcoded RGB (#9144). */
+.markdown-content.prose table tbody tr {
+  background-color: transparent;
 }
 .markdown-content.prose table tbody tr:hover,
 .markdown-content.prose table tbody tr:focus,
 .markdown-content.prose table tbody tr:active,
 .markdown-content.prose table tbody tr.selected {
-  background-color: rgb(249 250 251) !important;
+  background-color: hsl(var(--muted) / 0.55);
 }
-.dark .markdown-content.prose table tbody tr:hover,
-.dark-plus .markdown-content.prose table tbody tr:hover,
-.dark .markdown-content.prose table tbody tr:focus,
-.dark .markdown-content.prose table tbody tr:active,
-.dark .markdown-content.prose table tbody tr.selected,
-.dark-plus .markdown-content.prose table tbody tr:focus,
-.dark-plus .markdown-content.prose table tbody tr:active,
-.dark-plus .markdown-content.prose table tbody tr.selected,
-.dark .markdown-content.prose-invert table tbody tr:hover,
-.dark-plus .markdown-content.prose-invert table tbody tr:hover,
-.dark .markdown-content.prose-invert table tbody tr:focus,
-.dark .markdown-content.prose-invert table tbody tr:active,
-.dark .markdown-content.prose-invert table tbody tr.selected,
-.dark-plus .markdown-content.prose-invert table tbody tr:focus,
-.dark-plus .markdown-content.prose-invert table tbody tr:active,
-.dark-plus .markdown-content.prose-invert table tbody tr.selected {
-  background-color: rgb(31 41 55) !important;
-}
-.dark .markdown-content.prose table tbody tr:hover td,
-.dark .markdown-content.prose table tbody tr:focus td,
-.dark .markdown-content.prose table tbody tr:active td,
-.dark .markdown-content.prose table tbody tr.selected td,
-.dark-plus .markdown-content.prose table tbody tr:hover td,
-.dark-plus .markdown-content.prose table tbody tr:focus td,
-.dark-plus .markdown-content.prose table tbody tr:active td,
-.dark-plus .markdown-content.prose table tbody tr.selected td,
-.dark .markdown-content.prose table tbody td,
-.dark-plus .markdown-content.prose table tbody td,
-.dark .markdown-content.prose-invert table tbody td,
-.dark-plus .markdown-content.prose-invert table tbody td {
-  color: rgb(243 244 246) !important;
-}
-.dark .markdown-content.prose table tbody tr::selection,
-.dark-plus .markdown-content.prose table tbody tr::selection {
-  background-color: rgb(59 130 246) !important;
-  color: rgb(255 255 255) !important;
+.markdown-content.prose table tbody td {
+  color: hsl(var(--foreground));
 }
 
 /* Screenshot capture mode (?capture=1): freeze animations, transitions, and blinking carets */
