@@ -248,6 +248,56 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
     }
   })
 
+  it('answers a next-step choice from the Inbox without leaving it, so the next card is in reach', async () => {
+    window.history.replaceState({}, '', '/projects/proj-1?mobile_tab=needs')
+    mocks.chatTabs = {
+      'tab-a': {
+        tabId: 'tab-a',
+        name: 'Agent A',
+        sessionId: 'sess-a',
+        isStreaming: false,
+        metadata: { agentProfileId: 'work', agentProfileProjectId: 'proj-1', agentProfileConversationKey: 'proj-1:chat:agent-a' },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+    }
+    mocks.activeSessionsCache = [
+      {
+        session_id: 'sess-a',
+        status: 'completed',
+        display_status: 'idle',
+        crew_project_id: 'proj-1',
+        title: 'Agent A',
+        last_activity: new Date().toISOString(),
+        runtime_state: { waiting_for_user: true, next_card_waiting: true, next_card: { event_id: 'ev-1', question: 'What next?', options: [{ text: 'Ship it' }, { text: 'Wait' }] } },
+      } as unknown as ActiveSessionInfo,
+    ]
+    // The real openAgentTab announces the opened chat; the Inbox must not follow it while answering.
+    mocks.openAgentTab.mockImplementation(() => window.dispatchEvent(new Event('agentworks:open-agent-chat')))
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MobileCompanion projectId="proj-1" projectName="Demo Project" activeTabId="tab-a" activeSessionId="sess-a" chatOnly={false} chat={<div data-testid="chat-body">Chat</div>} />,
+        )
+      })
+      const option = Array.from(host.querySelectorAll('[data-testid="mobile-needs-tab"] button')).find(b => b.textContent?.includes('Ship it')) as HTMLButtonElement | undefined
+      expect(option).toBeTruthy()
+      await act(async () => {
+        option!.click()
+      })
+      expect(mocks.sendWorkspacePaneMessageToChat).toHaveBeenCalledWith({ tabId: 'tab-a', message: 'Ship it' })
+      expect(host.querySelector('[data-testid="mobile-needs-tab"]')).not.toBeNull()
+      expect(host.querySelector('[data-testid="mobile-chat-back-button"]')).toBeNull()
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
   it('tapping an unread card box opens that exact chat via openAgentTab', async () => {
     window.history.replaceState({}, '', '/projects/proj-1?agent=agent-a&mobile_tab=needs')
     const nowIso = new Date(Date.now() - 60_000).toISOString()

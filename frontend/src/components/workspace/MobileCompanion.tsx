@@ -474,6 +474,10 @@ export function MobileCompanion({
     })
   }, [])
 
+  // While a Needs you card is answered from the Inbox, its chat becomes the active one in the background (the hidden
+  // chat box sends the answer) but the phone stays on the Inbox, so the person can go on to the next card.
+  const answeringInPlace = useRef(false)
+
   // Swipe right from the left edge of a chat goes back to the Inbox, as in native apps (an installed PWA has no
   // browser back gesture). Only a touch that starts at the edge counts, so sideways scrolling in replies still works.
   const edgeSwipe = useRef<{ x: number; y: number } | null>(null)
@@ -518,6 +522,7 @@ export function MobileCompanion({
       }
     }
     const onOpenAgentChat = () => {
+      if (answeringInPlace.current) return
       tabRef.current = 'chat'
       setTab('chat')
       setSwitcherOpen(false)
@@ -1130,8 +1135,15 @@ export function MobileCompanion({
   // Open a tab or session in Chat view (routes through openAgentTab so ?agent= updates before activation
   // and WorkSurface never snaps back to the previously opened chat).
   const openAgentInChat = useCallback(
-    async (opts: { tabId?: string; sessionId?: string; session?: ActiveSessionInfo }) => {
+    async (opts: { tabId?: string; sessionId?: string; session?: ActiveSessionInfo; stay?: boolean }) => {
       const liveTabs = useChatStore.getState().chatTabs
+      const show = () => {
+        if (opts.stay) return
+        tabRef.current = 'chat'
+        setTab('chat')
+        setSwitcherOpen(false)
+        setMoreOpen(false)
+      }
       const targetSessionId = opts.sessionId || opts.session?.session_id
       const directTab = opts.tabId ? liveTabs[opts.tabId] : undefined
       const matchedTab =
@@ -1141,27 +1153,21 @@ export function MobileCompanion({
             Object.values(liveTabs).find(t => t.sessionId === targetSessionId)
           : undefined)
       if (matchedTab) {
-        tabRef.current = 'chat'
         if (matchedTab.metadata?.agentProfileId === 'work') {
           openAgentTab(matchedTab.tabId)
         } else {
           openGlobalTab(matchedTab.tabId)
         }
-        setTab('chat')
-        setSwitcherOpen(false)
-        setMoreOpen(false)
-        return
+        show()
+        return matchedTab.tabId
       }
       const session =
         opts.session ||
         (targetSessionId ? activeSessionsCache.find(s => s.session_id === targetSessionId) : undefined)
       if (session) {
         await openGlobalActivitySession(session)
-        tabRef.current = 'chat'
-        setTab('chat')
-        setSwitcherOpen(false)
-        setMoreOpen(false)
-        return
+        show()
+        return useChatStore.getState().activeTabId || undefined
       }
       console.info(
         `[MOBILE] event=open_chat_skipped reason=no_tab_or_session tab=${opts.tabId || 'none'} session=${targetSessionId || 'none'}`,
@@ -1225,8 +1231,15 @@ export function MobileCompanion({
     try {
       setDismissedChoices(prev => new Set(prev).add(item.eventId))
       markFinishedRead(item.sessionId, Date.now())
-      await openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })
-      await sendWorkspacePaneMessageToChat({ tabId: item.tabId, message: optionText })
+      answeringInPlace.current = true
+      let target: string | undefined
+      try {
+        target = await openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session, stay: true })
+      } finally {
+        answeringInPlace.current = false
+      }
+      await sendWorkspacePaneMessageToChat({ tabId: target || item.tabId, message: optionText })
+      addToast(`${item.agentName}: sent "${optionText}".`, 'success')
       setHandled(prev => [
         {
           id: `${item.id}:${Date.now()}`,
