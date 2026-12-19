@@ -547,6 +547,16 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		}
 		agents = append(agents, res.rows...)
 	}
+	// One Organization bots list per request, read with this request's Team snapshot; both sections below use it (#9121).
+	var orgBots []orgSharedBotRow
+	orgBotsRead := false
+	orgSharedBotsOnce := func() []orgSharedBotRow {
+		if !orgBotsRead {
+			orgBotsRead = true
+			orgBots = listOrgSharedBotsWithTeamSet(ctx, claims.UserID, callerTeamSet)
+		}
+		return orgBots
+	}
 	// Organization › Bots (#8828): verified online agents shared with everyone in the organization (Ask-only).
 	if !IsLocalMode() && claims != nil && crewTeamAccountActive(claims.UserID) {
 		seenOrgAddr := map[string]bool{}
@@ -555,7 +565,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 				seenOrgAddr[addr] = true
 			}
 		}
-		for _, bot := range listOrgSharedBots(ctx, claims.UserID) {
+		for _, bot := range orgSharedBotsOnce() {
 			if bot.Address == "" || bot.Mine || seenOrgAddr[bot.Address] {
 				continue
 			}
@@ -625,7 +635,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		for _, row := range agents {
 			listed[stringField(row["target"])] = true
 		}
-		bots := listOrgSharedBots(ctx, claims.UserID)
+		bots := slices.Clone(orgSharedBotsOnce())
 		sort.SliceStable(bots, func(i, j int) bool { return bots[i].LastActiveAt > bots[j].LastActiveAt })
 		for _, bot := range bots {
 			if !bot.Mine || bot.Address == "" {

@@ -788,7 +788,13 @@ func TestOrgAgentsNeverListsSomeoneElsesPrivateChat(t *testing.T) {
 		crewServerRegisterNewAgent(ctx, proj, user, key, name)
 	}
 	names := func(user string) (out []string) {
-		for _, row := range listOrgSharedBots(internalBotRequestContext(t.Context(), user), user) {
+		// #9121: builder checks read one Team snapshot per list; none falls back to a per-check Team-folder rescan.
+		scansBefore := crewTeamsJoinedByRecordScans.Load()
+		rows := listOrgSharedBots(internalBotRequestContext(t.Context(), user), user)
+		if delta := crewTeamsJoinedByRecordScans.Load() - scansBefore; delta != 0 {
+			t.Errorf("org bots list for %s rescanned Team folders %d times, want 0", user, delta)
+		}
+		for _, row := range rows {
 			if row.ProjectName != "Private Desk" {
 				t.Errorf("project name = %q, want its title", row.ProjectName)
 			}

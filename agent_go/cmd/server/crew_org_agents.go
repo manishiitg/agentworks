@@ -531,6 +531,40 @@ func orgBotFunctionsFromOffered(target triggerTarget, offered []crewFunction, re
 // Never leaks chat transcripts, private agents, Mac-local agents, project files, or scoped
 // team/person lists to non-managers.
 func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
+	return listOrgSharedBotsWithTeamSet(ctx, viewer, nil)
+}
+
+// orgBotsSlowAfter is when one Organization bots list is worth a step line.
+const orgBotsSlowAfter = 150 * time.Millisecond
+
+// listOrgSharedBotsWithTeamSet reuses the caller's request-scoped Team snapshot (the agent directory has one), or
+// builds one on the first builder check, so every project and agent check reads the Team folders once (#9121).
+func listOrgSharedBotsWithTeamSet(ctx context.Context, viewer string, teamSet *crewCallerTeamProjectSet) []orgSharedBotRow {
+	started := time.Now()
+	teamSetSource := "reused"
+	if teamSet == nil {
+		teamSetSource = "none"
+	}
+	projects, builderChecks := 0, 0
+	builder := func(project, user string) bool {
+		if teamSet == nil {
+			teamSet = buildCrewCallerTeamProjectSet(viewer)
+			teamSetSource = "built"
+		}
+		builderChecks++
+		return crewServerProjectBuilderWithTeamSet(project, user, teamSet)
+	}
+	defer func() {
+		if ms := time.Since(started); ms >= orgBotsSlowAfter {
+			teamsPerScan := 0
+			if teamSet != nil {
+				teamsPerScan = teamSet.teamsScanned
+			}
+			// Before #9121 each builder check was its own full Team-folder scan: builder_checks is the old scan count.
+			logAtMostEvery("org_bots_slow|"+viewer, time.Minute, "[ORG_AGENTS] event=slow_list viewer=%s projects=%d builder_checks=%d team_set=%s teams_per_scan=%d ms=%d",
+				viewer, projects, builderChecks, teamSetSource, teamsPerScan, ms.Milliseconds())
+		}
+	}()
 	if IsLocalMode() || strings.TrimSpace(viewer) == "" {
 		return []orgSharedBotRow{}
 	}
@@ -585,10 +619,11 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 		if !ok || len(t.Agents) == 0 {
 			continue
 		}
+		projects++
 		root := crewRecordRoot(rec)
 		projectName := "" // read with the project's first listed agent
 		defaultKey := crewOwnerDefaultAgentKeyCtx(ctx, rec.ProjectID)
-		maintains := v1 && crewServerProjectBuilder(rec.ProjectID, viewer)
+		maintains := v1 && builder(rec.ProjectID, viewer)
 		// Load offered functions at most once per project, lazily on the first admitted agent (#9088).
 		fnTarget := triggerTarget{Kind: triggerCallerCrew, Path: root, CrewID: rec.ProjectID, CrewProfile: crewProfileID, CrewOwner: rec.OwnerID}
 		var projectFnsLoaded bool
@@ -609,7 +644,7 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 				continue
 			}
 			maker := strings.TrimSpace(a.OwnerID)
-			if maker == "" || !lookup.accountActive(maker) || !crewServerProjectBuilder(rec.ProjectID, maker) {
+			if maker == "" || !lookup.accountActive(maker) || !builder(rec.ProjectID, maker) {
 				continue
 			}
 			mine := sanitizeUserIDForPath(viewer) == sanitizeUserIDForPath(maker)
