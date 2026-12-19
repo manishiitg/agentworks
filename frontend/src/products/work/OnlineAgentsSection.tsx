@@ -20,11 +20,11 @@ import { useShownTerminalConversation } from './terminalConversationSelection'
 
 const NO_AGENTS: TeamPanelAgent[] = []
 
-/** The right panel's Agents list where there is no Team on screen: the person's own online agents and the ones they pinned. */
+/** The right panel's AI Teammates where there is no Team on screen. */
 export function OnlineAgentsSection() {
   const projectId = useProductSurfaceStore(store => store?.selectedWorkProjectId) || ''
   return <div className="min-w-0 text-xs">
-    <TeamRoutes agents={NO_AGENTS} target={{ project: projectId }} scope={'online:' + projectId} openOwn={() => undefined} unifiedShare projectId={projectId} />
+    <TeamRoutes agents={NO_AGENTS} target={{ project: projectId }} scope={'online:' + projectId} unifiedShare projectId={projectId} />
   </div>
 }
 
@@ -54,9 +54,9 @@ export function SidebarPinnedAgents({ activeServer }: { activeServer: string }) 
       .catch(() => useChatStore.getState().addToast('Could not save the pin. Try again.', 'error'))
   }
 
-  return <section aria-label="Pinned agents" data-testid="sidebar-pinned-agents" className="mb-2.5 shrink-0 space-y-0.5">
-    <h2 className="px-2 pb-0.5 pt-1 text-xs font-medium text-muted-foreground">Pinned agents</h2>
-    <div role="list" aria-label="Pinned agents" className="space-y-0.5">
+  return <section aria-label="Pinned AI Teammates" data-testid="sidebar-pinned-agents" className="mb-2.5 shrink-0 space-y-0.5">
+    <h2 className="px-2 pb-0.5 pt-1 text-xs font-medium text-muted-foreground">Pinned AI Teammates</h2>
+    <div role="list" aria-label="Pinned AI Teammates" className="space-y-0.5">
       {pinned.map(bot => {
         const active = isDirectAskAgentShown(shown, bot.id)
         return <div key={`${bot.connection_id || 'local'}:${bot.id}`} role="listitem" data-testid="sidebar-pinned-online-agent" className={`group relative flex min-w-0 items-center ${sidebarRowRadiusClass} ${active ? sidebarSelectedRowClass : sidebarHoverRowClass}`}>

@@ -131,7 +131,6 @@ export type TeamPanelSectionDisplay = {
  sheet?: boolean
  showAgents?: boolean
  showPeople?: boolean
- onHideAgents?: () => void
  agentsExpanded?: boolean
  peopleExpanded?: boolean
 }
@@ -344,7 +343,7 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
   }
  const introKey='team-intro:'+ (viewerScope || scope)
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
-  {showAgents && target && <TeamRoutes key={'routes:' + introKey + (sectionDisplay?.agentsExpanded ? ':sheet' : '')} scope={introKey} agents={agents} target={target} openOwn={onAsk} onOpenTeammate={onAsk} onHide={sectionDisplay?.onHideAgents} defaultExpanded={Boolean(sectionDisplay?.agentsExpanded)} unifiedShare={unifiedShare} pinScope={pinScope} projectId={projectId} hasNoOwnChats={hasNoOwnChats} keepPin={keepPin} teamProjects={teamProjects} sharedWithTeam={sharedWithTeam} />}
+  {showAgents && target && <TeamRoutes key={'routes:' + introKey + (sectionDisplay?.agentsExpanded ? ':sheet' : '')} scope={introKey} agents={agents} target={target} onOpenTeammate={onAsk} defaultExpanded={Boolean(sectionDisplay?.agentsExpanded)} unifiedShare={unifiedShare} pinScope={pinScope} projectId={projectId} hasNoOwnChats={hasNoOwnChats} keepPin={keepPin} teamProjects={teamProjects} sharedWithTeam={sharedWithTeam} />}
   {showAgents && <>
    {!unifiedShare && <MeetSharedAgents key={introKey} storageKey={introKey} agents={target ? agents.filter(row => !row.shared && !pairedPeer(row)) : agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>}
    {!!related.length&&<div><h3>Related to your work</h3>{related}</div>}

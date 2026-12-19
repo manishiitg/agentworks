@@ -39,12 +39,12 @@ async function render(node = <OnlineAgentsSection />) {
 afterEach(() => { document.body.innerHTML = ''; localStorage.clear() })
 
 describe('OnlineAgentsSection', () => {
-  it('shows maintained then pinned; no space rows', async () => {
-    state.resp = { bots: [bot('pinned', { pinned: true }), bot('other', {}), bot('mine', { can_maintain: true })], can_share_online: true, online_agents_v1: true }
+  it('shows maintained then pinned, never the person's own; no space rows', async () => {
+    state.resp = { bots: [bot('pinned', { pinned: true }), bot('other', {}), bot('looked-after', { can_maintain: true }), bot('own', { can_maintain: true, mine: true, pinned: true })], can_share_online: true, online_agents_v1: true }
     const { host, root } = await render()
     const rows = [...host.querySelectorAll('[data-testid="team-agent-row"]')].map(el => el.textContent || '')
     expect(rows).toHaveLength(2)
-    expect(rows[0]).toContain('mine')
+    expect(rows[0]).toContain('looked-after')
     expect(rows[1]).toContain('pinned')
     expect(host.textContent).not.toContain('Space')
     act(() => root.unmount())
@@ -69,17 +69,15 @@ describe('OnlineAgentsSection', () => {
     act(() => r.root.unmount())
     vi.mocked(orgAgentsApi.list).mockRejectedValueOnce(new Error('offline'))
     r = await render()
-    expect(r.host.textContent).toContain('Could not load online agents.')
+    expect(r.host.textContent).toContain('Could not load AI Teammates.')
     act(() => r.root.unmount())
   })
 
-  it('shows chats with the same name in one project once, and opens the own one as a normal chat', async () => {
-    const own = { can_maintain: true, mine: true, name: 'Helper' }
+  it('shows chats with the same name in one project once', async () => {
+    const own = { can_maintain: true, name: 'Helper' }
     state.resp = { bots: [bot('old', { ...own, chat_key: 'p:chat:old', last_active_at: '2026-01-01T00:00:00Z' }), bot('new', { ...own, chat_key: 'p:chat:new', last_active_at: '2026-02-01T00:00:00Z' })], can_share_online: true, online_agents_v1: true }
     const { host, root } = await render()
     expect(host.querySelectorAll('[data-testid="team-agent-row"]')).toHaveLength(1)
-    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Open Helper"]')!.click())
-    expect(nav.open).toHaveBeenCalledWith({ surface: 'work', id: 'p', agent: 'new' })
     act(() => root.unmount())
   })
 
@@ -94,7 +92,7 @@ describe('OnlineAgentsSection', () => {
       { ...base, id: 'x', watch_key: 'team-space:chat:both', name: 'both', address: 'agent:x', online: true, place: 'server' },
       { ...base, id: 'y', name: 'laptop', address: 'agent:y', online: false, place: 'mac' },
     ] as TeamPanelAgent[]
-    const { host, root } = await render(<TeamRoutes agents={agents} target={{ project: 'here' }} scope="t" openOwn={() => undefined} unifiedShare teamProjects={['team-space']} />)
+    const { host, root } = await render(<TeamRoutes agents={agents} target={{ project: 'here' }} scope="t" unifiedShare teamProjects={['team-space']} />)
     const rows = [...host.querySelectorAll('[data-testid="team-agent-row"]')]
     expect(rows.map(row => row.querySelector('.font-medium')?.textContent)).toEqual(['both', 'laptop', 'here', 'elsewhere'])
     expect(rows[1].textContent).toContain('Mac is off')

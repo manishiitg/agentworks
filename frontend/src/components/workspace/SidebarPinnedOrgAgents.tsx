@@ -22,7 +22,7 @@ import {
 import { sidebarAgentRowClass, sidebarHoverRowClass, sidebarRowRadiusClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
 
 /**
- * Renders user-pinned Organization › Agents in the left sidebar (`Shared with you`), hidden when empty (#8903).
+ * Renders user-pinned Organization › AI Teammates in the left sidebar (`Shared with you`), hidden when empty (#8903).
  * Scoped strictly by `(viewer, server, 'org')` so cross-project org agents are reachable even without project membership.
  */
 export function SidebarPinnedOrgAgents({ activeServer }: { activeServer: string }) {
@@ -78,7 +78,7 @@ export function SidebarPinnedOrgAgents({ activeServer }: { activeServer: string 
   return (
     <section aria-label="Pinned organization agents" data-testid="sidebar-pinned-org-agents" className="mb-2.5 shrink-0 space-y-0.5">
       <div className="flex items-center justify-between px-2 pb-0.5 pt-1">
-        <h2 className="text-xs font-medium text-muted-foreground">Pinned agents</h2>
+        <h2 className="text-xs font-medium text-muted-foreground">Pinned AI Teammates</h2>
         <span className="text-[11px] tabular-nums text-muted-foreground">{entries.length}</span>
       </div>
       <div role="list" aria-label="Pinned organization agents" className="space-y-0.5">

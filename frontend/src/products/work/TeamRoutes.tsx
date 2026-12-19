@@ -12,7 +12,6 @@ import { useChatStore } from '../../stores/useChatStore'
 import { AgentFace } from './AgentFace'
 import { agentPlace, AgentPlaceIcon } from './AgentPlaceIcon'
 import { onlineAgentRow, onlineAskTarget, sameAgent, useOnlineAgents } from './onlineAgents'
-import { openListedOwnAgent } from './openOwnOnlineAgent'
 import { useCompanyPageStore } from './company/companyPageStore'
 import { closeSidebarToolTab } from './sidebarToolTabs'
 import {
@@ -89,18 +88,19 @@ export function teamPanelAgentToPinned(
 }
 
 /**
- * The right panel's one Agents list (owner, 19 Dec): this Team's agents, then the person's other online agents and the
- * ones they pinned. Every row is the same: photo (its card), name (opens it), where it runs, what a click does, pin.
+ * The right panel's one list of AI Teammates (owner, 19 Dec): this Team's agents, then the other online agents the person
+ * looks after or pinned. Their own agents are never here: those are in the left menu. It has no Hide.
+ * Every row is the same: photo (its card), name (opens it), where it runs, what a click does, pin.
  */
 export function TeamRoutes({
-  agents, target, scope, openOwn, onOpenTeammate, onHide, defaultExpanded = false,
+  agents, target, scope, onOpenTeammate, defaultExpanded = false,
   unifiedShare = false, pinScope, projectId, hasNoOwnChats, keepPin, teamProjects = NO_PROJECTS, sharedWithTeam = NO_SHARED,
 }: {
   /** This Team's online projects: their agents come before the person's others. */
   teamProjects?: string[]
   /** Agents other online projects shared with this Team. */
   sharedWithTeam?: TeamSharedAgent[]
-  agents: TeamPanelAgent[]; target: TeamTarget; scope: string; openOwn: (row: TeamPanelAgent) => void; onOpenTeammate?: (row: TeamPanelAgent) => void; onHide?: () => void; defaultExpanded?: boolean
+  agents: TeamPanelAgent[]; target: TeamTarget; scope: string; onOpenTeammate?: (row: TeamPanelAgent) => void; defaultExpanded?: boolean
   unifiedShare?: boolean; pinScope?: SharedPinScope; projectId?: string; hasNoOwnChats?: boolean; keepPin?: (pin: PinnedAskAgent) => boolean
 }) {
   const [userChoice, setUserChoice] = useState<{ scope: string; expanded: boolean } | null>(null)
@@ -147,8 +147,7 @@ export function TeamRoutes({
   const specialists = useMemo(() => {
     if (!unifiedShare) {
       return agents.filter(row => {
-        if (row.worker || !row.id) return false
-        if (row.mine) return row.shared
+        if (row.worker || row.mine || !row.id) return false
         if (!row.can_message || !row.address) return false
         return row.shared || (!pairedPeer(row) && !row.chat_readable && !!row.chat_private_line)
       })
@@ -156,12 +155,7 @@ export function TeamRoutes({
     const seen = new Set<string>()
     const out: TeamPanelAgent[] = []
     for (const row of agents) {
-      if (row.worker || !row.id) continue
-      if (row.mine) {
-        if (!row.shared) continue
-      } else if (!teammateAccessLevel(row, now)) {
-        continue
-      }
+      if (row.worker || row.mine || !row.id || !teammateAccessLevel(row, now)) continue
       const dedupeKeys = [row.id, row.watch_key].filter((k): k is string => Boolean(k))
       if (dedupeKeys.some(k => seen.has(k))) continue
       for (const k of dedupeKeys) seen.add(k)
@@ -175,7 +169,6 @@ export function TeamRoutes({
   const reconcileSummary = useMemo(() => {
     if (!unifiedShare || !pinScope) return ''
     return specialists
-      .filter(row => !row.mine)
       .map(row => {
         const access = teammateAccessLevel(row, now) || ''
         const exp = access !== 'ask' && row.pair_expires_at && !isPairExpired(row.pair_expires_at, now) ? row.pair_expires_at : ''
@@ -190,7 +183,6 @@ export function TeamRoutes({
     const liveIds = new Set<string>()
     const updates = new Map<string, Partial<PinnedAskAgent>>()
     for (const row of specialists) {
-      if (row.mine || !row.id) continue
       const access = teammateAccessLevel(row, now)
       if (!access) continue
       const payload = teamPanelAgentToPinned(row, liveProjectId, target.connection, now, pinScope.folder)
@@ -207,7 +199,7 @@ export function TeamRoutes({
   // Day-one newcomer default (#8903, #9006): auto-expand only when the viewer has 0 own chats yet,
   // then collapse automatically with count once active (while respecting any explicit click).
   const ownChatsEmpty = hasNoOwnChats ?? !agents.some(row => row.mine && !row.worker)
-  const dayOneAutoExpand = unifiedShare && ownChatsEmpty && specialists.some(row => !row.mine)
+  const dayOneAutoExpand = unifiedShare && ownChatsEmpty && specialists.length > 0
   const manual = userChoice?.scope === scope ? userChoice.expanded : undefined
   const expanded = manual ?? (defaultExpanded || dayOneAutoExpand || online.v1)
 
@@ -215,6 +207,7 @@ export function TeamRoutes({
     const out: ListedAgent[] = specialists.map(row => ({ key: row.id, row, team: true, bot: online.v1 ? online.bots.find(bot => sameAgent(row, bot)) : undefined }))
     if (!online.v1) return out
     const add = (bot: OrgSharedBot) => {
+      if (bot.mine) return
       if (out.some(item => item.bot?.chat_key === bot.chat_key || sameAgent(item.row, bot))) return
       out.push({ key: `${bot.connection_id || 'local'}:${bot.id}`, row: onlineAgentRow(bot), bot, team: false })
     }
@@ -227,16 +220,16 @@ export function TeamRoutes({
 
   // What the list shows, when it changes, so "where is my agent" can be answered from the log.
   const teamCount = specialists.length
+  const ownLeftOut = agents.filter(row => row.mine && row.shared && !row.worker).length + online.bots.filter(bot => bot.mine && !bot.worker_for).length
   useEffect(() => {
-    if (online.loaded) console.info('[AGENTS_LIST] event=shown', { project: liveProjectId, team: teamCount, online: listed.length - teamCount, online_agents_v1: online.v1, failed: online.failed })
-  }, [liveProjectId, teamCount, listed.length, online.loaded, online.v1, online.failed])
+    if (online.loaded) console.info('[AGENTS_LIST] event=shown', { project: liveProjectId, team: teamCount, online: listed.length - teamCount, own_left_out: ownLeftOut, online_agents_v1: online.v1, failed: online.failed })
+  }, [liveProjectId, teamCount, listed.length, ownLeftOut, online.loaded, online.v1, online.failed])
 
   if (!listed.length && !online.v1) return null
 
   const openOnline = (bot: OrgSharedBot) => {
     useCompanyPageStore.getState().setOpen(false)
     closeSidebarToolTab()
-    if (openListedOwnAgent(bot)) return
     launchDirectAskAgent(liveProjectId || bot.project_id, { project: bot.project_id, connection: bot.connection_id }, onlineAskTarget(bot))
   }
   const savePin = (bot: OrgSharedBot, pinned: boolean) => {
@@ -244,22 +237,20 @@ export function TeamRoutes({
       .catch(() => useChatStore.getState().addToast('Could not save the pin. Try again.', 'error'))
   }
 
-  return <section aria-label="Agents" data-testid="agents-list">
-    <TeamPanelRow icon={Bot} label="Agents" count={listed.length || undefined}
-      expanded={expanded} onClick={() => setUserChoice({ scope, expanded: !expanded })}
-      action={onHide && <button type="button" aria-label="Hide Agents" title="Hide Agents into ⚙" onClick={onHide}
-        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">Hide</button>} />
+  return <section aria-label="AI Teammates" data-testid="agents-list">
+    <TeamPanelRow icon={Bot} label="AI Teammates" count={listed.length || undefined}
+      expanded={expanded} onClick={() => setUserChoice({ scope, expanded: !expanded })} />
     {expanded && online.v1 && online.failed && <p className="px-1.5 text-[11px] text-muted-foreground">
-      Could not load online agents.{' '}
+      Could not load AI Teammates.{' '}
       <button type="button" onClick={online.retry} className="underline hover:text-foreground">Try again</button>
     </p>}
-    {expanded && !listed.length && !online.failed && <p className="px-1.5 text-[11px] text-muted-foreground">None yet. Use the cloud icon on a chat to put it online.</p>}
+    {expanded && !listed.length && !online.failed && <p className="px-1.5 text-[11px] text-muted-foreground">None yet. Agents your teammates share with you show here.</p>}
     {/* Preserve an open Ask draft on collapse without mounting the list on first load. */}
     {(expanded || question) && listed.length > 0 && <div hidden={!expanded} className="mx-1.5 divide-y divide-border">
       {(showAll ? listed : listed.slice(0, FIRST_ROWS)).map(({ key, row, bot, team }) => {
-        const access = unifiedShare && !row.mine ? (teammateAccessLevel(row, now) || 'ask') : 'ask'
-        const timer = unifiedShare && !row.mine && access !== 'ask' ? formatRemainingMinutes(row.pair_expires_at, now) : null
-        const pinPayload = team && unifiedShare && !row.mine && pinScope ? teamPanelAgentToPinned(row, liveProjectId, target.connection, now, pinScope.folder) : undefined
+        const access = unifiedShare ? (teammateAccessLevel(row, now) || 'ask') : 'ask'
+        const timer = unifiedShare && access !== 'ask' ? formatRemainingMinutes(row.pair_expires_at, now) : null
+        const pinPayload = team && unifiedShare && pinScope ? teamPanelAgentToPinned(row, liveProjectId, target.connection, now, pinScope.folder) : undefined
         const pinnedHere = Boolean(pinPayload) && [row.id, row.watch_key, row.address, row.projectTab].some(id => id && isPinned(id))
         const pinned = pinnedHere || bot?.pinned === true
         const canPin = Boolean(pinPayload || bot)
@@ -270,12 +261,12 @@ export function TeamRoutes({
           } else if (pinPayload) togglePin(pinPayload)
           else if (bot) savePin(bot, true)
         }
-        const word = row.mine ? 'Open' : ACTION_WORD[access]
-        const actionLabel = row.mine || access !== 'ask' ? 'Open' : 'Ask'
-        const owner = row.mine ? 'You' : row.person || 'Teammate'
+        const word = ACTION_WORD[access]
+        const actionLabel = access !== 'ask' ? 'Open' : 'Ask'
+        const owner = row.person || 'Teammate'
         const accessHint = access === 'collaborate' ? `Paired · ${TEAMMATE_ACCESS_LABEL.collaborate}` : access === 'view' ? TEAMMATE_ACCESS_LABEL.view : 'Shared · Ask only'
         const place = agentPlace(row)
-        return <div key={key} data-testid="team-agent-row" data-id={row.id} data-access={unifiedShare && !row.mine ? access : undefined}>
+        return <div key={key} data-testid="team-agent-row" data-id={row.id} data-access={unifiedShare ? access : undefined}>
         <AgentCardOnHover agent={row} disabled={!expanded}>
           {({visible, toggle, hide}) => <div className="flex min-w-0 items-center gap-1.5 py-1.5">
             <button type="button" aria-label={'View profile for ' + row.name} aria-description={owner}
@@ -285,15 +276,14 @@ export function TeamRoutes({
                 avatar_icon={row.avatar_icon} connection={row.connection ?? target.connection} className="size-5 text-[10px]" /></AgentFace>
             </button>
             <button type="button" className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${place?.off ? 'opacity-60' : ''}`}
-              aria-expanded={!team || row.mine || unifiedShare ? undefined : question === row.id} aria-label={`${actionLabel} ${row.name}`}
-              aria-description={[owner, place?.label, place?.off, !row.mine && accessHint, timer, row.purpose].filter(Boolean).join(' · ')}
+              aria-expanded={!team || unifiedShare ? undefined : question === row.id} aria-label={`${actionLabel} ${row.name}`}
+              aria-description={[owner, place?.label, place?.off, accessHint, timer, row.purpose].filter(Boolean).join(' · ')}
               onClick={() => {
                 hide()
                 if (!team && bot) openOnline(bot)
-                else if (row.mine) openOwn(row)
                 else if (unifiedShare) {
                   if (access === 'ask') launchDirectAskAgent(liveProjectId, target, teamPanelAgentToPinned(row, liveProjectId, target.connection, now, pinScope?.folder))
-                  else (onOpenTeammate || openOwn)(row)
+                  else onOpenTeammate?.(row)
                 }
                 else setQuestion(question === row.id ? '' : row.id)
               }}>
@@ -302,7 +292,7 @@ export function TeamRoutes({
               {timer && <span data-testid="team-agent-timer" className="shrink-0 text-[10px] tabular-nums text-muted-foreground">⏱ {timer}</span>}
               {place?.off
                 ? <span data-testid="team-agent-off" className="shrink-0 text-[11px] text-muted-foreground">{place.off}</span>
-                : <span data-testid="team-agent-access" data-access={row.mine ? 'own' : access} title={row.mine ? undefined : accessHint} className="shrink-0 text-xs font-medium text-primary">{word}</span>}
+                : <span data-testid="team-agent-access" data-access={access} title={accessHint} className="shrink-0 text-xs font-medium text-primary">{word}</span>}
             </button>
             {canPin ? (
               <button
@@ -318,7 +308,7 @@ export function TeamRoutes({
             ) : unifiedShare && <span aria-hidden="true" className="w-6 shrink-0" />}
           </div>}
         </AgentCardOnHover>
-        {team && !unifiedShare && !row.mine && question === row.id && <Suspense fallback={<p>Opening…</p>}>
+        {team && !unifiedShare && question === row.id && <Suspense fallback={<p>Opening…</p>}>
           <div className="mt-2 flex max-h-80 min-h-32 flex-col overflow-auto">
             <Thread target={target} address={row.address} enabled={expanded} label={'Ask ' + row.name}
               sender={row.name} scope={scope + ':' + row.id} thread="agent" placeholder="Ask a question…" questions={row.examples} />

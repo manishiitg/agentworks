@@ -6,12 +6,12 @@ import type { PinnedAskAgent } from './sharedAgentPins'
 const nameKey = (connection: string | undefined, project: string | undefined, person: string | undefined, name: string) =>
   [connection || '', (project || '').replace(/^project:/, ''), person || '', name.trim().toLowerCase()].join('\n')
 
-/** The person's online agents: the ones they maintain, most recently used first, then the ones they pinned. Chats with the
- * same name in one project show once, as the latest; the project lists them all. Workers stay with the agent they work for:
+/** Other people's online agents on the person's AI Teammates list: the ones they look after, most recently used first, then
+ * the ones they pinned; never their own. Chats with the same name in one project show once, as the latest. Workers stay with the agent they work for:
  * in the left menu and its "What it runs" (#9057). */
 export function onlineAgentRows(bots: OrgSharedBot[]): OrgSharedBot[] {
-  const maintained = bots.filter(bot => bot.can_maintain && !bot.worker_for).sort((a, b) => (b.last_active_at || '').localeCompare(a.last_active_at || ''))
-  const pinned = bots.filter(bot => !bot.can_maintain && bot.pinned)
+  const maintained = bots.filter(bot => !bot.mine && bot.can_maintain && !bot.worker_for).sort((a, b) => (b.last_active_at || '').localeCompare(a.last_active_at || ''))
+  const pinned = bots.filter(bot => !bot.mine && !bot.can_maintain && bot.pinned)
   const seen = new Set<string>()
   const latest = maintained.filter(bot => {
     const key = nameKey(bot.connection_id, bot.project_id, bot.maker_id, bot.name)
@@ -28,7 +28,7 @@ export function sameAgent(row: TeamPanelAgent, bot: OrgSharedBot): boolean {
   return !!row.online_project && !!row.person_id && nameKey('', row.online_project, row.person_id, row.name) === nameKey('', bot.project_id, bot.maker_id, bot.name)
 }
 
-/** An online agent as a row of the one Agents list, with the same card as a Team agent. */
+/** An online agent as a row of the AI Teammates list, with the same card as a Team agent. */
 export function onlineAgentRow(bot: OrgSharedBot): TeamPanelAgent {
   return {
     id: bot.id, watch_key: bot.chat_key, address: bot.address, name: bot.name, person: bot.maker_name, person_id: bot.maker_id,

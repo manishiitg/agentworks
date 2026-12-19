@@ -466,8 +466,6 @@ it('lets each user hide Recommended and hide/restore sections into ⚙ without d
     expect(teamRequest).not.toHaveBeenCalledWith({ project: 'panel' }, '/checklists', 'POST', { action: 'setup_hint_dismiss' })
     await act(async () => byAria('Hide Catch up')!.click())
     expect(byText('Catch up')).toBeUndefined()
-    expect(host.textContent).toContain('All Team sections are tucked into ⚙.')
-    expect(byText('Show all')).toBeTruthy()
 
     // Opening a hidden section via sheet shows ‹ Back + Pin to panel and never duplicates panel sections.
     const { openTeamPanelSheet } = await import('./TeamPanelShell')
@@ -477,7 +475,6 @@ it('lets each user hide Recommended and hide/restore sections into ⚙ without d
     await act(async () => byText('Pin to panel')!.click())
     expect(host.textContent).toContain('Catch up')
     expect(byText('Pin to panel')).toBeUndefined()
-    expect(host.textContent).not.toContain('All Team sections are tucked into ⚙.')
   } finally {
     setupState.data = { setups: [], to_do: 0 }
     window.localStorage.clear()

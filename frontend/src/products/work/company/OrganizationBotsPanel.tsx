@@ -92,7 +92,7 @@ function byCompany(bots: OrgSharedBot[]): { name: string; shared: OrgSharedBot[]
 }
 
 /**
- * Organization › Agents (#8903, replacing Organization › Bots #8828 under unified_share): directory
+ * Organization › AI Teammates (#8903, replacing Organization › Bots #8828 under unified_share): directory
  * of the agents shared with the viewer and the ones the viewer shares, per company. Clicking a row asks the agent;
  * it never opens the maker's chat or exposes project files. Agents shared with nobody stay in their projects.
  */
@@ -188,7 +188,7 @@ export function OrganizationAgentsPanel({
       const resp = await orgAgentsApi.list()
       applyResponse(resp)
     } catch (cause) {
-      setLoadError(errorText(cause, unifiedShareRef.current ? 'Could not load organization agents.' : 'Could not load organization bots.'))
+      setLoadError(errorText(cause, unifiedShareRef.current ? 'Could not load AI Teammates.' : 'Could not load organization bots.'))
     } finally {
       setLoading(false)
     }
@@ -228,8 +228,7 @@ export function OrganizationAgentsPanel({
     })
   }, [bots, query])
 
-  const noun = unifiedShare ? 'agent' : 'bot'
-  const plural = unifiedShare ? 'agents' : 'bots'
+  const plural = unifiedShare ? 'AI Teammates' : 'bots'
 
   const handleAsk = (bot: OrgSharedBot, question?: string) => {
     setActionError('')
@@ -274,7 +273,7 @@ export function OrganizationAgentsPanel({
       closeOrg(false)
       return
     }
-    setNotice(`Open any chat and mention #${bot.name}${question ? ` (${question})` : ''} to ask this ${noun}.`)
+    setNotice(`Open any chat and mention #${bot.name}${question ? ` (${question})` : ''} to ask it.`)
   }
 
   const handleStopSharing = async (bot: OrgSharedBot) => {
@@ -403,7 +402,7 @@ export function OrganizationAgentsPanel({
           </button>
         </div>
         <p className="text-xs text-muted-foreground">
-          Click an {noun === 'agent' ? 'agent' : 'available bot'} to ask it a question. You only see its answers, not its chat or files. Your own open as normal chats.
+          Click {unifiedShare ? 'one' : 'an available bot'} to ask it a question. You only see its answers, not its chat or files. Your own open as normal chats.
         </p>
 
         {unavailable.length > 0 && !loadError && (

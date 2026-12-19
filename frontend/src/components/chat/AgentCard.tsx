@@ -20,7 +20,7 @@ import type { ActiveSessionInfo } from '../../services/api-types'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useSessionSlackWaits } from './ReplySlackWaits'
 import { AgentRunsList } from '../../products/work/AgentRunsList'
-import { useAgentRuns } from '../../products/work/agentRuns'
+import { useAgentRuns, useRunsPanelHidden } from '../../products/work/agentRuns'
 import { ActiveSlackWatchList, groupSlackWatches } from './SlackWatchPicker'
 import { isManageableSessionWatch, sessionWatchShortLabel, slackWaitShortLabel } from '../../utils/slackWaits'
 
@@ -196,6 +196,9 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
   const runsSession = clickToOpen && info?.slackWatchSession && !info.owner ? info.slackWatchSession : undefined
   const { list: runs } = useAgentRuns(runsSession?.sessionId, runsSession?.projectId)
   const runsOn = runs?.on === true && !phoneHeader
+  const runsPanel = useRunsPanelHidden()
+  const showRunsInPanel = runsPanel.hidden && <button type="button" onClick={() => runsPanel.setHidden(false)}
+    className="rounded py-1 text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Show in the right panel</button>
   const activeRuns = runs?.runs.filter(run => run.enabled && run.group !== 'app') ?? []
   const failedRuns = activeRuns.filter(run => run.status === 'failed')
   const dismiss = useCallback(() => {
@@ -392,6 +395,7 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
           {close('Close what it runs')}
         </div>
         <AgentRunsList session={runsSession.sessionId} projectId={runsSession.projectId} onAsk={info.onWatchPrompt && (prompt => finish(() => info.onWatchPrompt!(prompt)))} onLeave={dismiss} />
+        {showRunsInPanel}
       </> : at.view === 'automations' ? <>
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm font-semibold">Automations</p>
@@ -418,6 +422,7 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
       {!info.owner && !info.sharing && <AgentOnlineCopyStatus setup={info.setup} />}
       {runsOn && runsSession?.sessionId && <AgentDetailSection title="What it runs" value={failedRuns.length ? `${failedRuns.length} failed` : activeRuns.length ? `${activeRuns.length} on` : 'Nothing yet'}>
         <AgentRunsList session={runsSession.sessionId} projectId={runsSession.projectId} onAsk={info.onWatchPrompt && (prompt => finish(() => info.onWatchPrompt!(prompt)))} onLeave={dismiss} />
+        {showRunsInPanel}
         {addAutomation}
       </AgentDetailSection>}
       {!runsOn && (info.setup || info.onAutomations || info.onAddAutomation) && (clickToOpen

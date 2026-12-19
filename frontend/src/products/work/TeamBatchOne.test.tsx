@@ -34,10 +34,10 @@ it('does not confuse Pairing with sharing an agent', async () => {
   const rows = [paired, {...base,id:'two',name:'Guide',address:'agent:guide',shared:true},
     {...paired,id:'three',name:'Planner',address:'agent:planner',shared:true,can_pair_write:true}] as TeamPanelAgent[]
   const render = (agents: TeamPanelAgent[]) => act(async () =>
-    root.render(<TeamRoutes agents={agents} scope="here" target={{project:'here'}} openOwn={vi.fn()}/>))
+    root.render(<TeamRoutes agents={agents} scope="here" target={{project:'here'}}/>))
   try {
     await render(rows)
-    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Agents (2)"]')!
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="AI Teammates (2)"]')!
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(host.querySelector('[aria-label="Ask Guide"]')).toBeNull()
     await act(async () => toggle.click())
@@ -55,36 +55,21 @@ it('does not confuse Pairing with sharing an agent', async () => {
     const direct: TeamPanelAgent = {...base, id:'direct', shared:false, chat_readable:false,
       chat_private_line:'Ask only', mine:false, online:true, place:'server'}
     await render([direct, paired, {...direct,id:'denied',can_message:false}])
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Agents (1)"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="AI Teammates (1)"]')!.click())
     expect(host.querySelectorAll('[aria-label="Ask Release check"]')).toHaveLength(1)
     await render([{...direct,can_message:false}])
     expect(host.childElementCount).toBe(0)
   } finally { await act(async () => root.unmount()) }
 })
 
-it('lists my shared agents with Open, keeps private agents out, and pins a profile without opening a chat', async () => {
-  const host = document.body.appendChild(document.createElement('div'))
+it('never lists my own agents', async () => {
+  const host = document.createElement('div')
   const root = createRoot(host)
-  const openOwn = vi.fn()
-  const mine = {id:'own', name:'Reviewer', person:'Owner', mine:true, shared:true, can_message:false, purpose:'Release reviews'} as TeamPanelAgent
-  const rows = [mine, {...mine,id:'hidden',name:'Private helper',shared:false}]
+  const mine = {id:'own', name:'Reviewer', person:'Owner', mine:true, shared:true} as TeamPanelAgent
   try {
-    await act(async () => root.render(<TeamRoutes scope="team" agents={rows} target={{project:'team'}} openOwn={openOwn}/>))
-    const click = (name: string) => act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="' + name + '"]')!.click())
-    await click('Agents (1)')
-    expect(host.querySelector('[aria-label="View profile for Reviewer"]')?.getAttribute('title')).toBe('You')
-    expect(host.textContent).not.toContain('Private helper')
-    expect(host.querySelector('[aria-label="Ask Reviewer"]')).toBeNull()
-    await click('View profile for Reviewer')
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Release reviews')
-    expect(openOwn).not.toHaveBeenCalled()
-    await click('Open Reviewer')
-    expect(openOwn).toHaveBeenCalledWith(mine)
-    expect(document.querySelector('[role="tooltip"]')).toBeNull()
-  } finally {
-    await act(async () => root.unmount())
-    host.remove()
-  }
+    await act(async () => root.render(<TeamRoutes scope="team" agents={[mine]} target={{project:'team'}}/>))
+    expect(host.childElementCount).toBe(0)
+  } finally { await act(async () => root.unmount()) }
 })
 
 it('shows only profile details on Team Agent hover or focus, without sending an ask', async () => {
@@ -98,8 +83,8 @@ it('shows only profile details on Team Agent hover or focus, without sending an 
   mail.mockClear()
   vi.useFakeTimers()
   try {
-    await act(async () => root.render(<TeamRoutes scope="team" agents={[agent]} target={{project:'team'}} openOwn={vi.fn()}/>))
-    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Agents (1)"]')!
+    await act(async () => root.render(<TeamRoutes scope="team" agents={[agent]} target={{project:'team'}}/>))
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="AI Teammates (1)"]')!
     await act(async () => toggle.click())
     const ask = host.querySelector<HTMLButtonElement>('[aria-label="Ask Release helper"]')!
     expect(host.textContent).not.toContain('Maintainer')

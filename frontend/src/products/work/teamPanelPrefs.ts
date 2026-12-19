@@ -2,20 +2,20 @@ import { useEffect, useState } from 'react'
 import { captureChatIdentity } from '../../utils/chatIdentity'
 import type { TeamTabView, TeamTarget } from './teamApi'
 
-export type TeamPanelSectionKey = 'catch_up' | 'onboarding' | 'brain' | 'agents'
+export type TeamPanelSectionKey = 'catch_up' | 'onboarding' | 'brain'
 
+/** What ⚙ can hide. AI Teammates is not here: it always shows (owner, 19 Dec), also where it was hidden before. */
 export const TEAM_PANEL_SECTIONS: readonly { key: TeamPanelSectionKey; label: string }[] = [
   { key: 'catch_up', label: 'Catch up' },
   { key: 'onboarding', label: 'Recommended' },
   { key: 'brain', label: 'Team Brain' },
-  { key: 'agents', label: 'Agents' },
 ]
 
 /** Available toggleable Team panel sections for this view (#8839, #9031).
  * Duplicate Team Brain is omitted once the unified Brain panel is available,
  * and retained only when the viewer has no access to the Brain panel (e.g. projectUser). */
 export function availableTeamPanelSections(
-  view: Pick<TeamTabView, 'team' | 'team_panel' | 'panel_kind' | 'agents' | 'reachable' | 'online_agents_v1'> | undefined,
+  view: Pick<TeamTabView, 'team' | 'team_panel' | 'panel_kind'> | undefined,
   menuKeys?: readonly string[],
   options?: { includeBrain?: boolean },
 ): { key: TeamPanelSectionKey; label: string }[] {
@@ -25,15 +25,9 @@ export function availableTeamPanelSections(
     view.team_panel?.set_up_onboarding ||
     menuKeys?.includes('onboarding'),
   )
-  const hasAgents = Boolean(
-    view.online_agents_v1 ||
-    (view.agents || []).some(agent => Boolean(agent.id || agent.key) && (agent.mine ? agent.shared : Boolean(agent.can_message && agent.address && (agent.shared || (!agent.chat_invited && !agent.can_pair_write && !!agent.chat_private_line))))) ||
-    (view.reachable || []).some(row => !row.worker && Boolean(row.agent_id) && Boolean(row.address)),
-  )
   return TEAM_PANEL_SECTIONS.filter(section => {
     if (section.key === 'brain') return Boolean(options?.includeBrain)
     if (section.key === 'onboarding') return hasOnboarding
-    if (section.key === 'agents') return hasAgents
     return true
   })
 }
@@ -120,21 +114,11 @@ export function useTeamPanelPrefs(projectId: string, target?: Pick<TeamTarget, '
     setHidden(section, !readPrefs(scopeKey).hidden.includes(section))
   }
 
-  const showAll = () => {
-    const current = readPrefs(scopeKey)
-    if (!current.hidden.length) return
-    const next: TeamPanelPrefs = { ...current, hidden: [] }
-    writePrefs(scopeKey, next)
-    setPrefs(next)
-    console.info('[TEAM_PANEL] event=section_visibility', { project: logProject, user, section: 'all', hidden: false })
-  }
-
   return {
     scopeKey,
     hidden: hiddenSet,
     hideSection: (section: TeamPanelSectionKey) => setHidden(section, true),
     showSection: (section: TeamPanelSectionKey) => setHidden(section, false),
     toggleSection,
-    showAll,
   }
 }

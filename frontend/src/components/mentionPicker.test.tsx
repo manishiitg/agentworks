@@ -33,9 +33,9 @@ describe('buildGroupsFromMentionPicker (#7862)', () => {
     ],
   }
 
-  it('returns exact server group order: Your agents -> Team members -> Shared agents -> Linked project', () => {
+  it('returns exact server group order: Your agents -> Team members -> AI Teammates -> Linked project', () => {
     const { groups, flatItems } = buildGroupsFromMentionPicker(payload, '')
-    expect(groups.map(g => g.title)).toEqual(['Your agents', 'Team members', 'Shared agents', 'Backend API'])
+    expect(groups.map(g => g.title)).toEqual(['Your agents', 'Team members', 'AI Teammates', 'Backend API'])
     expect(flatItems).toHaveLength(5)
     expect(groups[1].items[0].kind).toBe('person')
     expect(groups[1].items[0].badge).toBe('Teammate')
@@ -68,7 +68,7 @@ describe('buildGroupsFromMentionPicker (#7862)', () => {
       ],
     }
     const { groups } = buildGroupsFromMentionPicker(withOrg, '')
-    expect(groups.map(g => g.title)).toEqual(['Your agents', 'Team members', 'Shared agents', 'Organization', 'Backend API'])
+    expect(groups.map(g => g.title)).toEqual(['Your agents', 'Team members', 'AI Teammates', 'Organization', 'Backend API'])
     const orgGroup = groups.find(g => g.key === 'org_agents')
     expect(orgGroup?.items).toHaveLength(1)
     expect(orgGroup?.items[0].badge).toBe('Security Desk')
@@ -76,7 +76,7 @@ describe('buildGroupsFromMentionPicker (#7862)', () => {
 
     const own = { ...withOrg.org_agents![0], id: 'agent:me/notes', target: 'agent:me/notes', kind: 'own_agent' as const, name: 'Release notes', project_name: 'Docs online' }
     const both = buildGroupsFromMentionPicker({ ...withOrg, org_agents: [...withOrg.org_agents!, own] }, '')
-    expect(both.groups.map(g => g.title)).toEqual(['Your agents', 'Team members', 'Shared agents', 'Your online agents', 'Organization', 'Backend API'])
+    expect(both.groups.map(g => g.title)).toEqual(['Your agents', 'Team members', 'AI Teammates', 'Your online agents', 'Organization', 'Backend API'])
     expect(both.groups[3].items.map(i => [i.label, i.badge])).toEqual([['Release notes', 'Docs online']])
 
     const filtered = buildGroupsFromMentionPicker(withOrg, 'security')
