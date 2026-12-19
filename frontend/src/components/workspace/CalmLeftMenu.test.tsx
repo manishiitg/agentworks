@@ -153,8 +153,8 @@ describe('Calm left menu (#4797)', () => {
     ))
     const [activeRow, ancestorRow] = [...host.querySelectorAll('button[role="listitem"]')]
     expect(activeRow.getAttribute('aria-current')).toBe('page')
-    expect(activeRow.className).toContain('bg-card')
-    expect(activeRow.className).toContain('ring-border/75')
+    expect(activeRow.className).toContain('--aw-row-active-bg')
+    expect(activeRow.className).toContain('--aw-row-active-ring')
     expect(activeRow.className).not.toContain('bg-primary')
     expect(activeRow.firstElementChild?.textContent).toBe('Selected chat')
     expect(activeRow.querySelector('[data-sidebar-active-bar]')).toBeNull()

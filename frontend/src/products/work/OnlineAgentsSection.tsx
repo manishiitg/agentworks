@@ -1,6 +1,6 @@
 import { PinOff } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
-import { sidebarAgentRowClass, sidebarSelectedRowClass } from '../../components/workspace/sidebarAgentLayout'
+import { sidebarAgentRowClass, sidebarHoverRowClass, sidebarRowRadiusClass, sidebarSelectedRowClass } from '../../components/workspace/sidebarAgentLayout'
 import { SidebarPinnedOrgAgents } from '../../components/workspace/SidebarPinnedOrgAgents'
 import { orgAgentsApi, type OrgSharedBot } from '../../api/orgAgents'
 import { useChatStore } from '../../stores/useChatStore'
@@ -59,7 +59,7 @@ export function SidebarPinnedAgents({ activeServer }: { activeServer: string }) 
     <div role="list" aria-label="Pinned agents" className="space-y-0.5">
       {pinned.map(bot => {
         const active = isDirectAskAgentShown(shown, bot.id)
-        return <div key={`${bot.connection_id || 'local'}:${bot.id}`} role="listitem" data-testid="sidebar-pinned-online-agent" className={`group relative flex min-w-0 items-center rounded-md ${active ? sidebarSelectedRowClass : 'hover:bg-muted'}`}>
+        return <div key={`${bot.connection_id || 'local'}:${bot.id}`} role="listitem" data-testid="sidebar-pinned-online-agent" className={`group relative flex min-w-0 items-center ${sidebarRowRadiusClass} ${active ? sidebarSelectedRowClass : sidebarHoverRowClass}`}>
           <button type="button" aria-current={active ? 'page' : undefined} onClick={() => open(bot)}
             title={[bot.mine ? bot.name : `${bot.name} · ${bot.maker_name}`, bot.project_name ? `In ${bot.project_name}` : '', bot.purpose].filter(Boolean).join('\n')}
             className={`min-w-0 flex-1 ${sidebarAgentRowClass} gap-2 pr-7 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? 'font-medium text-foreground' : 'text-foreground/90 group-hover:text-foreground'}`}>

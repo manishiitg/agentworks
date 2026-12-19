@@ -19,7 +19,7 @@ import {
   type PinnedAskAgent,
   type SharedPinScope,
 } from '../../products/work/sharedAgentPins'
-import { sidebarAgentRowClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
+import { sidebarAgentRowClass, sidebarHoverRowClass, sidebarRowRadiusClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
 
 /**
  * Renders user-pinned Organization › Agents in the left sidebar (`Shared with you`), hidden when empty (#8903).
@@ -91,7 +91,7 @@ export function SidebarPinnedOrgAgents({ activeServer }: { activeServer: string 
               key={`${scope.server}:${pin.id}`}
               data-testid="sidebar-pinned-org-ask"
               data-id={pin.id}
-              className={`group relative flex min-w-0 items-center rounded-md ${active ? sidebarSelectedRowClass : 'hover:bg-muted'}`}
+              className={`group relative flex min-w-0 items-center ${sidebarRowRadiusClass} ${active ? sidebarSelectedRowClass : sidebarHoverRowClass}`}
             >
               <button
                 type="button"

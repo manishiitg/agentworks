@@ -1760,25 +1760,26 @@
 }
 /* App-wide colors inherit into navigation and portaled dialogs. Explicit
    report/force-light themes still define their own tokens on their boundary. */
-/* Chat scale is layered over the same app-wide typography tokens. */
+/* Chat scale is layered over the same app-wide typography tokens.
+   Use :where() on the outer boundary and no !important so custom themes and --aw-prose-line-height override cleanly (#9139). */
 html:is([data-appearance="dark"], [data-appearance="light"]) [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) {
   font-family: var(--app-font, system-ui);
   font-size: calc(var(--app-font-size, 14px) * var(--chat-scale, 1));
   background: hsl(var(--background));
   color: hsl(var(--foreground));
 }
-html:is([data-appearance="dark"], [data-appearance="light"]) [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown,
-html:is([data-appearance="dark"], [data-appearance="light"]) [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown :is(p, li) {
-  font-family: var(--chat-font, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif) !important;
-  font-size: calc(var(--app-font-size, 14px) * var(--chat-scale, 1)) !important;
-  line-height: calc(var(--app-font-size, 14px) * 1.72 * var(--chat-scale, 1)) !important;
+:where(html:is([data-appearance="dark"], [data-appearance="light"]) [data-chat-find-scope]:not(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown,
+:where(html:is([data-appearance="dark"], [data-appearance="light"]) [data-chat-find-scope]:not(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown :is(p, li) {
+  font-family: var(--chat-font, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif);
+  font-size: calc(var(--app-font-size, 14px) * var(--chat-scale, 1));
+  line-height: var(--aw-prose-line-height, calc(var(--app-font-size, 14px) * 1.72 * var(--chat-scale, 1)));
   font-weight: 400;
 }
-html:is([data-appearance="dark"], [data-appearance="light"]) [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) [data-testid="transcript-user-bubble"],
-html:is([data-appearance="dark"], [data-appearance="light"]) [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) [data-chat-composer] {
-  font-family: var(--chat-font, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif) !important;
-  font-size: calc(var(--app-font-size, 14px) * var(--chat-scale, 1)) !important;
-  line-height: calc(var(--app-font-size, 14px) * 1.5714 * var(--chat-scale, 1)) !important;
+:where(html:is([data-appearance="dark"], [data-appearance="light"]) [data-chat-find-scope]:not(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) [data-testid="transcript-user-bubble"],
+:where(html:is([data-appearance="dark"], [data-appearance="light"]) [data-chat-find-scope]:not(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) [data-chat-composer] {
+  font-family: var(--chat-font, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif);
+  font-size: calc(var(--app-font-size, 14px) * var(--chat-scale, 1));
+  line-height: calc(var(--app-font-size, 14px) * 1.5714 * var(--chat-scale, 1));
   font-weight: 400;
 }
 html:is([data-appearance="dark"], [data-appearance="light"]) [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) [data-testid="terminal-clear-view"] {
@@ -1857,21 +1858,22 @@ html.light[data-appearance="light"] .text-amber-200:not(:where(.dark *, [data-re
 html.light[data-appearance="light"] :is(.border-neutral-800, .border-neutral-800\/80, .border-neutral-700):not(:where(.dark *, [data-report-theme] *)) { border-color: hsl(var(--border)); }
 
 /* Keep code compact without making whole replies look like terminal output. */
-html[data-appearance] .conversation-markdown :is(code, pre):not(:where(.force-light *, [data-report-theme] *)) {
-  font-family: var(--runloop-mono) !important;
-  font-size: calc(var(--app-code-size, 12px) * var(--chat-scale, 1)) !important;
+:where(html[data-appearance]) .conversation-markdown :is(code, pre):not(:where(.force-light *, [data-report-theme] *)) {
+  font-family: var(--runloop-mono);
+  font-size: calc(var(--app-code-size, 12px) * var(--chat-scale, 1));
   line-height: calc(20px * var(--chat-scale, 1));
 }
-html[data-appearance] .agent-inbox-prose .conversation-markdown :is(p, li) {
-  font-size: calc(13px * var(--chat-scale, 1)) !important;
-  line-height: calc(20px * var(--chat-scale, 1)) !important;
+:where(html[data-appearance]) .agent-inbox-prose .conversation-markdown :is(p, li) {
+  font-size: calc(13px * var(--chat-scale, 1));
+  line-height: calc(20px * var(--chat-scale, 1));
 }
 
 /* One app-wide typography boundary. Authored documents retain their own design. */
 html[data-appearance] { --runloop-mono: var(--app-code-font, monospace); }
 html[data-appearance] :is(button, input, select, textarea):not(:where(.force-light *, [data-report-theme] *)) { font-family: inherit; }
-html[data-appearance] :is(code, pre, .font-mono):not(:where(.force-light *, [data-report-theme] *)) { font-family: var(--app-code-font, monospace) !important; }
-html[data-appearance] :is(code, pre):not(:where(.force-light *, [data-report-theme] *)) { font-size: var(--app-code-size, 12px); }
+:where(html[data-appearance]) :is(code, pre):not(:where(.force-light *, [data-report-theme] *)),
+:where(html[data-appearance]) .font-mono:not(:where(.force-light *, [data-report-theme] *)) { font-family: var(--app-code-font, monospace); }
+:where(html[data-appearance]) :is(code, pre):not(:where(.force-light *, [data-report-theme] *)) { font-size: var(--app-code-size, 12px); }
 .force-light, [data-report-theme] {
   font-family: var(--report-font-sans, system-ui);
   font-size: 14px;
@@ -1939,14 +1941,11 @@ html[data-appearance] :is(code, pre):not(:where(.force-light *, [data-report-the
    operational typography used by reports and tool output. */
 .conversation-markdown p,
 .conversation-markdown li {
-  font-size: 0.9375rem;
-  line-height: var(--aw-prose-line-height, 1.75rem);
+  font-size: calc(var(--app-font-size, 14px) * var(--chat-scale, 1));
+  line-height: var(--aw-prose-line-height, calc(var(--app-font-size, 14px) * 1.72 * var(--chat-scale, 1)));
 }
 .conversation-markdown :is(h1, h2, h3, h4) {
   font-family: var(--aw-heading-font, inherit);
-}
-.conversation-markdown blockquote {
-  border-left-color: var(--aw-blockquote-border, hsl(var(--border)));
 }
 .conversation-markdown p {
   margin-bottom: 0.95rem;
@@ -1961,7 +1960,7 @@ html[data-appearance] :is(code, pre):not(:where(.force-light *, [data-report-the
 }
 .conversation-markdown :not(pre) > code {
   padding: 0.05rem 0.28rem;
-  font-size: 0.84em;
+  font-size: calc(var(--app-code-size, 12px) * var(--chat-scale, 1));
   font-weight: 450;
   line-height: inherit;
   word-break: normal !important;

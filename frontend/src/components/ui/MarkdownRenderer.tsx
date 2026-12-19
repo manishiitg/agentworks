@@ -1186,7 +1186,7 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
                     document.documentElement.classList.contains('dark-plus')
 
       return (
-        <div className="my-4 min-w-0 max-w-full overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700 shadow-sm">
+        <div className="my-4 min-w-0 max-w-full overflow-x-auto rounded-lg border [border-color:var(--aw-code-block-border,hsl(var(--border)))] shadow-sm">
           <Suspense
             fallback={(
               <pre className="m-0 overflow-x-auto p-4 text-xs leading-6 text-gray-700 dark:text-gray-300">
@@ -1350,7 +1350,7 @@ const MARKDOWN_STATIC_COMPONENTS = {
   ol: ({ children }: { children?: React.ReactNode }) => <ol className="list-decimal list-outside mb-2 space-y-1 pl-6 min-w-0">{children}</ol>,
   li: ({ children }: { children?: React.ReactNode }) => <li className="pl-1 text-sm break-words overflow-wrap-anywhere leading-6 text-foreground/85">{children}</li>,
   blockquote: ({ children }: { children?: React.ReactNode }) => (
-    <blockquote className="border-l-4 border-blue-500 dark:border-blue-400 pl-4 py-1.5 my-2 bg-blue-50 dark:bg-blue-900/20 rounded-r text-sm break-words overflow-wrap-anywhere text-gray-700 dark:text-gray-300 italic">
+    <blockquote className="border-l-4 [border-left-color:var(--aw-blockquote-border,#3b82f6)] dark:[border-left-color:var(--aw-blockquote-border,#60a5fa)] pl-4 py-1.5 my-2 bg-blue-50 dark:bg-blue-900/20 rounded-r text-sm break-words overflow-wrap-anywhere text-gray-700 dark:text-gray-300 italic">
       {children}
     </blockquote>
   ),

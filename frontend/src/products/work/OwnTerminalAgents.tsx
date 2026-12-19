@@ -8,7 +8,7 @@ import { useAuthStore } from '../../stores/useAuthStore'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
-import { sidebarAgentListClass, sidebarAgentRowClass, sidebarSelectedRowClass } from '../../components/workspace/sidebarAgentLayout'
+import { sidebarAgentListClass, sidebarAgentRowClass, sidebarHoverRowClass, sidebarSelectedRowClass } from '../../components/workspace/sidebarAgentLayout'
 
 export type OwnTerminalAgent = { activity?:'Working'|'Waiting for you'|'Idle'|'Offline'; audience?: string; shared?: boolean; id: string; name: string; provider: string; provider_name: string; app?: 'desktop'; address: string; online: boolean; presence: string }
 
@@ -104,7 +104,7 @@ export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspac
       item.presence === 'Terminal closed' ? 'Terminal closed' : '',
       teamShare?.tooltip || '',
     ].filter(Boolean).join(' · ')
-    return <button key={item.id} type="button" role="listitem" data-theme-row="agent" data-theme-agent-state={mark || 'quiet'} data-theme-agent-selected={selected === item.id ? 'true' : 'false'} aria-current={selected===item.id?'page':undefined} title={title} onClick={() => openTerminalConversation(projectId, current.target, item, true)} className={`group relative ${sidebarAgentRowClass} gap-2 ${selected===item.id?sidebarSelectedRowClass:'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
+    return <button key={item.id} type="button" role="listitem" data-theme-row="agent" data-theme-agent-state={mark || 'quiet'} data-theme-agent-selected={selected === item.id ? 'true' : 'false'} aria-current={selected===item.id?'page':undefined} title={title} onClick={() => openTerminalConversation(projectId, current.target, item, true)} className={`group relative ${sidebarAgentRowClass} gap-2 ${selected===item.id?sidebarSelectedRowClass:`text-muted-foreground ${sidebarHoverRowClass} hover:text-foreground`}`}>
       <CodingCliIcon provider={item.provider} label={item.app === 'desktop' ? `${item.provider_name} desktop app` : item.provider_name} />
       <span className="min-w-0 flex-1 truncate">{item.name}</span>
       {mark ? <AgentMark state={mark} dot /> : <AgentInTeamMark share={teamShare} />}

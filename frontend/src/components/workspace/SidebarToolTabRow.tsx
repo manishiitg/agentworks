@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { FileText, Globe, LayoutDashboard, ListChecks, MoreHorizontal, PanelRight, PinOff, Terminal as TerminalIcon, Users, Workflow } from 'lucide-react'
 import { type SidebarPageKind, type SidebarToolTab } from '../../products/work/sidebarToolTabs'
-import { menuItem, nameInput, sidebarSelectedRowClass } from './sidebarAgentLayout'
+import { menuItem, nameInput, sidebarHoverRowClass, sidebarRowRadiusClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
 
 function sidebarPageIcon(page: SidebarPageKind) {
   const cls = 'h-3.5 w-3.5 shrink-0 text-muted-foreground'
@@ -104,7 +104,7 @@ export function SidebarToolTabRow({
       data-testid={isPage ? `sidebar-tool-tab-page-${tab.page}` : `sidebar-tool-tab-${tab.kind}`}
       data-tool-tab-id={tab.id}
       data-pin-unavailable={unavailable ? 'true' : undefined}
-      className={`group relative rounded-md ${active ? sidebarSelectedRowClass : 'hover:bg-muted'}`}
+      className={`group relative ${sidebarRowRadiusClass} ${active ? sidebarSelectedRowClass : sidebarHoverRowClass}`}
     >
       <div className="flex min-w-0 items-center">
         <button

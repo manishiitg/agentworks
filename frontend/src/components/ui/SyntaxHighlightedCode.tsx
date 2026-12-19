@@ -47,7 +47,7 @@ const SyntaxHighlightedCode: React.FC<SyntaxHighlightedCodeProps> = ({ code, lan
         maxWidth: '100%',
         width: '100%',
         boxSizing: 'border-box',
-        background: effectiveDark ? '#1f2937' : '#f9fafb',
+        background: `var(--aw-code-block-bg, ${effectiveDark ? '#1f2937' : '#f9fafb'})`,
       }}
       codeTagProps={{
         style: {
