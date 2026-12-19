@@ -22,7 +22,7 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
   const avatar=stack.querySelector<HTMLButtonElement>('button')!
   expect(avatar.style.width).toBe('20px');expect(avatar.style.height).toBe('20px')
   expect(avatar.style.minWidth).toBe('20px');expect(avatar.style.padding).toBe('0px')
-  expect(stack.querySelectorAll('[aria-label="Mac online"]')).toHaveLength(1)
+  expect(stack.querySelectorAll('[aria-label="Online"]')).toHaveLength(1)
   await act(async()=>stack.querySelector('button')!.click());expect(select).toHaveBeenLastCalledWith('person-0')
   await act(async()=>stack.querySelector<HTMLButtonElement>('[aria-label="More Team people"]')!.click())
   await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Show Teammate 6\'s agents"]')!.click());expect(select).toHaveBeenLastCalledWith('person-6')
@@ -43,11 +43,11 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
   await act(async()=>root.render(<TeamPanelHeader view={view} onCatchUp={catchUpClick}/>))
   const catchUpBtn=[...host.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='Catch up')!
   await act(async()=>catchUpBtn.click());expect(catchUpClick).toHaveBeenCalledOnce()
-  // #8127: where the hosting server has company Teams on it sends the project as the header: "<project> · N online".
+  // #8127: where the hosting server has company Teams on it sends the project as the header. The green dots say who is online, with no count (owner, 19 Dec).
   await act(async()=>root.render(<TeamPanelHeader view={{...view,team_panel:{online:2}}}/>))
   expect(host.textContent).toContain('Team · Design workspace')
   await act(async()=>root.render(<TeamPanelHeader view={{...view,team_panel:{online:2,header:'Example project'}}}/>))
-  expect(host.textContent).toContain('Example project· 2 online');expect(host.textContent).not.toContain('Team ·')
+  expect(host.textContent).toContain('Example project');expect(host.textContent).not.toContain('online');expect(host.querySelector('[data-id="person-0"]')?.getAttribute('title')).toBe('Teammate 0 · Online');expect(host.textContent).not.toContain('Team ·')
   await act(async()=>root.render(<TeamPanelHeader fallback="Team off"/>))
   expect(host.textContent).toBe('Team off');expect(host.querySelector('[role="img"]')).toBeNull()
  } finally {await act(async()=>root.unmount())}
