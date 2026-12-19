@@ -84,11 +84,16 @@ export const componentRenderers = {
 } satisfies Record<keyof typeof catalog, unknown>
 // These wrappers expose the same shared shadcn primitives to authored TSX.
 type DirectProps = Record<string, any> & { children?: ReactNode; slots?: Record<string, ReactNode>; on?: Record<string, () => void>; onPress?: () => void; bindings?: Record<string, string> }
+// Components whose words are a prop also take them as children, as authored TSX writes them: <Badge>Sample data</Badge>.
+const wordProps: Partial<Record<keyof typeof componentRenderers, string>> = { Heading: 'text', Text: 'text', Badge: 'text', Button: 'label', Link: 'label', Toggle: 'label', FunctionButton: 'label', Alert: 'message' }
+const asWords = (children: ReactNode) => Array.isArray(children) && children.every(child => typeof child === 'string' || typeof child === 'number') ? children.join('') : children
 function direct(name: keyof typeof componentRenderers) {
   const Component = componentRenderers[name] as React.ComponentType<any>
   return function PlatformComponent({ children, slots, on: events = {}, onPress, bindings, ...props }: DirectProps) {
     const store = useDashboardStore()
     for (const [key, path] of Object.entries(bindings ?? {})) props[key] = store.get(path)
+    const words = wordProps[name]
+    if (words && props[words] == null && children != null) props[words] = asWords(children)
     const emit = (event: string) => (events[event] ?? (event === 'press' ? onPress : undefined))?.()
     return <Component props={props} children={children} slots={slots} bindings={bindings} emit={emit} on={(event: string) => ({ emit: () => emit(event), bound: Boolean(events[event] || (event === 'press' && onPress)), shouldPreventDefault: false })} />
   }
