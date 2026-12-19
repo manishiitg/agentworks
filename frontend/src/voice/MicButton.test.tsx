@@ -319,7 +319,7 @@ it('shows thumb-friendly Cancel and Send/Done buttons on touch devices and switc
   })
 
   const micBtn = host.querySelector<HTMLButtonElement>('[data-testid="chat-input-mic-button"]')!
-  expect(micBtn.className).toContain('h-10 w-10')
+  expect(micBtn.className).toContain('h-11 w-11')
 
   const cancelBtn = bannerHost.querySelector<HTMLButtonElement>('[data-testid="voice-cancel-button"]')!
   const finishBtn = bannerHost.querySelector<HTMLButtonElement>('[data-testid="voice-finish-button"]')!

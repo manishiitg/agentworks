@@ -600,7 +600,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
     }
   })
 
-  it('uses Push Chat navigation (hides bottom bar inside chat, ← returns home) and renders searchable Chats tab (#7392)', async () => {
+  it('shows one Inbox with every chat on it, opens a chat full screen, and ← returns to the Inbox', async () => {
     window.history.replaceState({}, '', '/projects/proj-1?agent=agent-a&mobile_tab=needs')
     mocks.chatTabs = {
       'tab-a': {
@@ -648,38 +648,30 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
         )
       })
 
-      // Home tab bar shows Needs you + Chats
-      expect(host.querySelector('[data-testid="mobile-companion-nav"]')).not.toBeNull()
-      const chatsTabBtn = host.querySelector('[data-testid="mobile-tab-chats"]') as HTMLButtonElement | null
-      expect(chatsTabBtn).toBeTruthy()
-      await act(async () => {
-        chatsTabBtn!.click()
-      })
-
-      // Chats tab lists agents grouped under project
-      const chatsView = host.querySelector('[data-testid="mobile-chats-tab"]')
+      // One home, the Inbox: no bottom tab bar, and every chat is listed on it, grouped under its project.
+      expect(host.querySelector('[data-testid="mobile-companion-nav"]')).toBeNull()
+      const chatsView = host.querySelector('[data-testid="mobile-needs-tab"] [data-testid="mobile-all-chats"]')
       expect(chatsView).toBeTruthy()
       expect(chatsView!.textContent).toContain('Billing API')
       expect(chatsView!.textContent).toContain('API Helper')
       expect(chatsView!.textContent).toContain('Docs Writer')
 
-      // Tapping an agent pushes into Full-screen Chat and hides the bottom tab bar
+      // Tapping an agent opens it full screen
       const agentBtn = Array.from(chatsView!.querySelectorAll('button')).find(b => b.textContent?.includes('Docs Writer'))
       expect(agentBtn).toBeTruthy()
       await act(async () => {
         agentBtn!.click()
       })
-      expect(host.querySelector('[data-testid="mobile-companion-nav"]')).toBeNull()
+      expect(host.querySelector('[data-testid="mobile-needs-tab"]')).toBeNull()
       expect(host.querySelector('[data-testid="mobile-more-button"]')).not.toBeNull()
 
-      // Tapping ← Back returns to the Chats home tab with bottom nav restored
+      // Tapping ← Back returns to the Inbox
       const backBtn = host.querySelector('[data-testid="mobile-chat-back-button"]') as HTMLButtonElement | null
       expect(backBtn).toBeTruthy()
       await act(async () => {
         backBtn!.click()
       })
-      expect(host.querySelector('[data-testid="mobile-chats-tab"]')).not.toBeNull()
-      expect(host.querySelector('[data-testid="mobile-companion-nav"]')).not.toBeNull()
+      expect(host.querySelector('[data-testid="mobile-all-chats"]')).not.toBeNull()
     } finally {
       await act(async () => root.unmount())
       host.remove()
@@ -746,7 +738,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
     }
   })
 
-  it('returns to Chats on Back even when openAgentTab dispatches the real open-agent-chat event synchronously', async () => {
+  it('returns to the Inbox on Back even when openAgentTab dispatches the real open-agent-chat event synchronously', async () => {
     window.history.replaceState({}, '', '/projects/proj-1?mobile_tab=needs')
     mocks.chatTabs = {
       'tab-a': {
@@ -797,17 +789,8 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
       // Starts on Needs you: mobile chat visibility store reports hidden chat.
       expect(useMobileChatVisibilityStore.getState()).toMatchObject({ mounted: true, tab: 'needs' })
 
-      // Switch to Chats tab.
-      const chatsTabBtn = host.querySelector('[data-testid="mobile-tab-chats"]') as HTMLButtonElement | null
-      expect(chatsTabBtn).toBeTruthy()
-      await act(async () => {
-        chatsTabBtn!.click()
-      })
-      expect(host.querySelector('[data-testid="mobile-chats-tab"]')).toBeTruthy()
-      expect(useMobileChatVisibilityStore.getState()).toMatchObject({ mounted: true, tab: 'chats' })
-
-      // Tap the chat row inside Chats (which triggers real agentworks:open-agent-chat synchronously).
-      const rowBtn = Array.from(host.querySelectorAll('[data-testid="mobile-chats-tab"] button')).find(btn =>
+      // Tap the chat row in the Inbox's chat list (which triggers real agentworks:open-agent-chat synchronously).
+      const rowBtn = Array.from(host.querySelectorAll('[data-testid="mobile-all-chats"] button')).find(btn =>
         btn.textContent?.includes('API Helper'),
       ) as HTMLButtonElement | undefined
       expect(rowBtn).toBeTruthy()
@@ -815,19 +798,17 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
         rowBtn!.click()
       })
 
-      expect(host.querySelector('[data-testid="mobile-chats-tab"]')).toBeNull()
+      expect(host.querySelector('[data-testid="mobile-all-chats"]')).toBeNull()
       expect(host.querySelector('[data-testid="mobile-chat-back-button"]')).toBeTruthy()
       expect(useMobileChatVisibilityStore.getState()).toMatchObject({ mounted: true, tab: 'chat' })
 
-      // Tap Back -> must return to Chats, not Needs you.
+      // Back returns to the Inbox.
       const backBtn = host.querySelector('[data-testid="mobile-chat-back-button"]') as HTMLButtonElement
-      expect(backBtn.textContent).toContain('Chats')
       await act(async () => {
         backBtn.click()
       })
-      expect(host.querySelector('[data-testid="mobile-chats-tab"]')).toBeTruthy()
-      expect(host.querySelector('[data-testid="mobile-needs-tab"]')).toBeNull()
-      expect(useMobileChatVisibilityStore.getState()).toMatchObject({ mounted: true, tab: 'chats' })
+      expect(host.querySelector('[data-testid="mobile-needs-tab"]')).toBeTruthy()
+      expect(useMobileChatVisibilityStore.getState()).toMatchObject({ mounted: true, tab: 'needs' })
     } finally {
       await act(async () => root.unmount())
       host.remove()
@@ -835,7 +816,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
     expect(useMobileChatVisibilityStore.getState()).toMatchObject({ mounted: false, tab: null })
   })
 
-  it('labels Back as Needs you when opened from Chat and responds to agentworks:open-mobile-tab (#7442)', async () => {
+  it('labels Back as Inbox when opened from Chat and responds to agentworks:open-mobile-tab (#7442)', async () => {
     window.history.replaceState({}, '', '/projects/proj-1?agent=agent-a&mobile_tab=chat')
     mocks.chatTabs = {
       'tab-a': {
@@ -873,8 +854,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
 
       const backBtn = host.querySelector('[data-testid="mobile-chat-back-button"]') as HTMLButtonElement | null
       expect(backBtn).toBeTruthy()
-      expect(backBtn!.textContent).toContain('Needs you')
-      expect(backBtn!.getAttribute('aria-label')).toBe('Back to Needs you')
+      expect(backBtn!.getAttribute('aria-label')).toBe('Back to Inbox')
 
       // Custom event from the mobile drawer jumps directly to Needs you.
       await act(async () => {

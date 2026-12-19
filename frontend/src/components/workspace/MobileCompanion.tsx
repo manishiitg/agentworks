@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent as ReactTouchEvent } from 'react'
 import {
   AlertCircle,
   ArrowLeft,
@@ -424,7 +424,6 @@ export function MobileCompanion({
   chat,
 }: MobileCompanionProps) {
   const [tab, setTab] = useState<MobileCompanionTab>(() => mobileCompanionTabFromSearch(window.location.search) || 'chat')
-  const [prevHomeTab, setPrevHomeTab] = useState<'needs' | 'chats'>('needs')
   const tabRef = useRef<MobileCompanionTab>(tab)
   tabRef.current = tab
 
@@ -475,6 +474,22 @@ export function MobileCompanion({
     })
   }, [])
 
+  // Swipe right from the left edge of a chat goes back to the Inbox, as in native apps (an installed PWA has no
+  // browser back gesture). Only a touch that starts at the edge counts, so sideways scrolling in replies still works.
+  const edgeSwipe = useRef<{ x: number; y: number } | null>(null)
+  const onEdgeSwipeStart = useCallback((event: ReactTouchEvent) => {
+    const touch = event.touches[0]
+    edgeSwipe.current = touch && touch.clientX <= 24 ? { x: touch.clientX, y: touch.clientY } : null
+  }, [])
+  const onEdgeSwipeEnd = useCallback((event: ReactTouchEvent) => {
+    const start = edgeSwipe.current
+    edgeSwipe.current = null
+    const touch = event.changedTouches[0]
+    if (!start || !touch) return
+    const dx = touch.clientX - start.x
+    if (dx > 80 && Math.abs(touch.clientY - start.y) < dx / 2) setTab('needs')
+  }, [])
+
   // Register the mobile sidebar menu slot so AppSidebar's hamburger drawer button stays reachable.
   const ownLeadingSlot = useRef<HTMLDivElement | null>(null)
   const registerLeading = useCallback((node: HTMLDivElement | null) => {
@@ -498,17 +513,11 @@ export function MobileCompanion({
     const syncFromUrl = () => {
       const requested = mobileCompanionTabFromSearch(window.location.search)
       if (requested) {
-        if (requested === 'chat' && tabRef.current !== 'chat') {
-          setPrevHomeTab(tabRef.current)
-        }
         tabRef.current = requested
         setTab(requested)
       }
     }
     const onOpenAgentChat = () => {
-      if (tabRef.current !== 'chat') {
-        setPrevHomeTab(tabRef.current)
-      }
       tabRef.current = 'chat'
       setTab('chat')
       setSwitcherOpen(false)
@@ -516,10 +525,7 @@ export function MobileCompanion({
     }
     const onOpenMobileTab = (event: Event) => {
       const next = (event as CustomEvent<{ tab?: MobileCompanionTab }>).detail?.tab
-      if (next !== 'needs' && next !== 'chats' && next !== 'chat') return
-      if (next === 'chat' && tabRef.current !== 'chat') {
-        setPrevHomeTab(tabRef.current)
-      }
+      if (next !== 'needs' && next !== 'chat') return
       tabRef.current = next
       setTab(next)
       setSwitcherOpen(false)
@@ -1135,10 +1141,6 @@ export function MobileCompanion({
             Object.values(liveTabs).find(t => t.sessionId === targetSessionId)
           : undefined)
       if (matchedTab) {
-        const homeBeforeOpen = tabRef.current
-        if (homeBeforeOpen !== 'chat') {
-          setPrevHomeTab(homeBeforeOpen)
-        }
         tabRef.current = 'chat'
         if (matchedTab.metadata?.agentProfileId === 'work') {
           openAgentTab(matchedTab.tabId)
@@ -1154,10 +1156,6 @@ export function MobileCompanion({
         opts.session ||
         (targetSessionId ? activeSessionsCache.find(s => s.session_id === targetSessionId) : undefined)
       if (session) {
-        const homeBeforeOpen = tabRef.current
-        if (homeBeforeOpen !== 'chat') {
-          setPrevHomeTab(homeBeforeOpen)
-        }
         await openGlobalActivitySession(session)
         tabRef.current = 'chat'
         setTab('chat')
@@ -1342,18 +1340,20 @@ export function MobileCompanion({
 
   return (
     <div className="flex flex-1 h-full min-h-0 w-full flex-col overflow-hidden bg-background" data-testid="mobile-companion">
-      {/* Native 56px mobile header — 3 clean zones in Chat, Home title + actions on Needs you / Chats (#7392) */}
+      {/* Slim 48px phone header: Back · agent · ••• in a chat; Inbox title and actions on the Inbox (#7392) */}
       {tab === 'chat' ? (
-        <header className="z-30 flex h-14 shrink-0 items-center gap-1 border-b border-border bg-card/95 px-1.5 backdrop-blur-md">
+        <header className="z-30 flex h-12 shrink-0 items-center gap-0.5 border-b border-border bg-card/95 px-1 backdrop-blur-md">
           <button
             type="button"
-            onClick={() => setTab(prevHomeTab)}
-            aria-label={prevHomeTab === 'chats' ? 'Back to Chats' : 'Back to Needs you'}
+            onClick={() => setTab('needs')}
+            aria-label="Back to Inbox"
             data-testid="mobile-chat-back-button"
-            className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl px-2 text-sm font-semibold text-foreground transition-transform hover:bg-muted active:scale-95"
+            className="relative inline-flex h-11 w-10 shrink-0 items-center justify-center rounded-xl text-foreground transition-transform hover:bg-muted active:scale-95"
           >
             <ArrowLeft className="h-5 w-5 shrink-0" aria-hidden="true" />
-            <span className="max-[359px]:hidden">{prevHomeTab === 'chats' ? 'Chats' : 'Needs you'}</span>
+            {unifiedNeeds.length > 0 && (
+              <span aria-hidden="true" className={`absolute right-1 top-2 h-2 w-2 rounded-full ring-2 ring-card ${hasBlockingNeeds ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+            )}
           </button>
 
           {/* Center identity: tappable agent title (opens quick switcher) + Team box (#7449) */}
@@ -1377,10 +1377,10 @@ export function MobileCompanion({
                 }`}
               />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-base font-bold leading-tight text-foreground">
+                <span className="block truncate text-[15px] font-bold leading-tight text-foreground">
                   {currentAgentName}
                 </span>
-                <span className="flex items-center gap-1 truncate text-xs leading-tight text-muted-foreground">
+                <span className="flex items-center gap-1 truncate text-[11px] leading-tight text-muted-foreground">
                   <span className="truncate">{teammateIdentity ? teammateIdentity.person : projectName}</span>
                   {teammateIdentity ? (
                     <>
@@ -1435,26 +1435,24 @@ export function MobileCompanion({
           </button>
         </header>
       ) : (
-        <header className="z-30 flex h-14 shrink-0 items-center gap-1.5 border-b border-border bg-card/95 px-2.5 backdrop-blur-md">
+        <header className="z-30 flex h-12 shrink-0 items-center gap-1 border-b border-border bg-card/95 px-2 backdrop-blur-md">
           <div ref={registerLeading} data-product-navigation-leading-slot className="contents empty:hidden" />
 
           <div data-testid="mobile-header-identity" className="min-w-0 flex-1 px-1">
             <h1 className="truncate text-[18px] font-bold tracking-tight text-foreground">
-              {tab === 'needs' ? 'Needs you' : 'Chats'}
+              Inbox
             </h1>
           </div>
 
-          {tab === 'needs' && (
-            <button
-              type="button"
-              onClick={() => void handleManualRefresh()}
-              aria-label="Refresh"
-              data-testid="mobile-refresh-button"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-transform hover:bg-muted hover:text-foreground active:scale-95"
-            >
-              <RefreshCw className={`h-5 w-5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void handleManualRefresh()}
+            aria-label="Refresh"
+            data-testid="mobile-refresh-button"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-transform hover:bg-muted hover:text-foreground active:scale-95"
+          >
+            <RefreshCw className={`h-5 w-5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+          </button>
 
           <button
             type="button"
@@ -1475,7 +1473,12 @@ export function MobileCompanion({
 
       {/* Main content area — Chat stays mounted so SSE streams and drafts never drop */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className={tab === 'chat' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'} aria-hidden={tab !== 'chat'}>
+        <div
+          className={tab === 'chat' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}
+          aria-hidden={tab !== 'chat'}
+          onTouchStart={onEdgeSwipeStart}
+          onTouchEnd={onEdgeSwipeEnd}
+        >
           {chat}
         </div>
 
@@ -1963,16 +1966,6 @@ export function MobileCompanion({
                   <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                     Recent agents · 3h ({recentAgents.length})
                   </h3>
-                  {agentRoster.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setTab('chats')}
-                      data-testid="mobile-all-agents-button"
-                      className="shrink-0 py-1 text-[13px] font-semibold text-primary hover:underline"
-                    >
-                      All chats
-                    </button>
-                  )}
                 </div>
                 <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
                   {visibleRecentAgents.map(item => {
@@ -2053,24 +2046,94 @@ export function MobileCompanion({
                   </button>
                 )}
               </section>
-            ) : agentRoster.length > 0 ? (
-              <section className="mt-6" data-testid="mobile-recent-agents-empty">
-                <button
-                  type="button"
-                  onClick={() => setTab('chats')}
-                  data-testid="mobile-all-agents-button"
-                  className="flex min-h-14 w-full items-center justify-between gap-2 rounded-2xl border border-border bg-card px-4 py-3 text-left transition-colors hover:bg-muted/40 active:bg-muted/60"
-                >
-                  <span className="min-w-0 truncate text-[15px] font-semibold text-foreground">
-                    Agents in {projectName} ({agentRoster.length})
-                  </span>
-                  <span className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-primary">
-                    All chats
-                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                </button>
-              </section>
             ) : null}
+
+            {/* All chats — every agent you can open, by project, with search (inbox, #mobile-inbox) */}
+            <section className="mt-6" data-testid="mobile-all-chats">
+              <h3 className="mb-2.5 px-0.5 text-xs font-bold uppercase tracking-wider text-muted-foreground">All chats</h3>
+              <div className="relative mb-4">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={chatsSearch}
+                  onChange={e => setChatsSearch(e.target.value)}
+                  placeholder="Search agents or projects…"
+                  aria-label="Search agents or projects"
+                  className="h-11 w-full rounded-xl border border-border bg-card pl-10 pr-4 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+                />
+              </div>
+
+              {groupedChats.length === 0 ? (
+                <div className="rounded-2xl border border-border bg-card px-4 py-6 text-center">
+                  <p className="text-[15px] font-semibold text-foreground">
+                    {chatsSearch.trim() ? 'No matching chats' : 'No active agents found'}
+                  </p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {chatsSearch.trim() ? 'Try another agent or project name.' : 'Open the menu to switch projects or start a chat.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-5">
+                  {groupedChats.map(([groupProject, rows]) => (
+                    <section key={groupProject}>
+                      <h3 className="mb-2 px-0.5 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                        {groupProject}
+                      </h3>
+                      <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
+                        {rows.map(row => {
+                          const initials = row.name
+                            .split(/\s+/)
+                            .slice(0, 2)
+                            .map(part => part[0] || '')
+                            .join('')
+                            .toUpperCase() || 'A'
+                          return (
+                            <button
+                              key={row.key}
+                              type="button"
+                              onClick={() => void openAgentInChat({ tabId: row.tab?.tabId, sessionId: row.tab?.sessionId || row.session?.session_id, session: row.session })}
+                              className={`flex min-h-[64px] w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/40 active:bg-muted/60 ${
+                                row.isCurrent ? 'bg-primary/5' : ''
+                              }`}
+                            >
+                              <span className="relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted text-sm font-bold text-foreground">
+                                {initials}
+                                <span
+                                  aria-hidden="true"
+                                  className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card ${
+                                    row.status === 'needs'
+                                      ? 'bg-amber-500'
+                                      : row.status === 'running'
+                                        ? 'animate-pulse bg-emerald-500'
+                                        : 'bg-muted-foreground/45'
+                                  }`}
+                                />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-foreground">
+                                    {row.name}
+                                  </span>
+                                  {row.isCurrent && (
+                                    <span className="shrink-0 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-semibold text-primary">
+                                      Open
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-0.5 truncate text-[13.5px] text-muted-foreground">
+                                  {row.subtitle}
+                                </p>
+                              </div>
+                              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              )}
+            </section>
 
             {/* Handled just now — 2-line layout so long summaries never overlap the outcome pill */}
             {handled.length > 0 && (
@@ -2105,179 +2168,33 @@ export function MobileCompanion({
           </div>
         )}
 
-        {/* CHATS TAB — native touch-sized agent list grouped by project (#7392) */}
-        {tab === 'chats' && (
-          <div className="flex-1 overflow-y-auto px-4 py-3" data-testid="mobile-chats-tab">
-            <div className="relative mb-4">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-              <input
-                type="search"
-                value={chatsSearch}
-                onChange={e => setChatsSearch(e.target.value)}
-                placeholder="Search agents or projects…"
-                aria-label="Search agents or projects"
-                className="h-11 w-full rounded-xl border border-border bg-card pl-10 pr-4 text-base text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-              />
-            </div>
-
-            {groupedChats.length === 0 ? (
-              <div className="rounded-2xl border border-border bg-card px-4 py-6 text-center">
-                <p className="text-[15px] font-semibold text-foreground">
-                  {chatsSearch.trim() ? 'No matching chats' : 'No active agents found'}
-                </p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {chatsSearch.trim() ? 'Try another agent or project name.' : 'Open the menu to switch projects or start a chat.'}
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-5">
-                {groupedChats.map(([groupProject, rows]) => (
-                  <section key={groupProject}>
-                    <h3 className="mb-2 px-0.5 text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                      {groupProject}
-                    </h3>
-                    <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card">
-                      {rows.map(row => {
-                        const initials = row.name
-                          .split(/\s+/)
-                          .slice(0, 2)
-                          .map(part => part[0] || '')
-                          .join('')
-                          .toUpperCase() || 'A'
-                        return (
-                          <button
-                            key={row.key}
-                            type="button"
-                            onClick={() => void openAgentInChat({ tabId: row.tab?.tabId, sessionId: row.tab?.sessionId || row.session?.session_id, session: row.session })}
-                            className={`flex min-h-[64px] w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/40 active:bg-muted/60 ${
-                              row.isCurrent ? 'bg-primary/5' : ''
-                            }`}
-                          >
-                            <span className="relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-muted text-sm font-bold text-foreground">
-                              {initials}
-                              <span
-                                aria-hidden="true"
-                                className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card ${
-                                  row.status === 'needs'
-                                    ? 'bg-amber-500'
-                                    : row.status === 'running'
-                                      ? 'animate-pulse bg-emerald-500'
-                                      : 'bg-muted-foreground/45'
-                                }`}
-                              />
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
-                                <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-foreground">
-                                  {row.name}
-                                </span>
-                                {row.isCurrent && (
-                                  <span className="shrink-0 rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-semibold text-primary">
-                                    Open
-                                  </span>
-                                )}
-                              </div>
-                              <p className="mt-0.5 truncate text-[13.5px] text-muted-foreground">
-                                {row.subtitle}
-                              </p>
-                            </div>
-                            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </section>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
       </div>
-
-      {/* Mobile bottom tab bar — 2 tabs on Home (Needs you · Chats), hidden inside Full-Screen Chat (#5770, #7392) */}
-      {tab !== 'chat' && (
-        <nav
-          aria-label="Mobile companion navigation"
-          data-testid="mobile-companion-nav"
-          className="z-30 grid shrink-0 grid-cols-2 border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
-        >
-          {(
-            [
-              {
-                id: 'needs' as const,
-                label: 'Needs you',
-                icon: ShieldQuestion,
-                badge: unifiedNeeds.length,
-                badgeCls: hasBlockingNeeds
-                  ? 'bg-amber-500 text-amber-950'
-                  : 'bg-emerald-500 text-emerald-950',
-              },
-              {
-                id: 'chats' as const,
-                label: 'Chats',
-                icon: MessageSquare,
-                badge: 0,
-                badgeCls: '',
-              },
-            ]
-          ).map(item => {
-            const Icon = item.icon
-            const active = tab === item.id
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                aria-current={active ? 'page' : undefined}
-                data-testid={`mobile-tab-${item.id}`}
-                className={`relative flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-xs font-semibold transition-colors ${
-                  active ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <span className="relative inline-flex">
-                  <Icon className="h-[22px] w-[22px]" aria-hidden="true" />
-                  {item.badge > 0 && (
-                    <span
-                      className={`absolute -right-3 -top-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 text-[11px] font-bold leading-[18px] ${item.badgeCls}`}
-                    >
-                      {item.badge > 9 ? '9+' : item.badge}
-                    </span>
-                  )}
-                </span>
-                <span className="truncate">{item.label}</span>
-              </button>
-            )
-          })}
-        </nav>
-      )}
 
       {/* More Actions Bottom Sheet (from Chat header •••) */}
       <BottomSheet open={moreOpen} title={currentAgentName} onClose={() => setMoreOpen(false)}>
         <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-background">
-          {prevHomeTab !== 'needs' && (
-            <button
-              type="button"
-              onClick={() => {
-                setMoreOpen(false)
-                setTab('needs')
-              }}
-              data-testid="mobile-more-needs-row"
-              className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60 active:bg-muted"
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <ShieldQuestion className="h-5 w-5 shrink-0 text-primary" />
-                <div className="min-w-0">
-                  <p className="text-[15px] font-semibold text-foreground">Needs you</p>
-                  <p className="truncate text-[13px] text-muted-foreground">
-                    {unifiedNeeds.length > 0
-                      ? `${unifiedNeeds.length} ${unifiedNeeds.length === 1 ? 'item waiting' : 'items waiting'}`
-                      : 'Approvals, questions & finished turns'}
-                  </p>
-                </div>
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false)
+              setTab('needs')
+            }}
+            data-testid="mobile-more-needs-row"
+            className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60 active:bg-muted"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <ShieldQuestion className="h-5 w-5 shrink-0 text-primary" />
+              <div className="min-w-0">
+                <p className="text-[15px] font-semibold text-foreground">Inbox</p>
+                <p className="truncate text-[13px] text-muted-foreground">
+                  {unifiedNeeds.length > 0
+                    ? `${unifiedNeeds.length} ${unifiedNeeds.length === 1 ? 'item waiting' : 'items waiting'}`
+                    : 'Approvals, questions & finished turns'}
+                </p>
               </div>
-              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            </button>
-          )}
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -2591,21 +2508,20 @@ export function MobileWorkspaceHeader({
   return (
     <header
       data-testid="mobile-workspace-header"
-      className="z-30 flex h-14 shrink-0 items-center gap-1.5 border-b border-border bg-card/95 px-2 backdrop-blur-md"
+      className="z-30 flex h-12 shrink-0 items-center gap-0.5 border-b border-border bg-card/95 px-1 backdrop-blur-md"
     >
       <button
         type="button"
         onClick={onBack}
         aria-label="Back to chat"
         data-testid="mobile-workspace-back-button"
-        className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-sm font-semibold text-foreground transition-transform hover:bg-muted active:scale-95"
+        className="inline-flex h-11 w-10 shrink-0 items-center justify-center rounded-xl text-foreground transition-transform hover:bg-muted active:scale-95"
       >
         <ArrowLeft className="h-5 w-5" aria-hidden="true" />
-        <span>Back</span>
       </button>
       <div className="min-w-0 flex-1 pr-2">
-        <div className="truncate text-base font-bold leading-tight text-foreground">{projectName}</div>
-        <div className="truncate text-xs leading-tight text-muted-foreground">{subtitle}</div>
+        <div className="truncate text-[15px] font-bold leading-tight text-foreground">{projectName}</div>
+        <div className="truncate text-[11px] leading-tight text-muted-foreground">{subtitle}</div>
       </div>
     </header>
   )

@@ -1017,12 +1017,15 @@ export const MicButton = memo(forwardRef(function MicButton({
         data-voice-setup={setup}
         className={`relative inline-flex items-center justify-center transition-colors ${
           touchDevice
-            ? 'h-10 w-10 touch-none select-none rounded-full'
-            : 'h-7 w-7 rounded-md max-md:h-10 max-md:w-10 max-md:touch-none max-md:select-none max-md:rounded-full'
+            ? 'h-11 w-11 touch-none select-none rounded-full'
+            : 'h-7 w-7 rounded-md max-md:h-11 max-md:w-11 max-md:touch-none max-md:select-none max-md:rounded-full'
         } ${
           recording
             ? 'bg-red-100 text-red-700 ring-1 ring-red-300 dark:bg-red-500/15 dark:text-red-400 dark:ring-red-500/40'
-            : 'border border-input bg-background text-muted-foreground shadow-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:border-0 max-md:bg-transparent max-md:shadow-none'
+            // On phones the mic is the main way to talk (people would rather speak than type): a filled button like Send.
+            : touchDevice
+              ? 'bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 active:scale-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring'
+              : 'border border-input bg-background text-muted-foreground shadow-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:border-0 max-md:bg-primary max-md:text-primary-foreground max-md:hover:bg-primary/90 max-md:hover:text-primary-foreground max-md:active:scale-95'
         } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
       >
         {busy
@@ -1030,8 +1033,8 @@ export const MicButton = memo(forwardRef(function MicButton({
           : recording
             ? <Square className="h-3.5 w-3.5" />
             : setup === 'offer'
-              ? <Download className="h-4 w-4" />
-              : <Mic className="h-4 w-4" />}
+              ? <Download className="h-4 w-4 max-md:h-5 max-md:w-5" />
+              : <Mic className={touchDevice ? 'h-5 w-5' : 'h-4 w-4 max-md:h-5 max-md:w-5'} />}
         {recording && (
           // Scales with LIVE input level, not a fixed pulse — a silent or
           // wrong input device shows a dead ring instead of silently
