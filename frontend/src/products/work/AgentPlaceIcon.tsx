@@ -15,7 +15,7 @@ export function agentPlace(agent: AgentPlaceFields): { kind: 'online' | 'machine
   if (agent.online_project || agent.place === 'server') return { kind: 'online', label: 'Online', off: '' }
   const off = agent.mine || agent.online !== false ? '' : undefined
   if (agent.machine_kind === 'linux' || agent.place === 'linux') {
-    return { kind: 'machine', label: agent.machine_name ? `On ${agent.machine_name}` : 'On another machine', off: off ?? 'Machine is off' }
+    return { kind: 'machine', label: agent.online === false ? `On ${agent.machine_name || 'another machine'}` : `Online on ${agent.machine_name || 'another machine'}`, off: off ?? 'Machine is off' }
   }
   if (agent.place !== 'mac') return undefined
   return { kind: 'mac', label: agent.mine ? 'On your Mac' : 'On their Mac', off: off ?? 'Mac is off' }

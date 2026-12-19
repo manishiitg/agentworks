@@ -92,11 +92,13 @@ type desktopConnection struct {
 	SSH           *desktopSSHConfig `json:"ssh,omitempty"`
 	AccentColor   string            `json:"accent_color,omitempty"`
 	// Runtime-only tunnel state returned on GET; never persisted in the sealed file.
-	SSHState string            `json:"ssh_state,omitempty"`
-	SSHError string            `json:"ssh_error,omitempty"`
-	Sandbox  *sshSandboxStatus `json:"sandbox,omitempty"`
-	User     UserInfo          `json:"user"`
-	Token    string            `json:"token,omitempty"` // Only in the encrypted file, never in a response.
+	SSHState string `json:"ssh_state,omitempty"`
+	SSHError string `json:"ssh_error,omitempty"`
+	// CompanyOnline: this machine keeps its own connection to the company server, so its agents answer with this Mac off.
+	CompanyOnline bool              `json:"company_online,omitempty"`
+	Sandbox       *sshSandboxStatus `json:"sandbox,omitempty"`
+	User          UserInfo          `json:"user"`
+	Token         string            `json:"token,omitempty"` // Only in the encrypted file, never in a response.
 	// DeviceToken connects this Mac to the server as the person's computer (desktop_this_mac.go). Encrypted file only.
 	DeviceToken string `json:"device_token,omitempty"`
 	refresh     string // Only serialized through sealedDesktopConnection.
@@ -551,6 +553,9 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 					records[i].SSHState = "offline"
 				}
 			}
+			st, known := remoteMachineRelayStatusFor(records[i].ID)
+			records[i].CompanyOnline = known && st.Online
+			logOnChange("ssh_reach|"+owner+"|"+records[i].ID, "[REMOTE_MACHINE] event=reach_shown connection=%s company_online=%t known=%t transport=%s", records[i].ID, records[i].CompanyOnline, known, records[i].Transport)
 			records[i].Server = sshTunnelOrigin(records[i].ID)
 			continue
 		}

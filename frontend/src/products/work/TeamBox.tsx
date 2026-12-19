@@ -630,8 +630,10 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   })
   const summaryLabel = status.length ? status.join(' · ') : sharePlacesEnabled && !placeNames ? 'Check access' : 'Private'
   const preferenceKey = meId ? JSON.stringify([target?.connection, target?.sshConnection, target?.project, meId]) : undefined
+  // Going online shares nothing (owner, 19 Dec), so an online agent nobody else can use says so on its Share button.
+  const onlyYouOnline = (Boolean(agent?.online_project) || agent?.place === 'server') && summaryLabel === 'Private'
   const pill = sharePill(peopleSource, current, currentPeople.length)
-  const chipSize = unified && (pill.ask || pill.collaborate) ? 'h-6 min-w-6 shrink-0 gap-1.5 px-1.5 text-[11px] max-md:h-8' : mine ? 'size-6 shrink-0 justify-center max-md:size-8' : 'h-6 min-w-0 shrink gap-1 px-2 text-[11px] max-md:h-8'
+  const chipSize = unified && (pill.ask || pill.collaborate || onlyYouOnline) ? 'h-6 min-w-6 shrink-0 gap-1.5 px-1.5 text-[11px] max-md:h-8' : mine ? 'size-6 shrink-0 justify-center max-md:size-8' : 'h-6 min-w-0 shrink gap-1 px-2 text-[11px] max-md:h-8'
   const chip = (on: boolean, tone: 'pair' | 'team', which: 'pair' | 'team') => `inline-flex ${chipSize} items-center rounded-full border leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${open === which ? 'ring-2 ring-primary/60' : ''} ${on
     ? tone === 'team' ? 'border-success/60 bg-success/10 text-success' : 'border-primary/60 bg-primary/10 text-primary'
     : 'border-border text-muted-foreground hover:border-primary hover:text-foreground'}`
@@ -925,7 +927,10 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
           onClick={() => setOpen(open === 'team' ? null : 'team')} className={chip(status.length > 0, 'team', 'team')}>
           {pill.ask && <span data-testid="share-pill-ask" className="inline-flex items-center gap-1"><MessageSquare aria-hidden="true" className="size-3 shrink-0" />{pill.ask}</span>}
           {pill.collaborate && <span data-testid="share-pill-collaborate" className="inline-flex items-center gap-1"><Pencil aria-hidden="true" className="size-3 shrink-0" />{pill.collaborate}</span>}
-          {!pill.ask && !pill.collaborate && <Share2 aria-hidden="true" className="size-3.5 shrink-0" />}
+          {!pill.ask && !pill.collaborate && <>
+            <Share2 aria-hidden="true" className="size-3.5 shrink-0" />
+            {onlyYouOnline && <span data-testid="share-only-you" className="whitespace-nowrap max-sm:hidden">Only you · Share</span>}
+          </>}
         </button>
       </HeaderIconHint> : <>
         <HeaderIconHint label={`Pairing · ${pairLabel}`}
