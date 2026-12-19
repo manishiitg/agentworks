@@ -868,6 +868,7 @@ func (api *StreamingAPI) desktopMacSharedAgent(ctx context.Context, claims *User
 		// OwnAgentMessage: the server found, from admitted endpoints, that the sender is this agent's own person on
 		// another computer or login (PLAT-746-852). Only the server sets it.
 		OwnAgentMessage bool `json:"own_agent_message"`
+		AskSideCheck    bool `json:"ask_side_check"`
 		QueuedRequest   bool `json:"queued_request"`
 		// WasWorking lets awaitMacAgentAnswer wake immediately when a turn
 		// finished between incremental polls (true -> false with no new items).
@@ -931,10 +932,25 @@ func (api *StreamingAPI) desktopMacSharedAgent(ctx context.Context, claims *User
 		}
 		return reply(200, map[string]any{"success": true})
 	}
+	if call.Operation == "agent_read" && args.Submission != "" {
+		path, _ := macSidePath(claims.UserID, conversation, args.SenderID, args.Submission)
+		since, _ := time.Parse(time.RFC3339Nano, agent.Since)
+		if result, ok := macSideResult(path, since, args.After); ok {
+			return reply(200, result)
+		}
+	}
 	if call.Operation == "agent_ask" {
 		message := strings.TrimSpace(call.Message)
 		if message == "" || len([]rune(message)) > codeChatMessageMaxRune {
 			return reply(400, map[string]string{"error": "Give a message within the chat size limit."})
+		}
+		if args.AskSideCheck && !args.OwnAgentMessage && args.SenderChannel == "AgentBridge" && IsLocalMode() && ctx.Value(crewMachineSharedKey{}) == nil {
+			path, e := macSidePath(claims.UserID, conversation, args.SenderID, call.SubmissionID)
+			if e != nil || api.startMacSide(ctx, path, claims.UserID, project, call.Tab, message, args.SenderID, call.Caller, args.WhenOthersAsk) != nil {
+				log.Print("[ASK_THREAD] event=refused source=agentbridge reason=receipt_unavailable")
+				return reply(409, map[string]string{"error": "Could not start the side check."})
+			}
+			return reply(200, map[string]any{"status": "accepted", "delivery_state": "received"})
 		}
 		// "From tester-b's Claude Code (helper) · AgentBridge", or the person and their app (owner, 5 Nov).
 		senderAgent := strings.TrimSpace(call.Caller)
