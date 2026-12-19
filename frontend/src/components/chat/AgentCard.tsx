@@ -122,6 +122,42 @@ function AgentOnlineCopyStatus({ setup }: { setup?: TeamTabSetup }) {
 
 let agentHoverCooldownUntil = 0
 
+// Shared module-level subscription for activeTabId changes so closed
+// AgentHoverCards (30-60+ sidebar rows) never subscribe to useChatStore or
+// re-render synchronously during a tab switch (#8300).
+const openAgentHoverDismissers = new Set<() => void>()
+let agentHoverStoreUnsub: (() => void) | null = null
+let agentHoverMountedCount = 0
+
+function retainAgentHoverTabWatcher(): () => void {
+  agentHoverMountedCount += 1
+  if (!agentHoverStoreUnsub && typeof useChatStore.subscribe === 'function') {
+    let prevTabId = useChatStore.getState?.()?.activeTabId ?? null
+    agentHoverStoreUnsub = useChatStore.subscribe(state => {
+      const nextTabId = state.activeTabId ?? null
+      if (nextTabId === prevTabId) return
+      prevTabId = nextTabId
+      agentHoverCooldownUntil = Date.now() + 3000
+      if (openAgentHoverDismissers.size > 0) {
+        const openCount = openAgentHoverDismissers.size
+        for (const dismissOpen of Array.from(openAgentHoverDismissers)) {
+          dismissOpen()
+        }
+        if (import.meta.env.DEV) {
+          console.info(`[TAB_SWITCH_PERF] event=agent_hover_dismiss open_cards=${openCount}`)
+        }
+      }
+    })
+  }
+  return () => {
+    agentHoverMountedCount = Math.max(0, agentHoverMountedCount - 1)
+    if (agentHoverMountedCount === 0 && agentHoverStoreUnsub) {
+      agentHoverStoreUnsub()
+      agentHoverStoreUnsub = null
+    }
+  }
+}
+
 /** Opens the open agent's Slack watches in the phone header (#6909). */
 export const openSlackWatchesEvent = 'agentworks:open-slack-watches'
 
@@ -144,7 +180,6 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
   const [at, setAt] = useState<{ top: number; left: number; view: 'details' | 'automations' | 'sharing' | 'slack' } | null>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
   const timer = useRef<number | undefined>(undefined)
-  const activeTabId = useChatStore(state => state.activeTabId)
   // Only poll session watches (Slack + GitHub) for the active clickable header card, never sidebar hover cards.
   const slackWatchSessionId = clickToOpen && info?.slackWatchSession && !info.owner ? (info.slackWatchSession.sessionId || '') : ''
   const { sessionWatches: allSessionWatches, refresh: refreshSlackWaits } = useSessionSlackWaits(slackWatchSessionId)
@@ -160,16 +195,21 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
     setRenameDraft(null)
     setAt(null)
   }, [])
-  useEffect(() => { dismiss() }, [activeTabId, dismiss])
+  useEffect(() => retainAgentHoverTabWatcher(), [])
   useEffect(() => {
+    if (!at) return
+    openAgentHoverDismissers.add(dismiss)
     const scroll = (event: Event) => {
       // Only a scroll that moves the agent name matters; the chat transcript auto-scrolling while a reply streams does not.
       const target = event.target as Node
       if (!box.current?.contains(target) && anchor.current && target.contains(anchor.current)) dismiss()
     }
     window.addEventListener('scroll', scroll, true)
-    return () => window.removeEventListener('scroll', scroll, true)
-  }, [dismiss])
+    return () => {
+      openAgentHoverDismissers.delete(dismiss)
+      window.removeEventListener('scroll', scroll, true)
+    }
+  }, [at, dismiss])
   // On a phone the card is a bottom sheet over a backdrop; the backdrop closes it with its own click, so the tap does
   // not fall through to what is underneath.
   const sheet = useMobileViewport()
