@@ -14,6 +14,10 @@ func TestRunOnlinePlacesByChatStatus(t *testing.T) {
 	newTeam := continuePlace{Kind: "server", Space: "team", Name: "Team", Team: "t1", ProjectName: "Create the Team online project"}
 	twoTeam := continuePlace{Kind: "server", Space: "team", Team: "t1", Problem: "Ask the owner to keep one Team online project."}
 	noTeam := continuePlace{Kind: "server", Space: "team", Team: "t1", Problem: "The Team is unavailable for this chat."}
+	serverA := continuePlace{Kind: "server", Space: "mine", Name: "Company A", Connection: "a"}
+	serverB := continuePlace{Kind: "server", Space: "mine", Name: "Company B", Connection: "b"}
+	usedA, usedB, offline := serverA, serverB, serverA
+	usedA.Project, usedB.Project, offline.Problem = "p-a", "p-b", "Check your server sign-in and try again."
 	cases := []struct {
 		name     string
 		rows     []continuePlace
@@ -28,6 +32,11 @@ func TestRunOnlinePlacesByChatStatus(t *testing.T) {
 		{"team chat, Team unavailable", []continuePlace{mine, noTeam}, true, "mine", "no_team", false},
 		{"no Team at all", []continuePlace{mine}, true, "mine", "no_team", false},
 		{"two Team online projects", []continuePlace{mine, twoTeam}, true, "", "", true},
+		// A project with no Team link can reach several companies' servers: never pick one by list order.
+		{"several servers, none used yet", []continuePlace{serverA, serverB}, false, "", "", true},
+		{"several servers, one offline", []continuePlace{offline, serverB}, false, "", "", true},
+		{"several servers, space on two", []continuePlace{usedA, usedB}, false, "", "", true},
+		{"several servers, space on one", []continuePlace{serverA, usedB}, false, "mine", "private_chat", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -40,6 +49,9 @@ func TestRunOnlinePlacesByChatStatus(t *testing.T) {
 			}
 			if got.Space != tc.space || reason != tc.reason {
 				t.Fatalf("got space=%s reason=%s, want %s %s", got.Space, reason, tc.space, tc.reason)
+			}
+			if len(tc.rows) > 1 && tc.rows[1] == usedB && got.Connection != "b" {
+				t.Fatalf("got server %q, want the one that already has this project's space", got.Connection)
 			}
 		})
 	}
