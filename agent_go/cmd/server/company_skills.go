@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -186,7 +187,43 @@ func userTeamIDsForRefs(userID string, refs []string) ([]string, bool) {
 	complete := true
 	var out []string
 	var unresolved []string
+
+	companyByID := map[string]companyTeam{}
+	companyByName := map[string]companyTeam{}
+	if companyTeams, err := readCompanyTeams(); err == nil {
+		for _, ct := range companyTeams {
+			if id := strings.TrimSpace(ct.ID); id != "" {
+				companyByID[id] = ct
+			}
+			if name := strings.ToLower(strings.TrimSpace(ct.Name)); name != "" {
+				companyByName[name] = ct
+			}
+		}
+	} else {
+		complete = false
+	}
+
 	for _, ref := range refs {
+		trimmed := strings.TrimSpace(ref)
+		if ct, ok := companyByID[trimmed]; ok {
+			if slices.Contains(ct.Members, userID) {
+				out = append(out, ct.ID)
+				if name := strings.TrimSpace(ct.Name); name != "" {
+					out = append(out, name)
+				}
+			}
+			continue
+		}
+		if ct, ok := companyByName[strings.ToLower(trimmed)]; ok {
+			if slices.Contains(ct.Members, userID) {
+				out = append(out, ct.ID)
+				if name := strings.TrimSpace(ct.Name); name != "" {
+					out = append(out, name)
+				}
+			}
+			continue
+		}
+		// Legacy Crew team-folder compatibility for plugins already scoped to Crew project-team IDs.
 		t, err := readCrewTeamRecord(ref)
 		if err != nil {
 			complete = complete && errors.Is(err, os.ErrNotExist)
@@ -224,41 +261,54 @@ func userTeamIDs(userID string) ([]string, bool) {
 	if userID == "" {
 		return nil, false
 	}
-	root, err := crewroot.StateRoot()
-	if err != nil || root == "" {
-		return nil, false
-	}
-	entries, err := os.ReadDir(filepath.Join(root, "team-folders"))
-	if err != nil {
-		return nil, false
-	}
 	complete := true
 	var out []string
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		t, err := readCrewTeamRecord(entry.Name())
-		if err != nil {
-			complete = false
-			continue
-		}
-		if !t.On {
-			continue
-		}
-		member := t.OwnerID == userID
-		if !member {
-			for _, p := range t.People {
-				if p.UserID == userID {
-					member = true
-					break
+	if companyTeams, err := readCompanyTeams(); err == nil {
+		for _, ct := range companyTeams {
+			if slices.Contains(ct.Members, userID) {
+				out = append(out, ct.ID)
+				if name := strings.TrimSpace(ct.Name); name != "" {
+					out = append(out, name)
 				}
 			}
 		}
-		if member {
-			out = append(out, t.ProjectID)
-			if name := strings.TrimSpace(t.Name); name != "" {
-				out = append(out, name)
+	} else {
+		complete = false
+	}
+	if root, err := crewroot.StateRoot(); err == nil && root != "" {
+		entries, err := os.ReadDir(filepath.Join(root, "team-folders"))
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				complete = false
+			}
+		} else {
+			for _, entry := range entries {
+				if !entry.IsDir() {
+					continue
+				}
+				t, err := readCrewTeamRecord(entry.Name())
+				if err != nil {
+					complete = false
+					continue
+				}
+				if !t.On {
+					continue
+				}
+				member := t.OwnerID == userID
+				if !member {
+					for _, p := range t.People {
+						if p.UserID == userID {
+							member = true
+							break
+						}
+					}
+				}
+				if member {
+					out = append(out, t.ProjectID)
+					if name := strings.TrimSpace(t.Name); name != "" {
+						out = append(out, name)
+					}
+				}
 			}
 		}
 	}
@@ -269,27 +319,39 @@ func resolveCompanySkillAllowedTeams(raw []string) []string {
 	if len(raw) == 0 {
 		return nil
 	}
-	root, err := crewroot.StateRoot()
-	if err != nil || root == "" {
-		return companyskills.NormalizeAllowedUsers(raw)
-	}
-	entries, err := os.ReadDir(filepath.Join(root, "team-folders"))
-	if err != nil {
-		return companyskills.NormalizeAllowedUsers(raw)
-	}
 	byID := map[string]string{}
 	byName := map[string]string{}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
+	// Resolve Organization Teams first (matching Vault Keys, Vault MCPs, and Org Brain).
+	if companyTeams, err := readCompanyTeams(); err == nil {
+		for _, ct := range companyTeams {
+			if id := strings.TrimSpace(ct.ID); id != "" {
+				byID[id] = id
+				if n := strings.ToLower(strings.TrimSpace(ct.Name)); n != "" {
+					byName[n] = id
+				}
+			}
 		}
-		t, err := readCrewTeamRecord(entry.Name())
-		if err != nil {
-			continue
-		}
-		byID[t.ProjectID] = t.ProjectID
-		if n := strings.ToLower(strings.TrimSpace(t.Name)); n != "" {
-			byName[n] = t.ProjectID
+	}
+	// Preserve legacy Crew team-folder resolution when no Organization Team shares the ID/name.
+	if root, err := crewroot.StateRoot(); err == nil && root != "" {
+		if entries, err := os.ReadDir(filepath.Join(root, "team-folders")); err == nil {
+			for _, entry := range entries {
+				if !entry.IsDir() {
+					continue
+				}
+				t, err := readCrewTeamRecord(entry.Name())
+				if err != nil {
+					continue
+				}
+				if _, exists := byID[t.ProjectID]; !exists {
+					byID[t.ProjectID] = t.ProjectID
+				}
+				if n := strings.ToLower(strings.TrimSpace(t.Name)); n != "" {
+					if _, exists := byName[n]; !exists {
+						byName[n] = t.ProjectID
+					}
+				}
+			}
 		}
 	}
 	resolved := make([]string, 0, len(raw))
@@ -944,49 +1006,29 @@ func listCompanySkillTargets(actor companyskills.Actor, query string) ([]company
 	}
 
 	teams := []companySkillTargetTeam{}
-	if root, err := crewroot.StateRoot(); err == nil && root != "" {
-		if entries, err := os.ReadDir(filepath.Join(root, "team-folders")); err == nil {
-			for _, entry := range entries {
-				if !entry.IsDir() {
-					continue
-				}
-				t, err := readCrewTeamRecord(entry.Name())
-				if err != nil || !t.On {
-					continue
-				}
-				if !actor.IsAdmin {
-					member := t.OwnerID == actor.UserID
-					if !member {
-						for _, p := range t.People {
-							if p.UserID == actor.UserID {
-								member = true
-								break
-							}
-						}
-					}
-					if !member {
-						continue
-					}
-				}
-				name := strings.TrimSpace(t.Name)
-				if name == "" {
-					name = t.ProjectID
-				}
-				if q != "" {
-					hay := strings.ToLower(t.ProjectID + " " + name)
-					if !strings.Contains(hay, q) {
-						continue
-					}
-				}
-				teams = append(teams, companySkillTargetTeam{
-					ID:   t.ProjectID,
-					Name: name,
-				})
+	if companyTeams, err := readCompanyTeams(); err == nil {
+		for _, ct := range companyTeams {
+			if !actor.IsAdmin && !slices.Contains(ct.Members, actor.UserID) {
+				continue
 			}
-			sort.Slice(teams, func(i, j int) bool {
-				return strings.ToLower(teams[i].Name) < strings.ToLower(teams[j].Name)
+			name := strings.TrimSpace(ct.Name)
+			if name == "" {
+				name = ct.ID
+			}
+			if q != "" {
+				hay := strings.ToLower(ct.ID + " " + name)
+				if !strings.Contains(hay, q) {
+					continue
+				}
+			}
+			teams = append(teams, companySkillTargetTeam{
+				ID:   ct.ID,
+				Name: name,
 			})
 		}
+		sort.Slice(teams, func(i, j int) bool {
+			return strings.ToLower(teams[i].Name) < strings.ToLower(teams[j].Name)
+		})
 	}
 	return people, teams
 }

@@ -314,3 +314,26 @@ func TestCompanySecretsInChatProjection(t *testing.T) {
 		t.Fatalf("company_secrets_delete = %q, err=%v", delOut, err)
 	}
 }
+
+func TestCompanyKeysAlwaysOnWithoutLegacyMarker(t *testing.T) {
+	api := managedGlobalTestAPI(t)
+	resetCompanyKeysPolicyCacheForTest()
+	t.Cleanup(resetCompanyKeysPolicyCacheForTest)
+
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"admin","username":"admin","email":"admin@example.com","admin":true,"can_create":true,"products":["work","mcp-gateway"]},
+		{"id":"priya","username":"priya","email":"priya@example.com","can_create":true,"products":["work","mcp-gateway"]}
+	]}`)
+
+	// Even with a pre-existing plain key and no legacy company-keys-moved marker, Organization Keys stay on.
+	if err := api.saveManagedGlobalSecretWithPolicy(context.Background(), "admin", "EXISTING_KEY", "val", false, "organization", nil, nil, true); err != nil {
+		t.Fatalf("save EXISTING_KEY: %v", err)
+	}
+	if !companyKeysOn() {
+		t.Fatal("expected companyKeysOn() to be true without legacy marker")
+	}
+	view, err := api.companyKeysFor(context.Background(), "priya")
+	if err != nil || !view.On || !slices.Contains(view.Keys, "EXISTING_KEY") {
+		t.Fatalf("expected priya companyKeysFor on=true with EXISTING_KEY, got view=%+v err=%v", view, err)
+	}
+}
