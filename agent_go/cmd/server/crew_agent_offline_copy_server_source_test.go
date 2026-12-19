@@ -4,14 +4,38 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/workspace/chatlog"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
+
+// #9123: every server turn sync checked the source chat by reading and decoding its whole history. The owner check now
+// reads the header alone, and the history log only when returns wait. The log here is a directory, so reading it fails.
+func TestCrewOfflineSourceFileReadsHistoryOnlyForWaitingReturns(t *testing.T) {
+	full := filepath.Join(t.TempDir(), "chat.json")
+	header := `{"user_id":"owner","session_id":"s1","history_log":"jsonl-v1","history_count":3,"history_tail":true,"conversation_history":[]}`
+	if err := os.WriteFile(full, []byte(header), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(chatlog.HistoryLogPath(full), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if accepted, read, err := crewOfflineSourceFileAccepted(full, "owner", "s1", "", ""); err != nil || accepted || read != "header" {
+		t.Fatal("owner check read past the header", accepted, read, err)
+	}
+	if _, _, err := crewOfflineSourceFileAccepted(full, "teammate", "s1", "", ""); !errors.Is(err, errCrewOfflineSourceChanged) {
+		t.Fatal("another person's chat passed the owner check", err)
+	}
+	if _, read, err := crewOfflineSourceFileAccepted(full, "owner", "s1", "returned answer", "receipt"); err == nil || read != "header+log" {
+		t.Fatal("waiting returns did not read the history log", read, err)
+	}
+}
 
 // The real persisted server source is captured privately only after explicit
 // intent; retries append no duplicate bytes and a foreign/corrupt owner refuses.
@@ -221,6 +245,13 @@ func TestCrewOfflineServerSourceSharedOnlyAndDeltaCapture(t *testing.T) {
 	state, err = readCrewOfflineReturns(dir, binding)
 	if err != nil || len(state.Pending) != 1 || state.Pending[0].ID != secondReturn.ID || len(state.Acknowledged) != 1 || state.Acknowledged[0] != firstReturn.ID {
 		t.Fatal("wrong return acknowledgment", err)
+	}
+	// #9123: the hand-back's source check keeps its answers (header-only reading is pinned in the test below).
+	if accepted, _, err := crewOfflineCloudSourceAccepted("owner", record, "", ""); err != nil || accepted {
+		t.Fatal("nothing waiting was accepted", accepted, err)
+	}
+	if accepted, _, err := crewOfflineCloudSourceAccepted("owner", record, block, crewOfflineAppReturnsReceipt([]crewOfflineReturnedAnswer{firstReturn})); err != nil || !accepted {
+		t.Fatal("saved human receipt not found", accepted, err)
 	}
 	afterReceipt, err := readCrewOfflineHistory(dir, binding)
 	if err != nil || afterReceipt.Revision != appended.Revision {
