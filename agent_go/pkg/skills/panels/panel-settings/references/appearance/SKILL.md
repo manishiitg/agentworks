@@ -272,8 +272,8 @@ agents) carries `data-theme-agent-selected="true|false"` and
 
 | State | Meaning | Default mark & colour role | How to style cleanly |
 | --- | --- | --- | --- |
-| `selected="true"` | Currently open chat | Soft elevated row surface on `[data-theme-row="agent"][data-theme-agent-selected="true"]` | Style the row itself (soft background tint and/or a thin 2–3px `::before` left strip); avoid full box borders. |
-| `running` | Loading / working now | Pulsing 8px dot (`working` / `--info`) | Keep the status on the dot (or add a small spinning ring on `span.rounded-full[data-theme-agent-state="running"]::after`). Do not add a second row-wide box or duplicate left bar that competes with selection. |
+| `selected="true"` | Currently open chat | Soft elevated row surface on `[data-theme-row="agent"][data-theme-agent-selected="true"]` | Style the row itself (soft background tint and optional thin 2–3px `::before` left strip) and set `box-shadow: none !important` so the built-in inset ring does not clash with the strip; avoid full box borders. |
+| `running` | Loading / working now | Pulsing 8px dot (`working` / `--info`) | Keep the status on the calm 8px pulsing dot (optional subtle `box-shadow: 0 0 0 2px hsl(var(--info) / .22)` halo). Do not wrap a spinning `::after` crescent ring around the solid dot (it inflates to 16px, crowds adjacent icons and looks off-center), and do not add a second row-wide box or duplicate left bar that competes with selection. |
 | `waiting` | Needs you (question, approval, held draft) | Solid 8px amber dot (`waiting` / `--warning`) | Keep high contrast so it stands out immediately from `running` and `done`. |
 | `awaiting` | Worker waiting on its parent chat (not you) | Hollow 8px ring (`working` / `border-info`) | Keep quieter than `waiting` — the person does not need to act. |
 | `done` | Finished with an unread reply (clears on open) | Solid 8px green dot (`done` / `--success`) | Keep clearly green and distinct from `working`. |
@@ -365,28 +365,23 @@ composer .92.
   outline:1px solid hsl(var(--primary)/.3); outline-offset:-1px;
 }
 /* Row marks: style [data-theme-row="agent"][data-theme-agent-selected="true"]
-   directly (works across Projects, Threads and Terminal agents) and use a thin
-   ::before edge strip instead of boxing rows. */
+   directly (works across Projects, Threads and Terminal agents), clear the
+   built-in inset ring (box-shadow:none!important) when using a ::before strip,
+   and keep the 8px running dot calm instead of wrapping an outer ::after ring. */
 [data-theme-row="agent"]::before {
   content:""; position:absolute; left:0; top:5px; bottom:5px; width:3px;
   z-index:1; border-radius:2px; background:transparent; pointer-events:none;
 }
 [data-theme-row="agent"][data-theme-agent-selected="true"] {
-  background:hsl(var(--primary)/.14);
+  background:hsl(var(--primary)/.14)!important;
+  box-shadow:none!important;
 }
 [data-theme-row="agent"][data-theme-agent-selected="true"]::before {
   background:hsl(var(--primary));
 }
-/* Working: a turning ring on the app's own status dot, in every project */
-span.rounded-full[data-theme-agent-state="running"] { position:relative; }
-span.rounded-full[data-theme-agent-state="running"]::after {
-  content:""; position:absolute; inset:-4px; border-radius:50%;
-  border:2px solid hsl(var(--info)); border-right-color:transparent;
-}
-@media(prefers-reduced-motion:no-preference) {
-  span.rounded-full[data-theme-agent-state="running"]::after { animation:dot-spin .9s linear infinite paused; }
-  html[data-appearance-visible="true"] span.rounded-full[data-theme-agent-state="running"]::after { animation-play-state:running; }
-  @keyframes dot-spin { to { transform:rotate(360deg); } }
+/* Working: subtle halo on the app's own 8px pulsing status dot */
+span.rounded-full[data-theme-agent-state="running"] {
+  box-shadow:0 0 0 2px hsl(var(--info)/.22);
 }
 ```
 
@@ -432,9 +427,10 @@ style those hooks.
 - Over shaders, scripts or rich images, both side bars (`materials.sidebar` and
   `materials.panel`) blend smoothly (`0.68–0.85`, `blur: 0` over motion) instead
   of sitting as solid opaque slabs.
-- Sidebar states stay distinct and calm: selected row stands out without a box
-  border, and `running`, `waiting`, `done` and `failed` dots are clearly
-  separable at 8px against both the sidebar and the selected row.
+- Sidebar states stay distinct and calm: selected row clears `box-shadow: none`
+  when using a `::before` strip (no clashing inset ring), and `running`,
+  `waiting`, `done` and `failed` dots stay crisp at 8px without outer `::after`
+  spinning crescents crowding adjacent icons.
 - Composer shows a single clean focus state on `[data-chat-composer-card]:focus-within`
   — no inner outline/border around the typing textarea.
 - Chat stays full width (`chat.reading_width_px` omitted) unless the person
