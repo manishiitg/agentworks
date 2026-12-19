@@ -209,7 +209,15 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
   const title = onlineChat ? 'This chat is now online.' : moving && !plan.machine ? 'Moving to the server…' : plan.status === 'moved' ? `Chat started in ${destination}` : moving ? `Sending to ${destination}…` : plan.status === 'failed' ? `Transfer to ${destination} stopped` : `Continue in ${destination}${plan.new_project ? ' (new)' : ''}`
   const minimized = !!plan.id && minimizedPlan === plan.id
   const showPlan = plan.status === 'proposed' || plan.status === 'failed'
-  const filesKept = [...plan.files, ...plan.setup].filter(line => ticked(line.path, line)).length
+  const filesKept = [...plan.files, ...plan.setup.filter(line => !/^skills\/[^/]+\/(?!SKILL\.md$)/.test(line.to || ''))].filter(line => ticked(line.path, line)).length
+  // A skill is one row for all its files, and instructions say what happens to them.
+  const skillOf = (line: Line) => /^skills\/([^/]+)\//.exec(line.to || '')?.[1]
+  const setupRows = plan.setup.filter(line => !skillOf(line) || line.to?.endsWith(`skills/${skillOf(line)}/SKILL.md`))
+  const setupLabel = (line: Line) => {
+    const skill = skillOf(line)
+    if (skill) return <>Skill {skill} · {count(plan.setup.filter(other => skillOf(other) === skill).length, 'file')}</>
+    return line.to?.endsWith('.mac.md') && !plan.machine ? <>{line.path} → the online agent writes its own version</> : <>{line.path} → {line.to}</>
+  }
   const edits = (repo: Repo) => repo.files.filter(file => ticked(`${repo.name}/${file.path}`, file)).length
   const repos = plan.repos.filter(repo => !repo.dropped || repo.files.some(file => send[`${repo.name}/${file.path}`]))
   const repoEdits = repos.reduce((total, repo) => total + edits(repo), 0)
@@ -273,7 +281,7 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
             {(plan.files.length > 0 || plan.setup.length > 0) && <p className={section}>Files</p>}
             <ul className="pl-1">
               {plan.files.map(line => lineRow(line.path, <>{line.path} → {line.to}</>, line))}
-              {plan.setup.map(line => lineRow(line.path, <>{line.path} → {line.to}</>, line))}
+              {setupRows.map(line => lineRow(line.path, setupLabel(line), line))}
             </ul>
             {plan.skipped.length > 0 && <><p className={section}>Stays here</p><ul className="pl-1 text-muted-foreground">{plan.skipped.map(item => <li key={item}>{item}</li>)}</ul></>}
           </details>
