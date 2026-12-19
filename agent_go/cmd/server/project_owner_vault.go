@@ -128,8 +128,12 @@ func (api *StreamingAPI) projectRunSecrets(ctx context.Context, person, workspac
 		log.Printf("[CREW_VAULT] workspace=%s project=%s vault=%s person=%s keys=%d event=project_run_secrets", workspace, project, crewVaultID(project), person, len(names))
 	}
 	owner := api.runSecretsOwner(ctx, person, workspace)
-	if owner == "" && project != "" {
-		owner = ownerOfCrewProjectID(project)
+	if project != "" && (owner == "" || !activeMCPPerson(owner)) {
+		if custodian, _ := crewVaultActiveCustodian(project); custodian != "" {
+			owner = custodian
+		} else if owner == "" {
+			owner = ownerOfCrewProjectID(project)
+		}
 	}
 	if err := validateVaultSecretSelection(ctx, owner, selection); err != nil {
 		return nil, err

@@ -40,20 +40,137 @@ type crewVaultCached struct{ ID, Owners string }
 
 var crewVaultLocks sync.Map
 
-// crewVaultOwners are the people who own a server Crew's vault: its main owner and its co-owners, read now.
+// crewVaultCustodianOverrides records a preferred active Org admin custodian when
+// an admin disables or deletes a Space's main owner and no active co-owners remain.
+var crewVaultCustodianOverrides sync.Map // project -> admin userID
+
+func activeOrgAdminCustodian(preferred string) string {
+	dir, err := loadUserDirectory()
+	if err != nil || dir == nil {
+		return ""
+	}
+	preferred = strings.TrimSpace(preferred)
+	admins := []string{}
+	for i := range dir.Users {
+		u := &dir.Users[i]
+		if !activeDirectoryAdmin(u) || !activeMCPPerson(u.ID) {
+			continue
+		}
+		if preferred != "" && sanitizeUserIDForPath(u.ID) == sanitizeUserIDForPath(preferred) {
+			return u.ID
+		}
+		admins = append(admins, u.ID)
+	}
+	if len(admins) == 0 {
+		return ""
+	}
+	slices.Sort(admins)
+	return admins[0]
+}
+
+// crewVaultActiveCustodian returns the active Vault custodian for a server Space:
+// the main owner while active, else the first active co-owner (deterministic order),
+// else an active Org admin so Space Vault grants survive owner removal/disabling
+// without granting anyone new access to secret values (#9151).
+func crewVaultActiveCustodian(project string) (person, role string) {
+	owner := ownerOfCrewProjectID(project)
+	if owner == "" {
+		return "", ""
+	}
+	if activeMCPPerson(owner) {
+		return owner, crewRoleOwner
+	}
+	coOwners := crewCoOwnersOnly(crewProjectRootByID(project))
+	activeCo := make([]string, 0, len(coOwners))
+	for _, id := range coOwners {
+		if activeMCPPerson(id) && !slices.Contains(activeCo, id) {
+			activeCo = append(activeCo, id)
+		}
+	}
+	if len(activeCo) > 0 {
+		slices.Sort(activeCo)
+		return activeCo[0], crewRoleCoOwner
+	}
+	preferred := ""
+	if v, ok := crewVaultCustodianOverrides.Load(project); ok {
+		preferred, _ = v.(string)
+	}
+	if admin := activeOrgAdminCustodian(preferred); admin != "" {
+		return admin, "org_admin"
+	}
+	return "", ""
+}
+
+// crewVaultOwners are the active people who own a server Crew's vault: its active
+// main owner and active co-owners, or the active Org admin custodian when the main
+// owner is disabled/removed and no active co-owners remain.
 func crewVaultOwners(project string) []string {
 	owner := ownerOfCrewProjectID(project)
 	if owner == "" {
 		return nil
 	}
-	owners := []string{owner}
+	owners := []string{}
+	if activeMCPPerson(owner) {
+		owners = append(owners, owner)
+	}
 	// Co-owners only: a User works with the project's keys but does not manage them (crew_setup_lock.go).
-	for _, id := range crewCoOwnersOnly(crewProjectRootByID(project)) {
-		if !slices.Contains(owners, id) {
+	coOwners := crewCoOwnersOnly(crewProjectRootByID(project))
+	slices.Sort(coOwners)
+	for _, id := range coOwners {
+		if activeMCPPerson(id) && !slices.Contains(owners, id) {
 			owners = append(owners, id)
 		}
 	}
+	if len(owners) == 0 {
+		if admin, _ := crewVaultActiveCustodian(project); admin != "" {
+			owners = append(owners, admin)
+		}
+	}
 	return owners
+}
+
+// handoffDisabledOwnerCrewVaults transfers Space Vault continuity immediately when a
+// main owner is disabled or deleted: active co-owners keep ownership (the disabled
+// owner is dropped from the Vault owners list), or an active Org admin becomes the
+// Vault custodian when no co-owners exist. Never mutates project co-owners or exposes
+// plaintext secret values.
+func (api *StreamingAPI) handoffDisabledOwnerCrewVaults(ctx context.Context, formerOwner, actingAdmin string) {
+	formerOwner = strings.TrimSpace(formerOwner)
+	if formerOwner == "" || IsLocalMode() {
+		return
+	}
+	records, err := defaultProjectOwners().All()
+	if err != nil {
+		return
+	}
+	for _, rec := range records {
+		if rec.Product != crewProfileID || rec.ProjectID == "" || !crewRecordLivesOnServer(rec) {
+			continue
+		}
+		if sanitizeUserIDForPath(rec.OwnerID) != sanitizeUserIDForPath(formerOwner) {
+			continue
+		}
+		project := rec.ProjectID
+		crewVaultCache.Delete(project)
+		forgetCrewVaultContents(project)
+		if actingAdmin != "" {
+			crewVaultCustodianOverrides.Store(project, actingAdmin)
+		}
+		custodian, role := crewVaultActiveCustodian(project)
+		if custodian == "" {
+			log.Printf("[CREW_VAULT] event=owner_handoff project=%s vault=%s former_owner=%s custodian=none role=none reason=no_active_custodian", project, crewVaultID(project), logUsernameForUserID(formerOwner))
+			continue
+		}
+		log.Printf("[CREW_VAULT] event=owner_handoff project=%s vault=%s former_owner=%s custodian=%s role=%s", project, crewVaultID(project), logUsernameForUserID(formerOwner), logUsernameForUserID(custodian), role)
+		if api != nil && vaultConfigured() {
+			syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			if _, syncErr := api.ensureCrewVault(syncCtx, project); syncErr != nil {
+				log.Printf("[CREW_VAULT] event=owner_handoff_queued project=%s vault=%s custodian=%s reason=%q", project, crewVaultID(project), logUsernameForUserID(custodian), syncErr.Error())
+				api.requestCrewVault(project)
+			}
+			cancel()
+		}
+	}
 }
 
 // crewVaultID is a server Crew's vault ID, the same one the Vault service gives it (/api/admin/crew-vaults).
@@ -198,7 +315,8 @@ func (api *StreamingAPI) ensureCrewVault(ctx context.Context, project string) (s
 		return "", errors.New("The project vault could not be made.")
 	}
 	seeded := true
-	if made.Created || !crewVaultSeeded(project) {
+	mainOwner := ownerOfCrewProjectID(project)
+	if (made.Created || !crewVaultSeeded(project)) && mainOwner != "" && sanitizeUserIDForPath(owners[0]) == sanitizeUserIDForPath(mainOwner) {
 		seeded = api.seedCrewVault(ctx, project, owners[0], made.ID) && ctx.Err() == nil
 		if seeded {
 			markCrewVaultSeeded(project)
@@ -254,7 +372,11 @@ func (api *StreamingAPI) readCrewVault(ctx context.Context, project string) (cre
 			return c.contents, nil
 		}
 	}
-	out, err := readCrewVaultNow(ctx, ownerOfCrewProjectID(project), id)
+	reader, _ := crewVaultActiveCustodian(project)
+	if reader == "" {
+		reader = ownerOfCrewProjectID(project)
+	}
+	out, err := readCrewVaultNow(ctx, reader, id)
 	if err != nil && strings.Contains(err.Error(), "(404)") {
 		out, err = crewVaultContents{VaultID: id}, nil // not made yet
 	}
@@ -506,9 +628,10 @@ func crewProjectIDForVault(vaultID string) string {
 }
 
 // crewVaultReader is whose access a turn reads its server Crew vault with. A User of that Crew works with its keys and
-// apps but is not one of the vault's owners (crewVaultOwners), so their turn reads it as the Crew's main owner; the
-// scope still limits the read to this one Crew vault and the turn takes only the Crew's own selection from it. Everyone
-// else reads as themselves.
+// apps but is not one of the vault's owners (crewVaultOwners), so their turn reads it as the Space's active custodian
+// (main owner, else co-owner, else Org admin). If the main owner was disabled/removed, runs/functions executing under
+// the main owner's workspace identity also delegate to the active custodian; the scope still limits the read strictly to
+// this one Crew vault. Everyone else reads as themselves.
 func crewVaultReader(ctx context.Context, person string) string {
 	scope := crewVaultScope(ctx)
 	if scope == "" || person == "" {
@@ -519,16 +642,24 @@ func crewVaultReader(ctx context.Context, person string) string {
 		return person
 	}
 	root := crewProjectRootByID(project)
-	if root == "" || !crewIsProjectUser(root, person) {
+	if root == "" {
 		return person
 	}
-	if owner := ownerOfCrewProjectID(project); owner != "" {
-		return owner
+	mainOwner := ownerOfCrewProjectID(project)
+	disabledOwner := mainOwner != "" && sanitizeUserIDForPath(person) == sanitizeUserIDForPath(mainOwner) && !activeMCPPerson(mainOwner)
+	if !crewIsProjectUser(root, person) && !disabledOwner {
+		return person
+	}
+	if custodian, _ := crewVaultActiveCustodian(project); custodian != "" {
+		return custodian
+	}
+	if mainOwner != "" {
+		return mainOwner
 	}
 	return person
 }
 
-// crewVaultCoOwnerFallbackReader returns the server Crew's main owner when person is an active co-owner
+// crewVaultCoOwnerFallbackReader returns the server Crew's active custodian when person is an active co-owner
 // whose gateway vault-owner sync has not completed yet. Callers must still filter results with
 // crewVaultRowsOnly / crewVaultAppRowsOnly so only the Crew vault's own items (and company keys) are read.
 func crewVaultCoOwnerFallbackReader(ctx context.Context, person string) (string, string, bool) {
@@ -544,11 +675,11 @@ func crewVaultCoOwnerFallbackReader(ctx context.Context, person string) (string,
 	if root == "" || !crewIsCoOwnerOnly(root, person) {
 		return "", "", false
 	}
-	mainOwner := ownerOfCrewProjectID(project)
-	if mainOwner == "" || sanitizeUserIDForPath(mainOwner) == sanitizeUserIDForPath(person) {
+	custodian, _ := crewVaultActiveCustodian(project)
+	if custodian == "" || sanitizeUserIDForPath(custodian) == sanitizeUserIDForPath(person) {
 		return "", "", false
 	}
-	return project, mainOwner, true
+	return project, custodian, true
 }
 
 // crewVaultMissingSecret reports whether wanted asks for any secret inside the scoped Crew vault

@@ -508,6 +508,10 @@ type crewFunctionCall struct {
 	TargetChatSession string `json:"target_chat_session,omitempty"`
 	// TabName is the Crew function tab this call runs in; empty for a fresh chat per call.
 	TabName string `json:"tab_name,omitempty"`
+	// Actor, RequestedBy, and ApprovedBy record attribution for logs and outward actions (#9151).
+	Actor       string `json:"actor,omitempty"`
+	RequestedBy string `json:"requested_by,omitempty"`
+	ApprovedBy  string `json:"approved_by,omitempty"`
 
 	// argsKey identifies the exact arguments, for joining identical calls.
 	argsKey       string
@@ -688,6 +692,12 @@ func (c *crewFunctionCall) finish(status string, result interface{}, errText str
 	c.mu.Unlock()
 	c.persist()
 	close(done)
+	logFunctionRunEvent(c, status, func() string {
+		if status == "failed" {
+			return crewFunctionRefusalReason(fmt.Errorf("%s", errText))
+		}
+		return ""
+	}())
 	if withdraw {
 		virtualtools.GetHumanFeedbackStore().WithdrawOperation(c.ID)
 	}
@@ -940,8 +950,10 @@ func (api *StreamingAPI) startCrewFunctionCall(ctx context.Context, userID strin
 		return call, err
 	}
 	if call != nil {
-		log.Printf("[CREW_FUNCTION] event=call_admitted call=%s function=%q caller_kind=%s caller=%s target_kind=%s target=%s user=%s run_mode=%t",
-			call.ID, fn.Name, caller.Stamp.Type, caller.Stamp.ID, target.Kind, target.stampID(), logUsernameForUserID(userID), call.RunMode)
+		attr := attributionForCrewFunctionCall(call)
+		log.Printf("[CREW_FUNCTION] event=call_admitted call=%s function=%q caller_kind=%s caller=%s target_kind=%s target=%s user=%s actor=%s requested_by=%s approved_by=%s run_mode=%t",
+			call.ID, fn.Name, caller.Stamp.Type, caller.Stamp.ID, target.Kind, target.stampID(), logUsernameForUserID(userID), attr.Actor, attributionPersonLogLabel(attr.RequestedBy), attributionPersonLogLabel(attr.ApprovedBy), call.RunMode)
+		logFunctionRunEvent(call, "started", "")
 	}
 	return call, nil
 }
@@ -1074,6 +1086,8 @@ func (api *StreamingAPI) startCrewFunctionCallChecked(ctx context.Context, userI
 		target: target, caller: caller, done: make(chan struct{}), poll: triggerTargetPollInterval,
 		argsKey: argsKey,
 		RunMode: crewRunModeFromContext(ctx), admissionHeld: target.Kind == triggerCallerCrew,
+		Actor:       crewFunctionActorLabel(target.stampID(), fn.Name),
+		RequestedBy: strings.TrimSpace(userID),
 	}
 	if target.Kind == triggerCallerCrew {
 		call.TabName = fn.tabName()

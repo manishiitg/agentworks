@@ -1047,6 +1047,7 @@ func (api *StreamingAPI) handleAdminUpdateUser(w http.ResponseWriter, r *http.Re
 		writeUsersError(w, http.StatusNotFound, "user not found")
 		return
 	}
+	wasDisabled := rec.Disabled
 	wasActiveAdmin := activeDirectoryAdmin(rec)
 	wasAdmin := accessForRecord(rec).Admin
 	callerID := GetUserIDFromContext(r.Context())
@@ -1160,6 +1161,9 @@ func (api *StreamingAPI) handleAdminUpdateUser(w http.ResponseWriter, r *http.Re
 	// another account. Resolve the target again for the response and log.
 	rec = dir.byID(id)
 	log.Printf("[USERS] %s updated user %s (role=%s products=%v crew_reviewer=%v vault_reader=%v disabled=%v experience_mode=%q token_limits=%+v account_token_limits=%s account_allowed_models=%s)", callerID, rec.Username, roleForRecord(rec), rec.Products, rec.CrewReviewer, rec.VaultReader, rec.Disabled, rec.ExperienceMode, rec.TokenLimits.normalized(), accountTokenLimitsSummary(rec.AccountTokenLimits), accountAllowedModelsSummary(rec.AccountAllowedModels))
+	if !wasDisabled && rec.Disabled {
+		api.handoffDisabledOwnerCrewVaults(r.Context(), id, callerID)
+	}
 	if req.Teams != nil {
 		source := "users_page"
 		if mcp != nil {
@@ -1252,6 +1256,7 @@ func (api *StreamingAPI) handleAdminDeleteUser(w http.ResponseWriter, r *http.Re
 		return
 	}
 	log.Printf("[USERS] %s deleted user %s", GetUserIDFromContext(r.Context()), removed.Username)
+	api.handoffDisabledOwnerCrewVaults(r.Context(), id, GetUserIDFromContext(r.Context()))
 	writeUsersJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 

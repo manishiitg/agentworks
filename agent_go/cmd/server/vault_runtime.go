@@ -534,13 +534,17 @@ func labelSameNameVaultRows(rows []map[string]any, from map[string]string, isOwn
 }
 
 type vaultDelegation struct {
-	Purpose   string `json:"purpose,omitempty"`
-	Session   string `json:"session,omitempty"`
-	CrewVault string `json:"crew_vault,omitempty"`
-	OwnApp    bool   `json:"own_app,omitempty"`
-	Person    string `json:"person"`
-	Connector string `json:"connector"`
-	Expires   int64  `json:"expires"`
+	Purpose        string `json:"purpose,omitempty"`
+	Session        string `json:"session,omitempty"`
+	CrewVault      string `json:"crew_vault,omitempty"`
+	OwnApp         bool   `json:"own_app,omitempty"`
+	Person         string `json:"person"`
+	Connector      string `json:"connector"`
+	Expires        int64  `json:"expires"`
+	FunctionCallID string `json:"function_call_id,omitempty"`
+	Actor          string `json:"actor,omitempty"`
+	RequestedBy    string `json:"requested_by,omitempty"`
+	ApprovedBy     string `json:"approved_by,omitempty"`
 }
 
 func signVaultDelegation(secret string, in vaultDelegation) string {
@@ -693,12 +697,33 @@ func (api *StreamingAPI) handleVaultRuntimeMCP(w http.ResponseWriter, r *http.Re
 		}
 		runtimePath = "/api/admin/runtime/builder/mcp"
 	}
+	if in.FunctionCallID != "" || in.Actor != "" || in.RequestedBy != "" {
+		attr := functionRunAttribution{
+			CallID:      in.FunctionCallID,
+			ProjectID:   crewProjectIDForVault(in.CrewVault),
+			Actor:       in.Actor,
+			RequestedBy: in.RequestedBy,
+			ApprovedBy:  in.ApprovedBy,
+		}
+		if cur, ok := functionSessionAttribution(in.Session); ok && cur.Function != "" {
+			attr.Function = cur.Function
+			if attr.ProjectID == "" {
+				attr.ProjectID = cur.ProjectID
+			}
+		}
+		logFunctionOutwardAction(in.Session, "vault_mcp", in.Connector, &attr)
+	} else if in.Session != "" {
+		logFunctionOutwardAction(in.Session, "vault_mcp", in.Connector, nil)
+	}
 	vaultGatewayMCPProxy(target, secret, runtimePath, in).ServeHTTP(w, r)
 }
 
-// isCrewVaultDelegationAllowed reports whether a server Crew's main owner may serve as the Vault reader
-// for sessionOwner's call to that Crew's own Crew vault (an active User of the project, or an active
-// co-owner before gateway vault-owner sync completes). Personal apps (OwnApp) are never delegated.
+// isCrewVaultDelegationAllowed reports whether a server Crew's active Vault custodian
+// (main owner, else co-owner, else Org admin) may serve as the Vault reader for
+// sessionOwner's call to that Crew's own Crew vault (an active User of the project,
+// an active co-owner before gateway vault-owner sync completes, or a Space turn/function
+// executing under a disabled/removed main owner's workspace identity). Personal apps
+// (OwnApp) are never delegated.
 func (api *StreamingAPI) isCrewVaultDelegationAllowed(sessionOwner, root string, in vaultDelegation) bool {
 	if in.OwnApp || in.CrewVault == "" || strings.TrimSpace(sessionOwner) == "" {
 		return false
@@ -707,15 +732,19 @@ func (api *StreamingAPI) isCrewVaultDelegationAllowed(sessionOwner, root string,
 	if project == "" || in.CrewVault != crewVaultID(project) {
 		return false
 	}
-	mainOwner := ownerOfCrewProjectID(project)
-	if mainOwner == "" || in.Person != mainOwner {
+	custodian, _ := crewVaultActiveCustodian(project)
+	if custodian == "" || in.Person != custodian {
 		return false
 	}
 	crewRoot := crewProjectRootByID(project)
 	if crewRoot == "" {
 		return false
 	}
-	return crewIsProjectUser(crewRoot, sessionOwner) || crewIsCoOwnerOnly(crewRoot, sessionOwner)
+	if crewIsProjectUser(crewRoot, sessionOwner) || crewIsCoOwnerOnly(crewRoot, sessionOwner) {
+		return true
+	}
+	mainOwner := ownerOfCrewProjectID(project)
+	return mainOwner != "" && sanitizeUserIDForPath(sessionOwner) == sanitizeUserIDForPath(mainOwner) && !activeMCPPerson(mainOwner)
 }
 
 // markResolvedVaultOwnApp tags a bridge-resolved personal Vault app with OwnApp=true (and clears CrewVault)
@@ -955,6 +984,12 @@ func (api *StreamingAPI) bindResolvedVaultSession(resolved *executor.ResolvedMCP
 		}
 		if in.Purpose != "vault-builder" && in.Session == "" {
 			in.Session = sessionID
+			if attr, ok := functionSessionAttribution(sessionID); ok {
+				in.FunctionCallID = attr.CallID
+				in.Actor = attr.Actor
+				in.RequestedBy = attr.RequestedBy
+				in.ApprovedBy = attr.ApprovedBy
+			}
 			headers := make(map[string]string, len(resolved.Config.Headers))
 			for k, v := range resolved.Config.Headers {
 				headers[k] = v
@@ -1107,7 +1142,14 @@ func (api *StreamingAPI) scopeAgentMCP(ctx context.Context, sessionID string, na
 			if isOwnApp {
 				crewScope = ""
 			}
-			cfg.Headers = map[string]string{"Authorization": "Bearer " + signVaultDelegation(secret, vaultDelegation{Person: lender, Connector: connID, Session: sessionID, CrewVault: crewScope, OwnApp: isOwnApp, Expires: vaultDelegationExpiry(time.Now(), 23*time.Hour)})}
+			del := vaultDelegation{Person: lender, Connector: connID, Session: sessionID, CrewVault: crewScope, OwnApp: isOwnApp, Expires: vaultDelegationExpiry(time.Now(), 23*time.Hour)}
+			if attr, ok := functionSessionAttribution(sessionID); ok {
+				del.FunctionCallID = attr.CallID
+				del.Actor = attr.Actor
+				del.RequestedBy = attr.RequestedBy
+				del.ApprovedBy = attr.ApprovedBy
+			}
+			cfg.Headers = map[string]string{"Authorization": "Bearer " + signVaultDelegation(secret, del)}
 		}
 		runtimeName := resolved.Name
 		if governedVaultName(runtimeName) {

@@ -513,6 +513,10 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 	defer func() {
 		if retErr != nil {
 			log.Printf("[AGENT_MESSAGE] action=refused thread=%s sender=%s recipient=%s reason=%s", inboxID, firstNonEmptyTrimmed(caller.NamedAgentID, caller.Stamp.ID), firstNonEmptyTrimmed(target.NamedAgentID, target.TeamAgentID, target.CrewID), stage)
+			return
+		}
+		if caller.Chat != nil && caller.Chat.SessionID != "" {
+			logFunctionOutwardAction(caller.Chat.SessionID, "agent_message", firstNonEmptyTrimmed(target.NamedAgentID, target.TeamAgentID, target.CrewID, target.Kind), nil)
 		}
 	}()
 	// An online project's chat sends and answers as its Team agent, not under the project's title (#5411): the caller

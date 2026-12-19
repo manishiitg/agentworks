@@ -35,6 +35,7 @@ type serverCrewVaultTestFixture struct {
 	runtimeServers   map[string][]vaultRuntimeServer // key: actor + "|" + crewVaultHeader
 	runtimeSecrets   map[string][]string             // key: actor + "|" + crewVaultHeader
 	personalApps     map[string][]map[string]any     // actor -> personal vault connections
+	crewVaultSyncs   [][]string                      // owners lists POSTed to /api/admin/crew-vaults
 	mcpCalls         []struct{ Actor, Connector, CrewVault string }
 }
 
@@ -137,6 +138,14 @@ func newServerCrewVaultTestFixture(t *testing.T) *serverCrewVaultTestFixture {
 				rows = append(rows, map[string]string{"name": n})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"secrets": rows})
+		case r.URL.Path == "/api/admin/crew-vaults" && r.Method == http.MethodPost:
+			var body struct {
+				ProjectID string   `json:"project_id"`
+				Owners    []string `json:"owners"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			f.crewVaultSyncs = append(f.crewVaultSyncs, append([]string(nil), body.Owners...))
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": crewVault, "created": false})
 		case r.URL.Path == "/api/admin/runtime/mcp":
 			f.mcpCalls = append(f.mcpCalls, struct{ Actor, Connector, CrewVault string }{
 				Actor:     actor,
