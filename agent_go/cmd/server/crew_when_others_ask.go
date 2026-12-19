@@ -644,6 +644,7 @@ func whenOthersAskForTurn(ctx context.Context, req *QueryRequest, userID, ownerI
 	if ask := turnSharedAsk(ctx, req); IsLocalMode() && ask != nil && ask.Sender != "" {
 		rule = ask.WhenOthersAsk // the Mac sent the owner's rule with this turn
 	} else {
+		agentKey = askThreadParent(agentKey, sessionID)
 		rule = crewTeamAgentRuleFor(ctx, crewResourceProjectID(agentKey), owner, agentKey).forAsker(askerID)
 	}
 	note := whenOthersAskNote(askerName, ownerName, rule)

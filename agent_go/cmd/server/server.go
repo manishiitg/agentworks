@@ -2025,7 +2025,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			sender, typed = ask.Sender, ask.Typed
 		}
 		project := crewResourceProjectID(req.AgentProfileConversationKey)
-		if !containsID(projectAgentAudience(project), sender) && !projectAgentChosenOutsider(project, req.AgentProfileConversationKey, sender) {
+		if !containsID(projectAgentAudience(project), sender) && !projectAgentChosenOutsider(project, askThreadParent(req.AgentProfileConversationKey, sessionID), sender) {
 			log.Printf("[PROJECT_AGENT] event=refused session=%q reason=project_access", sessionID)
 			externalError(w, 403, "project_access", "Open a project you have access to.")
 			return

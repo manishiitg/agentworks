@@ -121,6 +121,7 @@ func projectPairedAgentFor(ctx context.Context, t crewTeam, project, key string)
 // projectAgentSession says whether a turn's chat is a paired Team agent of an online project: it then runs on the
 // project's company AI account, with no personal Slack, Google or Vault keys, whoever typed (its maker included).
 func projectAgentSession(key, session string) bool {
+	key, session = askThreadHome(key, session)
 	if IsLocalMode() || session == "" || !strings.Contains(key, codeChatSideMarker) {
 		return false
 	}

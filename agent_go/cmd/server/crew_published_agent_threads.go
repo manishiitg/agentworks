@@ -87,8 +87,8 @@ func recheckAgentConversationContactLiveResolve(ctx context.Context, c *agentCon
 		if agent.Kind != triggerCallerCrew || agent.External || agent.UserID == "" || ownerOfCrewProjectID(agent.ID) == "" {
 			return refuse("agent_identity")
 		}
-		// One agent, one chat (#3469): the ask runs in the published agent's own chat.
-		if agent.ChatKey != agent.PublishedAgent {
+		// Restrict execution to the publication or this exact inbox.
+		if agent.ChatKey != agent.PublishedAgent && !boundAskThread(agent) {
 			return refuse("thread_binding")
 		}
 		if _, err := publishedAgentAuthorizationPeer(ctx, agent); err != nil {
@@ -111,7 +111,7 @@ func publishedAgentAuthorizationPeer(ctx context.Context, peer agentMessageEndpo
 	}
 
 	chat, ok := sharedCrewAgentChat(ctx, peer.PublishedAsker, peer.Path, peer.PublishedAgent)
-	if !ok || chat.OwnerID != peer.UserID {
+	if !ok || chat.OwnerID != peer.UserID || (boundAskThread(peer) && peer.AskMainSession != chat.SessionID) {
 		return peer, admissionRefused("The agent is no longer shared with this asker.")
 	}
 	peer.ChatKey, peer.Session = chat.Key, chat.SessionID
@@ -197,7 +197,6 @@ func (api *StreamingAPI) deliverPublishedAgentMessage(ctx context.Context, c age
 	}
 	// The receiving chat may be a Team member's own chat in the owner's Crew:
 	// bind it the way that person's own turns are bound, not owner-only.
-	// One agent, one chat (#3469): the ask runs in the published agent's own chat.
 	binding, _, err := resolveConversationBindingForUser(ctx, dest.UserID, profile, dest.PublishedAgent)
 	if err != nil {
 		return "", err
@@ -205,6 +204,25 @@ func (api *StreamingAPI) deliverPublishedAgentMessage(ctx context.Context, c age
 	conversation, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, dest.UserID, profile, binding, "")
 	if err != nil {
 		return "", agentDeliveryTransient(err)
+	}
+	main := conversation
+	isolated := boundAskThread(dest) || startsAskThread(source, dest, m)
+	if isolated {
+		key := askThreadKey(dest)
+		if key == "" || key == main.ConversationKey {
+			return "", admissionRefused("Invalid Ask binding.")
+		}
+		side := binding
+		side.ConversationKey, side.AuthoritativeSessionID, side.ProjectDefaultAgentKey, side.ProjectDefaultAddress = key, "", "", false
+		conversation, err = defaultProductConversationRegistryStore().resolveOrCreate(ctx, dest.UserID, profile, side, "")
+		if err != nil {
+			return "", agentDeliveryTransient(err)
+		}
+		if conversation.ConversationKey != key || conversation.SessionID == main.SessionID || (boundAskThread(dest) && (dest.Session != conversation.SessionID || dest.AskMainSession != main.SessionID)) {
+			log.Printf("[ASK_THREAD] event=refused reason=session_binding")
+			return "", admissionRefused("This Ask thread was replaced.")
+		}
+		ctx = context.WithValue(ctx, askThreadMainKey{}, main)
 	}
 	if api.agentMessageSessionClosed(conversation.SessionID) {
 		return "", fmt.Errorf("The receiving conversation was stopped or replaced.")
@@ -227,7 +245,7 @@ func (api *StreamingAPI) deliverPublishedAgentMessage(ctx context.Context, c age
 		return "", err
 	}
 	role := dest
-	role.ChatKey, role.Session = conversation.ConversationKey, conversation.SessionID
+	role.ChatKey, role.Session = main.ConversationKey, main.SessionID
 	role = api.agentMessageDeliveryRole(role)
 	run := publishedAgentRunMode(role, dest, source)
 	if run {
@@ -251,7 +269,16 @@ func (api *StreamingAPI) deliverPublishedAgentMessage(ctx context.Context, c age
 		found := false
 		for i := range s.Conversations {
 			if s.Conversations[i].ID == c.ID && s.Conversations[i].Endpoints[1-m.From].ReplyInbox == c.ID {
-				s.Conversations[i].Endpoints[1-m.From].Session = conversation.SessionID
+				endpoint := &s.Conversations[i].Endpoints[1-m.From]
+				if endpoint.PublishedAgent != dest.PublishedAgent || endpoint.PublishedAsker != dest.PublishedAsker || endpoint.UserID != dest.UserID || endpoint.ChatKey != dest.ChatKey || endpoint.Session != dest.Session {
+					break
+				}
+				endpoint.Session = conversation.SessionID
+				if isolated {
+					endpoint.ChatKey = conversation.ConversationKey
+					endpoint.AskMainSession = main.SessionID
+				}
+				c.Endpoints[1-m.From] = *endpoint
 				found = true
 				break
 			}
@@ -268,6 +295,9 @@ func (api *StreamingAPI) deliverPublishedAgentMessage(ctx context.Context, c age
 	}
 	if err = api.recheckAgentMessageAdmission(ctx, c, m); err != nil {
 		return "", err
+	}
+	if isolated && !boundAskThread(dest) {
+		log.Printf("[ASK_THREAD] event=created source=%s thread_id=%s tail_turns=0", askThreadSource(source), conversation.ConversationKey)
 	}
 	markAgentMessageTurnStarted(ctx)
 	if agentMessageTurn != nil {
