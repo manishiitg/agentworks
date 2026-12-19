@@ -74,6 +74,20 @@ func testSharedAgentAuthority(t *testing.T, isolated bool) {
 	}
 	coach := create("owner", "team:chat:coach", "Coach", "Review a situation and suggest practical next steps.")
 	private := create("owner", "team:chat:private", "Private planning", "Owner planning only.")
+	if isolated {
+		// Exercise the current linked Team route independently of the legacy
+		// workspace/chats picker. Its own test below keeps every assertion.
+		activateTestAccounts(t, "owner", "other")
+		otherCtx := internalBotRequestContext(t.Context(), "other")
+		caller, err := crewTriggerLinkCaller(callerRoot)(otherCtx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		callerTab := create("other", "calling:chat:builder", "Private caller", "Prepare our own work.")
+		caller.Chat = &codeChat{OwnerID: "other", Key: callerTab.ConversationKey, ID: callerTab.ConversationKey, SessionID: callerTab.SessionID}
+		testLinkedAskReply(t, f, ctx, otherCtx, caller, callerTab, coach, private, true)
+		return
+	}
 	reg := &recordingRegistrar{}
 	owner := &UserClaims{UserID: "owner", Username: "Owner"}
 	if err := f.api.registerDashboardTools(reg, "owner", externalCommandCrewRoot, owner); err != nil {
@@ -322,6 +336,15 @@ func testSharedAgentAuthority(t *testing.T, isolated bool) {
 		t.Fatal("sharing changed the original agent context")
 	}
 
+	testLinkedAskReply(t, f, ctx, otherCtx, caller, callerTab, coach, private, false)
+}
+
+func testLinkedAskReply(t *testing.T, f *externalToolsFixture, ctx, otherCtx context.Context, caller triggerLinkCaller, callerTab, coach, private ProductConversationRecord, isolated bool) {
+	const deliveryTimeout = 30 * time.Second
+	const callerRoot = "Crew/calling-team"
+	const callerState = callerRoot + "/.agentworks/settings"
+	old := agentMessageTurn
+	t.Cleanup(func() { agentMessageTurn = old })
 	// PLAT-746-820: network-visible Team agents are reachable from a linked
 	// private Crew chat, with replies bound to that exact originating chat.
 	// Keep the fixture's state root: it holds both registered Crew owners.
@@ -330,6 +353,14 @@ func testSharedAgentAuthority(t *testing.T, isolated bool) {
 	f.write(t, callerState+"/workflow.json", `{"id":"calling","label":"Calling Team","created_by":"other","workflow_context_paths":["`+externalCommandCrewRoot+`"]}`)
 	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}}
 	team.Agents = crewTeamAgentFixtures("team", map[string]map[string]bool{"owner": {coach.ConversationKey: true, private.ConversationKey: false}})
+	for id, row := range team.Agents {
+		if row.ChatKey == coach.ConversationKey {
+			row.Shared = true
+			row.Name = "Coach"
+			row.Place = "server"
+			team.Agents[id] = row
+		}
+	}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +509,7 @@ func testSharedAgentAuthority(t *testing.T, isolated bool) {
 	if err := f.api.recheckAgentMessageAdmission(otherCtx, pair, agentMessage{From: 0}); err != nil {
 		t.Fatalf("allowed queued Team message: %v", err)
 	}
-	if err := updateCrewTeamRegisteredAgent("team", "owner", shared.ID, func(a *crewTeamRegisteredAgent) { a.InTeam = false }); err != nil {
+	if err := updateCrewTeamRegisteredAgent("team", "owner", shared.ID, func(a *crewTeamRegisteredAgent) { a.InTeam = false; a.Shared = false }); err != nil {
 		t.Fatal(err)
 	}
 	if directoryHas(shared.ID) {
@@ -493,7 +524,7 @@ func testSharedAgentAuthority(t *testing.T, isolated bool) {
 	if _, err := f.api.sendAgentMessage(ctx, "owner", receiver, triggerTarget{}, "Hidden reply", inbox, "team-hidden"); err == nil {
 		t.Fatal("existing reply bypassed agent privacy")
 	}
-	if err := updateCrewTeamRegisteredAgent("team", "owner", shared.ID, func(a *crewTeamRegisteredAgent) { a.InTeam = true }); err != nil {
+	if err := updateCrewTeamRegisteredAgent("team", "owner", shared.ID, func(a *crewTeamRegisteredAgent) { a.InTeam = true; a.Shared = true }); err != nil {
 		t.Fatal(err)
 	}
 	// Membership loss removes discovery and invalidates existing reply contacts.
