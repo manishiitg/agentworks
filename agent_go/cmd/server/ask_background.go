@@ -187,6 +187,10 @@ func askBackgroundPrompt(ctx context.Context, owner, key, session string, req *Q
 		logOnChange("ask_background|"+session, "[ASK_THREAD] event=refused reason=background_binding session=%s", session)
 		return ""
 	}
+	return renderAskBackground(b)
+}
+
+func renderAskBackground(b askBackground) string {
 	if len(b.Tail) == 0 && len(b.Prior) == 0 {
 		return ""
 	}

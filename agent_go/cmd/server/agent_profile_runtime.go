@@ -668,6 +668,7 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		// Keep private reference material out of identity/cache keys and the
 		// request itself. Only the model prompt for this admitted session sees it.
 		agentRole += askDigestPrompt(ctx, userID, req.AgentProfileConversationKey, sessionID)
+		agentRole += slackAskPrompt(ctx, userID, req.AgentProfileConversationKey, sessionID, req)
 		agentRole += askBackgroundPrompt(ctx, userID, req.AgentProfileConversationKey, sessionID, req)
 		rendered += agentRole
 		// The owner's own turn reads a Team-settings change made since its last one (crew_team_agent_notice.go).

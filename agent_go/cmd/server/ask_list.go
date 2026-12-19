@@ -95,7 +95,10 @@ func askItems(ctx context.Context, agent orgSharedBotRow, main ProductConversati
 	if err != nil {
 		return nil, err
 	}
-	var items []askThreadItem
+	items, err := slackAskItems(ctx, agent.MakerID, main, checkpoint)
+	if err != nil {
+		return nil, err
+	}
 	for _, c := range s.Conversations {
 		for i, d := range c.Endpoints {
 			if d.PublishedAgent != agent.ChatKey {

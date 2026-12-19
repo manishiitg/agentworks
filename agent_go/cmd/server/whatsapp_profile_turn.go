@@ -220,6 +220,11 @@ func (api *StreamingAPI) botProfileTurn(ctx context.Context, userID string, msg 
 	if err := initializeProductConversationWorkspace(ctx, workspaceUserID, profile, binding); err != nil {
 		return nil, "", false, err
 	}
+	newAsk := false
+	if askThreadsEnabled() && !IsLocalMode() && profile.ID == crewProfileID && slackAskCandidate(msg, threadID) && conversationKey == slackThreadConversationKey(msg.PresetProfile.ConversationKey, threadID) {
+		_, _, exists, lookupErr := defaultProductConversationRegistryStore().lookupEntryWithIdentity(ctx, workspaceUserID, profile.ID, conversationKey)
+		newAsk = lookupErr == nil && !exists
+	}
 	conversation, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, workspaceUserID, profile, binding, "")
 	if err != nil {
 		return nil, "", false, fmt.Errorf("open %s conversation: %w", profile.Name, err)
@@ -229,6 +234,9 @@ func (api *StreamingAPI) botProfileTurn(ctx context.Context, userID string, msg 
 		if err != nil {
 			return nil, "", false, err
 		}
+	}
+	if newAsk {
+		indexSlackAsk(ctx, workspaceUserID, profile, conversation, msg, threadID)
 	}
 	return productBotTurnRequest(ctx, workspaceUserID, profile, conversation, msg, threadID)
 }
