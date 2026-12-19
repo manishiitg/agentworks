@@ -27,7 +27,8 @@ export function openCompanyAppSetup(screen: string): boolean {
 const MAX_BUTTONS = 3
 
 /** The apps worth a chat notice: ones the person can connect with one click. Brain is built in, so it stays on the panel. */
-export function companyAppsToOffer(apps: PersonCompanyApp[]): PersonCompanyApp[] {
+export function companyAppsToOffer(apps?: PersonCompanyApp[]): PersonCompanyApp[] {
+  if (!Array.isArray(apps)) return []
   return apps.filter(app => app.needs_you && !app.hidden && app.name.trim().toLowerCase() !== 'brain'
     && (app.state === 'connect' || app.state === 'sign_in_again' || app.state === 'use_here'))
 }

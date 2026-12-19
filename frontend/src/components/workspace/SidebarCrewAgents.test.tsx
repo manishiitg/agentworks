@@ -707,7 +707,7 @@ it('drags a sidebar group header onto an agent to open Move group under and refu
   expect(dialog.textContent).toContain('Developer features')
   expect(dialog.textContent).toContain('Chat & coding')
   expect(dialog.textContent).toContain('Native agents')
-  expect(dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true)
+  expect(dialog.querySelector('input[type="checkbox"]')).toBeNull()
   const confirmBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === 'Move 2 chats')!
   await act(async () => confirmBtn.click())
   expect(f.moveGroupUnder).toHaveBeenCalledExactlyOnceWith('crew', 'CLIAGENTS', 'crew:chat:uiux', true)

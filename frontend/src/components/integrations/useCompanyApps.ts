@@ -34,10 +34,11 @@ export function useCompanyApps(workspacePath: string, enabled = true, onOpenSetu
     try {
       const next = await companyAppsApi.mine(workspacePath)
       if (!alive.current) return
-      setData(next)
+      const apps = Array.isArray(next?.apps) ? next.apps : []
+      setData({ ...next, apps })
       // A sign-in that finished elsewhere shows here as soon as the server says so.
-      setPending(current => Object.fromEntries(Object.entries(current).filter(([name, step]) => step === 'working' || next.apps.find(app => app.name === name)?.state !== 'connected')))
-      setSignInUrls(current => Object.fromEntries(Object.entries(current).filter(([name]) => next.apps.find(app => app.name === name)?.state !== 'connected')))
+      setPending(current => Object.fromEntries(Object.entries(current).filter(([name, step]) => step === 'working' || apps.find(app => app.name === name)?.state !== 'connected')))
+      setSignInUrls(current => Object.fromEntries(Object.entries(current).filter(([name]) => apps.find(app => app.name === name)?.state !== 'connected')))
     } catch (cause) {
       // No Vault access or no project access: the apps are simply not offered here.
       console.info('[COMPANY_APPS]', { event: 'list_unavailable', workspace: workspacePath, reason: errorText(cause, 'unavailable') })

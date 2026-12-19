@@ -554,10 +554,13 @@ export function summarizeProjectWatcherNudgeState(
   panel?: CrewPanel,
 ): ProjectWatcherNudgeSummary {
   const connected = new Set<ConnectedWatchSourceKind>()
-  if (panel) {
-    const githubRow = panel.sections.find(s => s.id === 'github')?.rows[0]
+  const sections = Array.isArray(panel?.sections) ? panel.sections : []
+  const panelLoaded = Boolean(panel && Array.isArray(panel.sections))
+  if (panelLoaded) {
+    const githubRow = sections.find(s => s.id === 'github')?.rows?.[0]
     if (githubRow?.connected === true) connected.add('github')
-    for (const sec of panel.sections) {
+    for (const sec of sections) {
+      if (!Array.isArray(sec?.rows)) continue
       for (const row of sec.rows) {
         if (!row.connected) continue
         const dest = (row.destination || '').toLowerCase()
@@ -575,11 +578,11 @@ export function summarizeProjectWatcherNudgeState(
   }
   const active = triggers.filter(t => t.enabled && !t.completed_at)
   const ongoing = active.filter(t => !t.github_pr && (!t.reply_wait || Boolean(t.reply_wait.ongoing)))
-  const autopilotRow = panel?.sections.find(s => s.id === 'activity')?.rows.find(r => r.group === 'project-tasks')
+  const autopilotRow = sections.find(s => s.id === 'activity')?.rows?.find(r => r.group === 'project-tasks')
   const autopilotExists = Boolean(autopilotRow)
   const autopilotOn = Boolean(autopilotRow && (autopilotRow.tasks_mode || 'auto') !== 'off')
   return {
-    panelLoaded: Boolean(panel),
+    panelLoaded,
     connectedSources: (['slack', 'github', 'gmail'] as ConnectedWatchSourceKind[]).filter(k => connected.has(k)),
     totalWatcherCount: triggers.length,
     activeWatcherCount: active.length,

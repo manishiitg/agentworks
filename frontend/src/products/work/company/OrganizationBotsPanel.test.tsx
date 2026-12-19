@@ -122,7 +122,7 @@ describe('OrganizationAgentsPanel & orgAgentsApi (#9088)', () => {
       await act(async () => { root.render(<OrganizationAgentsPanel />) })
       expect(host.textContent).not.toContain('Private notes')
       expect([...host.querySelectorAll('h2,h3')].map(h => h.textContent)).toEqual(['Acme', 'Shared by you', 'Beta', 'Shared with you'])
-      expect(host.textContent).toContain('Could not load agents from Gamma')
+      expect(host.textContent).toContain('Could not load AI Teammates from Gamma')
       expect([...host.querySelectorAll('button[aria-label^="More for"]')].map(b => b.getAttribute('aria-label'))).toEqual(['More for Design helper'])
     } finally {
       await act(async () => root.unmount())
