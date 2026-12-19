@@ -156,6 +156,10 @@ func buildSSHTunnelArgs(cfg desktopSSHConfig, localSock string, controlPath stri
 	}
 	if controlPath != "" {
 		args = append(args, "-o", "ControlPath="+controlPath, "-o", "ControlMaster=auto")
+	} else {
+		// Prevent OpenSSH from inheriting a stale ControlMaster from ~/.ssh/config
+		// across network switches or after ControlMaster teardown (#9155).
+		args = append(args, "-o", "ControlPath=none", "-o", "ControlMaster=no")
 	}
 	if cfg.Port > 0 {
 		args = append(args, "-p", strconv.Itoa(cfg.Port))
@@ -189,22 +193,86 @@ func httpClientForUnixSocket(sockPath string, timeout time.Duration) *http.Clien
 }
 
 type sshTunnelEntry struct {
-	id           string
-	owner        string
-	cfg          desktopSSHConfig
-	cancel       context.CancelFunc
-	nudgeCh      chan struct{}
-	mu           sync.Mutex
-	tokenMu      sync.Mutex
-	localSock    string
-	sessionToken string // In-memory only; never persisted on disk.
-	state        string // "connecting", "online", "reconnecting", "offline"
-	lastErr      string
+	id             string
+	owner          string
+	cfg            desktopSSHConfig
+	gen            uint64
+	cancel         context.CancelFunc
+	doneCh         chan struct{}
+	nudgeCh        chan struct{}
+	mu             sync.Mutex
+	tokenMu        sync.Mutex
+	localSock      string
+	sessionToken   string // In-memory only; never persisted on disk.
+	state          string // "connecting", "online", "reconnecting", "offline"
+	lastErr        string
 	readyCh        chan struct{}
 	readyClose     sync.Once
 	cmd            *exec.Cmd
+	attemptCancel  context.CancelFunc
+	inBackoff      bool
 	nudgeReason    string
 	lastProxyNudge time.Time
+}
+
+func (e *sshTunnelEntry) setAttemptCancel(cancel context.CancelFunc) {
+	e.mu.Lock()
+	e.attemptCancel = cancel
+	e.mu.Unlock()
+}
+
+func (e *sshTunnelEntry) setInBackoff(v bool) {
+	e.mu.Lock()
+	e.inBackoff = v
+	e.mu.Unlock()
+}
+
+func (e *sshTunnelEntry) drainNudge() bool {
+	drained := false
+	if e.nudgeCh != nil {
+		for {
+			select {
+			case <-e.nudgeCh:
+				drained = true
+			default:
+				goto done
+			}
+		}
+	}
+done:
+	e.mu.Lock()
+	if drained {
+		e.nudgeReason = ""
+	}
+	e.mu.Unlock()
+	return drained
+}
+
+// requestReconnect wakes a pending backoff wait or cancels an in-flight dial
+// attempt immediately, returning the cancelled phase ("in_flight" or "backoff")
+// when a retry/attempt was interrupted and "" when the tunnel is already online.
+func (e *sshTunnelEntry) requestReconnect(reason string) string {
+	e.mu.Lock()
+	e.nudgeReason = reason
+	cancelAttempt := e.attemptCancel
+	phase := ""
+	if cancelAttempt != nil {
+		phase = "in_flight"
+	} else if e.inBackoff {
+		phase = "backoff"
+	}
+	e.mu.Unlock()
+	if cancelAttempt != nil {
+		cancelAttempt()
+		return phase
+	}
+	if e.nudgeCh != nil {
+		select {
+		case e.nudgeCh <- struct{}{}:
+		default:
+		}
+	}
+	return phase
 }
 
 func (e *sshTunnelEntry) markReady(localSock, token string) {
@@ -255,18 +323,80 @@ func (e *sshTunnelEntry) status() (string, string) {
 }
 
 type sshTunnelManager struct {
-	mu      sync.Mutex
-	entries map[string]*sshTunnelEntry
-	sshBin  func() string
+	mu          sync.Mutex
+	entries     map[string]*sshTunnelEntry
+	nextGen     uint64
+	supervisors map[string]map[uint64]context.CancelFunc
+	sshBin      func() string
 }
 
 var sshTunnels = newSSHTunnelManager()
 
 func newSSHTunnelManager() *sshTunnelManager {
 	return &sshTunnelManager{
-		entries: map[string]*sshTunnelEntry{},
-		sshBin:  sshBinaryPath,
+		entries:     map[string]*sshTunnelEntry{},
+		supervisors: map[string]map[uint64]context.CancelFunc{},
+		sshBin:      sshBinaryPath,
 	}
+}
+
+func (m *sshTunnelManager) registerSupervisorLocked(connID string, gen uint64, cancel context.CancelFunc) []context.CancelFunc {
+	if m.supervisors == nil {
+		m.supervisors = map[string]map[uint64]context.CancelFunc{}
+	}
+	var toCancel []context.CancelFunc
+	if existing := m.supervisors[connID]; existing != nil {
+		for otherGen, otherCancel := range existing {
+			if otherGen != gen {
+				if otherCancel != nil {
+					toCancel = append(toCancel, otherCancel)
+				}
+				delete(existing, otherGen)
+			}
+		}
+	} else {
+		m.supervisors[connID] = map[uint64]context.CancelFunc{}
+	}
+	m.supervisors[connID][gen] = cancel
+	return toCancel
+}
+
+func (m *sshTunnelManager) unregisterSupervisor(connID string, gen uint64) {
+	m.mu.Lock()
+	if existing := m.supervisors[connID]; existing != nil {
+		delete(existing, gen)
+		if len(existing) == 0 {
+			delete(m.supervisors, connID)
+		}
+	}
+	m.mu.Unlock()
+}
+
+func (m *sshTunnelManager) cancelOtherSupervisors(connID string, keepGen uint64) int {
+	m.mu.Lock()
+	var toCancel []context.CancelFunc
+	if existing := m.supervisors[connID]; existing != nil {
+		for otherGen, otherCancel := range existing {
+			if otherGen != keepGen {
+				if otherCancel != nil {
+					toCancel = append(toCancel, otherCancel)
+				}
+				delete(existing, otherGen)
+			}
+		}
+	}
+	m.mu.Unlock()
+	for _, cancel := range toCancel {
+		cancel()
+	}
+	return len(toCancel)
+}
+
+func (m *sshTunnelManager) isCurrentEntry(entry *sshTunnelEntry) bool {
+	m.mu.Lock()
+	cur := m.entries[entry.id]
+	m.mu.Unlock()
+	return cur == entry
 }
 
 func (m *sshTunnelManager) EnsureStarted(owner string, conn desktopConnection) *sshTunnelEntry {
@@ -287,17 +417,29 @@ func (m *sshTunnelManager) EnsureStarted(owner string, conn desktopConnection) *
 		return existing
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	m.nextGen++
+	gen := m.nextGen
+	superseded := m.registerSupervisorLocked(conn.ID, gen, cancel)
 	entry := &sshTunnelEntry{
 		id:      conn.ID,
 		owner:   owner,
 		cfg:     *conn.SSH,
+		gen:     gen,
 		cancel:  cancel,
+		doneCh:  make(chan struct{}),
 		nudgeCh: make(chan struct{}, 1),
 		state:   "connecting",
 		readyCh: make(chan struct{}),
 	}
 	m.entries[conn.ID] = entry
 	m.mu.Unlock()
+
+	for _, oldCancel := range superseded {
+		oldCancel()
+	}
+	if len(superseded) > 0 {
+		log.Printf("[SSH_TUNNEL] event=retry_cancelled connection=%s reason=superseded cancelled_supervisors=%d", conn.ID, len(superseded))
+	}
 
 	go m.supervise(ctx, entry)
 	return entry
@@ -463,23 +605,50 @@ func (m *sshTunnelManager) Stop(connID string) {
 	m.mu.Lock()
 	entry := m.entries[connID]
 	delete(m.entries, connID)
+	var extraCancels []context.CancelFunc
+	if existing := m.supervisors[connID]; existing != nil {
+		for _, c := range existing {
+			if c != nil {
+				extraCancels = append(extraCancels, c)
+			}
+		}
+		delete(m.supervisors, connID)
+	}
 	m.mu.Unlock()
+	for _, c := range extraCancels {
+		c()
+	}
 	if entry == nil {
 		return
 	}
-	entry.cancel()
+	if entry.cancel != nil {
+		entry.cancel()
+	}
 	entry.mu.Lock()
 	cmd := entry.cmd
 	sock := entry.localSock
+	attemptCancel := entry.attemptCancel
+	entry.attemptCancel = nil
 	entry.state = "offline"
 	entry.localSock = ""
 	entry.sessionToken = ""
 	entry.mu.Unlock()
-	terminateSSHProcess(cmd)
-	if sock != "" {
-		_ = os.Remove(sock)
+	if attemptCancel != nil {
+		attemptCancel()
 	}
-	_ = os.Remove(sshLocalTunnelSocketPath(connID))
+	terminateSSHProcess(cmd)
+	if entry.doneCh != nil {
+		select {
+		case <-entry.doneCh:
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	if !m.HasEntry(connID) {
+		if sock != "" {
+			_ = os.Remove(sock)
+		}
+		_ = os.Remove(sshLocalTunnelSocketPath(connID))
+	}
 	log.Printf("[SSH_TUNNEL] event=stopped connection=%s target=%s", entry.id, entry.cfg.Target)
 }
 
@@ -516,14 +685,13 @@ func (m *sshTunnelManager) ReconnectAll(owner string) int {
 		entries = append(entries, e)
 	}
 	m.mu.Unlock()
+	if len(entries) > 0 {
+		sshCloseIdleConns()
+	}
 	for _, e := range entries {
 		clearDesktopProxyUnreachable(e.id)
-		e.mu.Lock()
-		e.nudgeReason = "wake"
-		e.mu.Unlock()
-		select {
-		case e.nudgeCh <- struct{}{}:
-		default:
+		if phase := e.requestReconnect("wake"); phase != "" {
+			log.Printf("[SSH_TUNNEL] event=retry_cancelled connection=%s reason=reconnect_requested phase=%s", e.id, phase)
 		}
 	}
 	log.Printf("[SSH_TUNNEL] event=reconnect_requested count=%d", len(entries))
@@ -547,18 +715,70 @@ func terminateSSHProcess(cmd *exec.Cmd) {
 	}
 }
 
-// Readiness probe, wake detection, and login deadlines (vars so tests can tighten them).
+// Readiness probe, wake detection, backoff, and login deadlines (vars so tests can tighten them).
 var (
 	sshHealthProbeTimeout    = 2 * time.Second
 	sshHealthProbeMaxTimeout = 4 * time.Second
 	sshHealthWaitBudget      = 10 * time.Second
 	sshHealthRetryInterval   = 150 * time.Millisecond
 	sshLoginAttemptTimeout   = 4 * time.Second
+	sshInitialBackoff        = 2 * time.Second
 	sshWakeTickInterval      = 5 * time.Second
 	sshWakeJumpThreshold     = 15 * time.Second
 	sshProxyNudgeCooldown    = 10 * time.Second
 	sshWallNow               = func() time.Time { return time.Now().Round(0) }
+	sshCloseIdleConns        = closeIdleDesktopProxyConns
 )
+
+// sshStaleRouteReason classifies OpenSSH / syscall failures caused by a stale
+// source address or dead route after a laptop network switch (#9155).
+func sshStaleRouteReason(stderr string, err error) string {
+	lower := strings.ToLower(stderr)
+	switch {
+	case errors.Is(err, syscall.EADDRNOTAVAIL) ||
+		strings.Contains(lower, "can't assign requested address") ||
+		strings.Contains(lower, "cannot assign requested address"):
+		return "eaddrnotavail"
+	case errors.Is(err, syscall.EHOSTUNREACH) ||
+		strings.Contains(lower, "no route to host"):
+		return "ehostunreach"
+	case errors.Is(err, syscall.ENETUNREACH) ||
+		strings.Contains(lower, "network is unreachable"):
+		return "enetunreach"
+	default:
+		return ""
+	}
+}
+
+// teardownSSHControlSocket asks any live ControlMaster on ctrlPath to exit
+// cleanly and unlinks the socket so subsequent dials open a fresh transport.
+func teardownSSHControlSocket(sshBin string, cfg desktopSSHConfig, ctrlPath string) bool {
+	if ctrlPath == "" {
+		return false
+	}
+	if _, err := os.Stat(ctrlPath); err != nil {
+		return false
+	}
+	if sshBin != "" && strings.TrimSpace(cfg.Target) != "" {
+		exitCtx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+		args := []string{
+			"-S", ctrlPath,
+			"-O", "exit",
+			"-o", "BatchMode=yes",
+		}
+		if cfg.Port > 0 {
+			args = append(args, "-p", strconv.Itoa(cfg.Port))
+		}
+		if overrideUser := sshEffectiveOverrideUser(cfg); overrideUser != "" {
+			args = append(args, "-l", overrideUser)
+		}
+		args = append(args, "--", strings.TrimSpace(cfg.Target))
+		_ = exec.CommandContext(exitCtx, sshBin, args...).Run()
+		cancel()
+	}
+	_ = os.Remove(ctrlPath)
+	return true
+}
 
 func waitForUnixSocket(ctx context.Context, sockPath string, procDone <-chan error) error {
 	ticker := time.NewTicker(120 * time.Millisecond)
@@ -675,10 +895,26 @@ func sshTunnelFailureReason(phase string, err error) string {
 
 func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry) {
 	defer recoverDetachedGoroutine("ssh_tunnel_supervise", entry.id)
-	backoff := 2 * time.Second
+	initialBackoff := func() time.Duration {
+		if sshInitialBackoff > 0 {
+			return sshInitialBackoff
+		}
+		return 2 * time.Second
+	}
+	backoff := initialBackoff()
 	const maxBackoff = 60 * time.Second
 	localSock := sshLocalTunnelSocketPath(entry.id)
-	defer func() { _ = os.Remove(localSock) }()
+	defer func() {
+		entry.setAttemptCancel(nil)
+		entry.setInBackoff(false)
+		m.unregisterSupervisor(entry.id, entry.gen)
+		if m.isCurrentEntry(entry) {
+			_ = os.Remove(localSock)
+		}
+		if entry.doneCh != nil {
+			close(entry.doneCh)
+		}
+	}()
 
 	// Log user@host once per connection; subsequent tunnel events carry connection=<id> only.
 	logOnChange("ssh_tunnel_target:"+entry.id, "[SSH_TUNNEL] event=connection_registered connection=%s target=%s", entry.id, entry.cfg.Target)
@@ -690,9 +926,14 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 		upgradeCancel()
 	}
 
+	forceFreshDial := false
+	staleRouteFreshRedialed := false
+
 	for {
-		if ctx.Err() != nil {
-			entry.setState("offline", "", "")
+		if ctx.Err() != nil || !m.isCurrentEntry(entry) {
+			if m.isCurrentEntry(entry) {
+				entry.setState("offline", "", "")
+			}
 			return
 		}
 		sshBin := m.sshBin()
@@ -713,14 +954,20 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 			if _, keyErr := resolveSSHIdentityFile(entry.cfg.IdentityFile); keyErr != nil {
 				entry.setState("reconnecting", keyErr.Error(), "")
 				logOnChange("ssh_tunnel_key:"+entry.id, "[SSH_TUNNEL] event=start_failed connection=%s reason=key_file_unusable", entry.id)
+				entry.setInBackoff(true)
 				timer := time.NewTimer(backoff)
 				select {
 				case <-ctx.Done():
 					timer.Stop()
+					entry.setInBackoff(false)
 					return
 				case <-entry.nudgeCh:
 					timer.Stop()
+					entry.setInBackoff(false)
+					backoff = initialBackoff()
+					continue
 				case <-timer.C:
+					entry.setInBackoff(false)
 				}
 				if backoff *= 2; backoff > maxBackoff {
 					backoff = maxBackoff
@@ -729,20 +976,34 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 			}
 		}
 
-		ctrl := sshControlSocketPath(entry.cfg.Target, entry.cfg.Port, sshEffectiveOverrideUser(entry.cfg))
-		if _, statErr := os.Stat(ctrl); statErr != nil {
-			ctrl = ""
+		ctrlPath := sshControlSocketPath(entry.cfg.Target, entry.cfg.Port, sshEffectiveOverrideUser(entry.cfg))
+		ctrl := ""
+		if !forceFreshDial {
+			if _, statErr := os.Stat(ctrlPath); statErr == nil {
+				ctrl = ctrlPath
+			}
 		}
+		forceFreshDial = false
 		args := buildSSHTunnelArgs(entry.cfg, localSock, ctrl)
 		cmd := exec.CommandContext(ctx, sshBin, args...)
 		var stderrBuf bytes.Buffer
 		cmd.Stderr = &limitedBuffer{buf: &stderrBuf, max: 4096}
 
+		attemptCtx, attemptCancel := context.WithCancel(ctx)
+		entry.setAttemptCancel(attemptCancel)
+
 		connectStart := time.Now()
 		skipBackoff := false
 		if startErr := cmd.Start(); startErr != nil {
-			entry.setState("reconnecting", fmt.Sprintf("Could not start SSH tunnel: %v", startErr), "")
-			log.Printf("[SSH_TUNNEL] event=exec_failed connection=%s reason=start_failed err=%v", entry.id, startErr)
+			entry.setAttemptCancel(nil)
+			cancelledDuringStart := attemptCtx.Err() != nil && ctx.Err() == nil
+			attemptCancel()
+			if cancelledDuringStart {
+				skipBackoff = true
+			} else {
+				entry.setState("reconnecting", fmt.Sprintf("Could not start SSH tunnel: %v", startErr), "")
+				log.Printf("[SSH_TUNNEL] event=exec_failed connection=%s reason=start_failed err=%v", entry.id, startErr)
+			}
 		} else {
 			entry.mu.Lock()
 			entry.cmd = cmd
@@ -755,9 +1016,13 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 			entry.mu.Unlock()
 
 			procDone := make(chan error, 1)
-			go func() { procDone <- cmd.Wait() }()
+			procExited := make(chan struct{})
+			go func() {
+				procDone <- cmd.Wait()
+				close(procExited)
+			}()
 
-			waitCtx, waitCancel := context.WithTimeout(ctx, 12*time.Second)
+			waitCtx, waitCancel := context.WithTimeout(attemptCtx, 12*time.Second)
 			readyErr := waitForUnixSocket(waitCtx, localSock, procDone)
 			waitCancel()
 			socketWaitMs := time.Since(connectStart).Milliseconds()
@@ -773,31 +1038,56 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 				// Verify the forwarded socket actually passes HTTP bytes before running login,
 				// so a dead/not-yet-forwarding socket or stale ControlMaster fails fast instead of hanging.
 				healthStart := time.Now()
-				healthCtx, healthCancel := context.WithTimeout(ctx, sshHealthWaitBudget)
+				healthCtx, healthCancel := context.WithTimeout(attemptCtx, sshHealthWaitBudget)
 				healthAttempts, readyErr = waitForSSHUnixHealth(healthCtx, localSock, procDone)
 				healthCancel()
 				healthMs = time.Since(healthStart).Milliseconds()
-				if readyErr != nil {
+				if readyErr != nil && attemptCtx.Err() == nil {
 					log.Printf("[SSH_TUNNEL] event=tunnel_login_warn connection=%s reason=%s health_ms=%d attempts=%d err=%v",
 						entry.id, sshTunnelFailureReason("health", readyErr), healthMs, healthAttempts, readyErr)
-				} else {
+				} else if readyErr == nil {
 					// Mint an in-memory session JWT over the verified private Unix socket.
 					loginStart := time.Now()
-					loginCtx, loginCancel := context.WithTimeout(ctx, sshLoginAttemptTimeout)
+					loginCtx, loginCancel := context.WithTimeout(attemptCtx, sshLoginAttemptTimeout)
 					var loginErr error
 					token, _, loginErr = loginOverSSHUnixSocket(loginCtx, localSock)
 					loginCancel()
 					loginMs = time.Since(loginStart).Milliseconds()
 					if loginErr != nil {
-						log.Printf("[SSH_TUNNEL] event=tunnel_login_warn connection=%s reason=%s health_ms=%d login_ms=%d err=%v",
-							entry.id, sshTunnelFailureReason("login", loginErr), healthMs, loginMs, loginErr)
+						if attemptCtx.Err() == nil {
+							log.Printf("[SSH_TUNNEL] event=tunnel_login_warn connection=%s reason=%s health_ms=%d login_ms=%d err=%v",
+								entry.id, sshTunnelFailureReason("login", loginErr), healthMs, loginMs, loginErr)
+						}
 						readyErr = loginErr
 					}
 				}
 			}
 
+			entry.setAttemptCancel(nil)
+			attemptCancelled := attemptCtx.Err() != nil && ctx.Err() == nil
+			attemptCancel()
+
 			if readyErr == nil {
-				backoff = 2 * time.Second
+				if !m.isCurrentEntry(entry) {
+					terminateSSHProcess(cmd)
+					select {
+					case <-procExited:
+					case <-time.After(1 * time.Second):
+					}
+					return
+				}
+				backoff = initialBackoff()
+				staleRouteFreshRedialed = false
+				cancelledSups := m.cancelOtherSupervisors(entry.id, entry.gen)
+				drainedNudge := entry.drainNudge()
+				if cancelledSups > 0 || drainedNudge {
+					log.Printf("[SSH_TUNNEL] event=retry_cancelled connection=%s reason=tunnel_ready cancelled_supervisors=%d drained_nudge=%t",
+						entry.id, cancelledSups, drainedNudge)
+				}
+				// Capture wall/monotonic baseline before markReady unblocks WaitReady callers
+				// so a sleep/wake jump right after readiness is never missed.
+				lastWall := sshWallNow()
+				lastMono := time.Now()
 				entry.markReady(localSock, token)
 				clearDesktopProxyUnreachable(entry.id)
 				log.Printf("[SSH_TUNNEL] event=tunnel_ready connection=%s transport=unix_0600 ms=%d socket_wait_ms=%d health_ms=%d health_attempts=%d login_ms=%d",
@@ -814,8 +1104,6 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 				// for OpenSSH ServerAlive (#7112).
 				connected := true
 				wakeTicker := time.NewTicker(sshWakeTickInterval)
-				lastWall := sshWallNow()
-				lastMono := time.Now()
 				recycleIfUnhealthy := func(trigger string) bool {
 					probeStart := time.Now()
 					herr := probeSSHUnixHealthOnce(ctx, localSock, sshHealthProbeTimeout)
@@ -826,14 +1114,15 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 					}
 					terminateSSHProcess(cmd)
 					select {
-					case <-procDone:
+					case <-procExited:
 					case <-time.After(1 * time.Second):
 					}
-					_ = os.Remove(localSock)
-					if ctrl != "" {
-						_ = os.Remove(ctrl)
+					if m.isCurrentEntry(entry) {
+						_ = os.Remove(localSock)
 					}
-					closeIdleDesktopProxyConns()
+					teardownSSHControlSocket(sshBin, entry.cfg, ctrlPath)
+					sshCloseIdleConns()
+					forceFreshDial = true
 					entry.setState("reconnecting", "Reconnecting after "+trigger, "")
 					log.Printf("[SSH_TUNNEL] event=tunnel_recycled connection=%s ms=%d reason=%s_probe_failed", entry.id, probeMs, trigger)
 					skipBackoff = true
@@ -844,14 +1133,17 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 					case <-ctx.Done():
 						wakeTicker.Stop()
 						terminateSSHProcess(cmd)
-						_ = os.Remove(localSock)
+						if m.isCurrentEntry(entry) {
+							_ = os.Remove(localSock)
+						}
 						return
 					case exitErr := <-procDone:
-						_ = os.Remove(localSock)
-						if ctrl != "" {
-							_ = os.Remove(ctrl)
+						if m.isCurrentEntry(entry) {
+							_ = os.Remove(localSock)
 						}
-						closeIdleDesktopProxyConns()
+						teardownSSHControlSocket(sshBin, entry.cfg, ctrlPath)
+						sshCloseIdleConns()
+						forceFreshDial = true
 						msg := summarizeSSHStderr(stderrBuf.String(), exitErr)
 						entry.setState("reconnecting", msg, "")
 						log.Printf("[SSH_TUNNEL] event=tunnel_exited connection=%s backoff=%s reason=%q", entry.id, backoff, msg)
@@ -887,36 +1179,77 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 			} else {
 				terminateSSHProcess(cmd)
 				select {
-				case <-procDone:
+				case <-procExited:
 				case <-time.After(1 * time.Second):
 				}
-				_ = os.Remove(localSock)
-				// A failed health/login over a reused ControlMaster often means the master is half-open;
-				// evict it so the next attempt opens a fresh SSH transport.
-				if ctrl != "" {
-					_ = os.Remove(ctrl)
+				if m.isCurrentEntry(entry) {
+					_ = os.Remove(localSock)
 				}
-				msg := summarizeSSHStderr(stderrBuf.String(), readyErr)
-				entry.setState("reconnecting", msg, "")
-				log.Printf("[SSH_TUNNEL] event=tunnel_connect_failed connection=%s ms=%d socket_wait_ms=%d health_ms=%d login_ms=%d backoff=%s reason=%q",
-					entry.id, time.Since(connectStart).Milliseconds(), socketWaitMs, healthMs, loginMs, backoff, msg)
+				if ctx.Err() != nil || !m.isCurrentEntry(entry) {
+					return
+				}
+				if attemptCancelled {
+					entry.drainNudge()
+					if ctrl != "" {
+						teardownSSHControlSocket(sshBin, entry.cfg, ctrl)
+					}
+					sshCloseIdleConns()
+					forceFreshDial = true
+					staleRouteFreshRedialed = false
+					skipBackoff = true
+				} else {
+					stderrStr := stderrBuf.String()
+					if staleRoute := sshStaleRouteReason(stderrStr, readyErr); staleRoute != "" {
+						ctrlRemoved := teardownSSHControlSocket(sshBin, entry.cfg, ctrlPath)
+						sshCloseIdleConns()
+						forceFreshDial = true
+						if !staleRouteFreshRedialed || ctrlRemoved {
+							staleRouteFreshRedialed = true
+							skipBackoff = true
+							log.Printf("[SSH_TUNNEL] event=stale_route_reset connection=%s cause=%s control_removed=%t idle_conns_closed=true redial=immediate",
+								entry.id, staleRoute, ctrlRemoved)
+						} else {
+							logOnChange("ssh_stale_route_backoff:"+entry.id+":"+staleRoute,
+								"[SSH_TUNNEL] event=stale_route_reset connection=%s cause=%s control_removed=false idle_conns_closed=true redial=backoff",
+								entry.id, staleRoute)
+						}
+					} else {
+						staleRouteFreshRedialed = false
+						// A failed health/login over a reused ControlMaster often means the master is half-open;
+						// evict it so the next attempt opens a fresh SSH transport.
+						if ctrl != "" {
+							teardownSSHControlSocket(sshBin, entry.cfg, ctrl)
+							sshCloseIdleConns()
+						}
+					}
+					msg := summarizeSSHStderr(stderrStr, readyErr)
+					entry.setState("reconnecting", msg, "")
+					log.Printf("[SSH_TUNNEL] event=tunnel_connect_failed connection=%s ms=%d socket_wait_ms=%d health_ms=%d login_ms=%d backoff=%s reason=%q",
+						entry.id, time.Since(connectStart).Milliseconds(), socketWaitMs, healthMs, loginMs, backoff, msg)
+				}
 			}
 		}
 
 		if skipBackoff {
-			backoff = 2 * time.Second
+			backoff = initialBackoff()
 			continue
 		}
 
+		entry.setInBackoff(true)
 		timer := time.NewTimer(backoff)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			entry.setInBackoff(false)
 			return
 		case <-entry.nudgeCh:
 			timer.Stop()
-			backoff = 2 * time.Second
+			entry.setInBackoff(false)
+			backoff = initialBackoff()
+			staleRouteFreshRedialed = false
+			forceFreshDial = true
 		case <-timer.C:
+			entry.setInBackoff(false)
 			backoff *= 2
 			if backoff > maxBackoff {
 				backoff = maxBackoff
@@ -962,6 +1295,8 @@ func summarizeSSHStderr(stderr string, err error) string {
 		return "Could not resolve the machine's name. Check the spelling, or use its IP address."
 	case strings.Contains(lower, "connection refused"):
 		return "The machine refused the SSH connection: SSH isn't running there or uses another port. Check the port."
+	case strings.Contains(lower, "can't assign requested address") || strings.Contains(lower, "cannot assign requested address"):
+		return "This Mac's network address changed while connecting. Retrying on a fresh connection."
 	case strings.Contains(lower, "no route to host") || strings.Contains(lower, "network is unreachable"):
 		return "This Mac has no route to the machine. Join its network or VPN, then try again."
 	case strings.Contains(lower, "operation timed out") || strings.Contains(lower, "timed out"):

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -74,6 +75,9 @@ func TestBuildSSHTunnelArgsAndID(t *testing.T) {
 	if slices.Contains(argsWithUser, "-i") {
 		t.Errorf("without a chosen key file ssh uses the Mac's usual keys: %v", argsWithUser)
 	}
+	if !slices.Contains(argsWithUser, "ControlPath=none") || !slices.Contains(argsWithUser, "ControlMaster=no") {
+		t.Errorf("without explicit ControlMaster socket, tunnel args must force ControlPath=none and ControlMaster=no: %v", argsWithUser)
+	}
 
 	// #6304: a machine saved with a key file reconnects with exactly that key, before the target.
 	withKey := buildSSHTunnelArgs(desktopSSHConfig{Target: "ubuntu@example.com", IdentityFile: "/Users/owner/keys/server.pem"}, localSock, "")
@@ -121,6 +125,7 @@ func TestSummarizeSSHStderr(t *testing.T) {
 		{"ssh: Could not resolve hostname nope.example: nodename", "Could not resolve"},
 		// Owner 8 Dec: a timeout must say what to check, not only that it timed out.
 		{"ssh: connect to host 203.0.113.10 port 22: Operation timed out", "Check the address and port"},
+		{"ssh: connect to host 203.0.113.10 port 22: Can't assign requested address", "network address changed"},
 		{"channel 2: open failed: connect failed: No such file or directory", "not listening on its Unix socket"},
 		// Live setup failure: systemctl's progress line came first and was shown instead of the reason.
 		{"Created symlink /home/u/.config/systemd/user/default.target.wants/x.service → /home/u/x.service.\nAgentWorks did not start within 60 seconds.", "did not start within 60 seconds"},
@@ -898,4 +903,497 @@ func TestSSHTunnelProgressiveHealthProbeHandlesSlowRTT(t *testing.T) {
 	if attempts < 2 {
 		t.Fatalf("expected >= 2 progressive attempts on 150ms RTT, got %d", attempts)
 	}
+}
+
+func TestSSHStaleRouteReason(t *testing.T) {
+	if got := sshStaleRouteReason("ssh: connect to host 203.0.113.10 port 22: Can't assign requested address", nil); got != "eaddrnotavail" {
+		t.Fatalf("macOS EADDRNOTAVAIL = %q, want eaddrnotavail", got)
+	}
+	if got := sshStaleRouteReason("ssh: connect to host 203.0.113.10 port 22: Cannot assign requested address", nil); got != "eaddrnotavail" {
+		t.Fatalf("Linux EADDRNOTAVAIL = %q, want eaddrnotavail", got)
+	}
+	if got := sshStaleRouteReason("", syscall.EADDRNOTAVAIL); got != "eaddrnotavail" {
+		t.Fatalf("syscall EADDRNOTAVAIL = %q, want eaddrnotavail", got)
+	}
+	if got := sshStaleRouteReason("ssh: connect to host 203.0.113.10 port 22: No route to host", nil); got != "ehostunreach" {
+		t.Fatalf("EHOSTUNREACH = %q, want ehostunreach", got)
+	}
+	if got := sshStaleRouteReason("", syscall.EHOSTUNREACH); got != "ehostunreach" {
+		t.Fatalf("syscall EHOSTUNREACH = %q, want ehostunreach", got)
+	}
+	if got := sshStaleRouteReason("ssh: connect to host 203.0.113.10 port 22: Network is unreachable", nil); got != "enetunreach" {
+		t.Fatalf("ENETUNREACH = %q, want enetunreach", got)
+	}
+	if got := sshStaleRouteReason("Permission denied (publickey).", nil); got != "" {
+		t.Fatalf("Permission denied = %q, want empty", got)
+	}
+}
+
+// Regression test for #9155: enforce a single tunnel supervisor per connection,
+// cancel pending backoff and hung in-flight attempts on reconnect_requested,
+// and terminate any other registered supervisor/pending retry when tunnel_ready fires.
+func TestSSHTunnelSingleSupervisorAndReadyCancelsPendingRetry(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_DIR", t.TempDir())
+
+	oldProbe, oldMax, oldBudget, oldRetry, oldLogin, oldBackoff, oldCompanyDo, oldCloseIdle :=
+		sshHealthProbeTimeout, sshHealthProbeMaxTimeout, sshHealthWaitBudget, sshHealthRetryInterval, sshLoginAttemptTimeout, sshInitialBackoff, sshCompanySetupDo, sshCloseIdleConns
+	sshHealthProbeTimeout = 150 * time.Millisecond
+	sshHealthProbeMaxTimeout = 300 * time.Millisecond
+	sshHealthWaitBudget = 600 * time.Millisecond
+	sshHealthRetryInterval = 25 * time.Millisecond
+	sshLoginAttemptTimeout = 400 * time.Millisecond
+	sshInitialBackoff = 30 * time.Second
+	sshCompanySetupDo = func(context.Context, string, desktopConnection, string, string, string, io.Reader) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+	}
+	var idleClosed atomic.Int64
+	sshCloseIdleConns = func() {
+		idleClosed.Add(1)
+	}
+	t.Cleanup(func() {
+		sshHealthProbeTimeout, sshHealthProbeMaxTimeout, sshHealthWaitBudget, sshHealthRetryInterval, sshLoginAttemptTimeout, sshInitialBackoff, sshCompanySetupDo, sshCloseIdleConns =
+			oldProbe, oldMax, oldBudget, oldRetry, oldLogin, oldBackoff, oldCompanyDo, oldCloseIdle
+	})
+
+	remoteMux := http.NewServeMux()
+	remoteMux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	remoteMux.HandleFunc("/api/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"token": "ssh-single-sup-jwt",
+			"user":  map[string]string{"id": "default", "username": "devuser"},
+		})
+	})
+	liveSock := startFakeSSHUnixServer(t, remoteMux)
+
+	// Subtest 1: ReconnectAll cancels a 30s backoff wait immediately and brings the tunnel ready.
+	t.Run("reconnect_cancels_backoff", func(t *testing.T) {
+		countFile := filepath.Join(t.TempDir(), "count")
+		fakeSSH := filepath.Join(t.TempDir(), "fake-ssh-backoff.sh")
+		script := `#!/bin/sh
+if [ "$1" = "-S" ]; then exit 0; fi
+N=0
+if [ -f "$TEST_COUNT_FILE" ]; then N=$(cat "$TEST_COUNT_FILE"); fi
+N=$((N + 1))
+echo "$N" > "$TEST_COUNT_FILE"
+if [ "$N" -eq 1 ]; then
+  echo "ssh: connect to host 203.0.113.10 port 22: Connection refused" >&2
+  exit 255
+fi
+LOCAL_SOCK=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-L" ]; then shift; LOCAL_SOCK="${1%%:*}"; fi
+  shift
+done
+ln -sf "$TEST_REAL_SOCK" "$LOCAL_SOCK"
+trap 'exit 0' TERM INT
+while true; do sleep 1; done
+`
+		if err := os.WriteFile(fakeSSH, []byte(script), 0700); err != nil {
+			t.Fatalf("write fake ssh: %v", err)
+		}
+		t.Setenv("TEST_COUNT_FILE", countFile)
+		t.Setenv("TEST_REAL_SOCK", liveSock)
+
+		var buf sshPerfLogBuffer
+		prevOut := log.Writer()
+		log.SetOutput(&buf)
+		t.Cleanup(func() { log.SetOutput(prevOut) })
+
+		connID := "44556677889900112233445566778899"
+		sshVersionChecked.Store(connID, "test")
+		sshSandboxProbed.Store(connID, true)
+		t.Cleanup(func() {
+			sshVersionChecked.Delete(connID)
+			sshSandboxProbed.Delete(connID)
+		})
+
+		mgr := newSSHTunnelManager()
+		mgr.sshBin = func() string { return fakeSSH }
+		t.Cleanup(func() { mgr.StopAll() })
+
+		entry := mgr.EnsureStarted("owner", desktopConnection{
+			ID:   connID,
+			Kind: desktopConnectionKindSSH,
+			SSH:  &desktopSSHConfig{Target: "backoff-box", RemoteSock: "/home/u/agent.sock"},
+		})
+
+		// Wait until attempt 1 failed and supervisor entered the 30s backoff wait.
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			entry.mu.Lock()
+			inBackoff := entry.inBackoff
+			entry.mu.Unlock()
+			if inBackoff {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		entry.mu.Lock()
+		inBackoff := entry.inBackoff
+		entry.mu.Unlock()
+		if !inBackoff {
+			t.Fatalf("expected supervisor to enter backoff sleep, logs:\n%s", buf.String())
+		}
+
+		// ReconnectAll must cancel the 30s backoff and reach tunnel_ready quickly.
+		mgr.ReconnectAll("")
+		waitCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if _, err := mgr.WaitReady(waitCtx, connID); err != nil {
+			t.Fatalf("WaitReady after ReconnectAll: %v\nlogs:\n%s", err, buf.String())
+		}
+		logs := buf.String()
+		if !strings.Contains(logs, "event=retry_cancelled connection="+connID+" reason=reconnect_requested phase=backoff") {
+			t.Fatalf("expected retry_cancelled phase=backoff log, got:\n%s", logs)
+		}
+		if idleClosed.Load() < 1 {
+			t.Fatalf("expected ReconnectAll to close idle HTTP connections, count=%d", idleClosed.Load())
+		}
+	})
+
+	// Subtest 2: ReconnectAll cancels a hung in-flight dial immediately, and tunnel_ready
+	// terminates any other registered supervisor attempt + drains stale pre-ready nudges.
+	t.Run("reconnect_cancels_inflight_and_ready_cancels_other_attempts", func(t *testing.T) {
+		countFile := filepath.Join(t.TempDir(), "count")
+		started1File := filepath.Join(t.TempDir(), "started1")
+		fakeSSH := filepath.Join(t.TempDir(), "fake-ssh-inflight.sh")
+		script := `#!/bin/sh
+if [ "$1" = "-S" ]; then exit 0; fi
+N=0
+if [ -f "$TEST_COUNT_FILE" ]; then N=$(cat "$TEST_COUNT_FILE"); fi
+N=$((N + 1))
+echo "$N" > "$TEST_COUNT_FILE"
+trap 'exit 0' TERM INT
+if [ "$N" -eq 1 ]; then
+  echo "1" > "$TEST_STARTED1_FILE"
+  # Hang without creating local socket (simulating 12s hung dial on dead route).
+  while true; do sleep 1; done
+fi
+LOCAL_SOCK=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-L" ]; then shift; LOCAL_SOCK="${1%%:*}"; fi
+  shift
+done
+sleep 0.12
+ln -sf "$TEST_REAL_SOCK" "$LOCAL_SOCK"
+while true; do sleep 1; done
+`
+		if err := os.WriteFile(fakeSSH, []byte(script), 0700); err != nil {
+			t.Fatalf("write fake ssh: %v", err)
+		}
+		t.Setenv("TEST_COUNT_FILE", countFile)
+		t.Setenv("TEST_STARTED1_FILE", started1File)
+		t.Setenv("TEST_REAL_SOCK", liveSock)
+
+		var buf sshPerfLogBuffer
+		prevOut := log.Writer()
+		log.SetOutput(&buf)
+		t.Cleanup(func() { log.SetOutput(prevOut) })
+
+		connID := "55667788990011223344556677889900"
+		sshVersionChecked.Store(connID, "test")
+		sshSandboxProbed.Store(connID, true)
+		t.Cleanup(func() {
+			sshVersionChecked.Delete(connID)
+			sshSandboxProbed.Delete(connID)
+		})
+
+		mgr := newSSHTunnelManager()
+		mgr.sshBin = func() string { return fakeSSH }
+		t.Cleanup(func() { mgr.StopAll() })
+
+		entry := mgr.EnsureStarted("owner", desktopConnection{
+			ID:   connID,
+			Kind: desktopConnectionKindSSH,
+			SSH:  &desktopSSHConfig{Target: "inflight-box", RemoteSock: "/home/u/agent.sock"},
+		})
+
+		// Wait for attempt 1 to be actively hung in-flight.
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(started1File); err == nil {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if _, err := os.Stat(started1File); err != nil {
+			t.Fatalf("attempt 1 never started")
+		}
+
+		// Register a simulated lingering/duplicate supervisor attempt for the same connection;
+		// tunnel_ready must terminate it and drain any stale pre-ready nudge.
+		var duplicateCancelled atomic.Bool
+		mgr.mu.Lock()
+		mgr.supervisors[connID][99999] = func() {
+			duplicateCancelled.Store(true)
+		}
+		mgr.mu.Unlock()
+
+		// Cancel the hung in-flight dial via ReconnectAll; attempt 2 should connect quickly
+		// without waiting 12s for waitForUnixSocket timeout.
+		mgr.ReconnectAll("")
+
+		// Wait until attempt 2 has started, then enqueue a stale pre-ready nudge while it dials.
+		attempt2Deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(attempt2Deadline) {
+			if raw, rerr := os.ReadFile(countFile); rerr == nil && strings.TrimSpace(string(raw)) == "2" {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		select {
+		case entry.nudgeCh <- struct{}{}:
+		default:
+		}
+
+		waitCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if _, err := mgr.WaitReady(waitCtx, connID); err != nil {
+			t.Fatalf("WaitReady after in-flight cancel: %v\nlogs:\n%s", err, buf.String())
+		}
+		if !duplicateCancelled.Load() {
+			t.Fatalf("expected tunnel_ready to cancel other registered supervisor attempts")
+		}
+		// Give the inner connected loop a moment to ensure no stale wake probe or connect failure fires.
+		time.Sleep(120 * time.Millisecond)
+		logs := buf.String()
+		if !strings.Contains(logs, "event=retry_cancelled connection="+connID+" reason=reconnect_requested phase=in_flight") {
+			t.Fatalf("expected retry_cancelled phase=in_flight log, got:\n%s", logs)
+		}
+		if !strings.Contains(logs, "event=retry_cancelled connection="+connID+" reason=tunnel_ready cancelled_supervisors=1 drained_nudge=true") {
+			t.Fatalf("expected retry_cancelled reason=tunnel_ready log, got:\n%s", logs)
+		}
+		if strings.Contains(logs, "event=tunnel_connect_failed connection="+connID) {
+			t.Fatalf("cancelled in-flight attempt must not emit tunnel_connect_failed, got:\n%s", logs)
+		}
+		if strings.Contains(logs, "event=wake_probe_ok connection="+connID) {
+			t.Fatalf("stale pre-ready nudge should have been drained on tunnel_ready, got:\n%s", logs)
+		}
+	})
+}
+
+// Regression test for #9155: EADDRNOTAVAIL / EHOSTUNREACH tears down any stale
+// ControlMaster socket + idle HTTP connections and redials fresh with ControlPath=none.
+func TestSSHTunnelStaleRouteRecoveryDropsControlSocketAndIdleConns(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_DIR", t.TempDir())
+
+	oldProbe, oldMax, oldBudget, oldRetry, oldLogin, oldBackoff, oldCompanyDo, oldCloseIdle :=
+		sshHealthProbeTimeout, sshHealthProbeMaxTimeout, sshHealthWaitBudget, sshHealthRetryInterval, sshLoginAttemptTimeout, sshInitialBackoff, sshCompanySetupDo, sshCloseIdleConns
+	sshHealthProbeTimeout = 150 * time.Millisecond
+	sshHealthProbeMaxTimeout = 300 * time.Millisecond
+	sshHealthWaitBudget = 600 * time.Millisecond
+	sshHealthRetryInterval = 25 * time.Millisecond
+	sshLoginAttemptTimeout = 400 * time.Millisecond
+	sshInitialBackoff = 30 * time.Second
+	sshCompanySetupDo = func(context.Context, string, desktopConnection, string, string, string, io.Reader) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+	}
+	var idleClosed atomic.Int64
+	sshCloseIdleConns = func() {
+		idleClosed.Add(1)
+	}
+	t.Cleanup(func() {
+		sshHealthProbeTimeout, sshHealthProbeMaxTimeout, sshHealthWaitBudget, sshHealthRetryInterval, sshLoginAttemptTimeout, sshInitialBackoff, sshCompanySetupDo, sshCloseIdleConns =
+			oldProbe, oldMax, oldBudget, oldRetry, oldLogin, oldBackoff, oldCompanyDo, oldCloseIdle
+	})
+
+	remoteMux := http.NewServeMux()
+	remoteMux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	remoteMux.HandleFunc("/api/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"token": "ssh-fresh-dial-jwt",
+			"user":  map[string]string{"id": "default", "username": "devuser"},
+		})
+	})
+	liveSock := startFakeSSHUnixServer(t, remoteMux)
+
+	t.Run("eaddrnotavail_tears_down_control_socket_and_redials_fresh", func(t *testing.T) {
+		target := "stale-route-box"
+		port := 2299
+		ctrlPath := sshControlSocketPath(target, port, "")
+		if err := os.WriteFile(ctrlPath, []byte("stale-ctrl"), 0600); err != nil {
+			t.Fatalf("create fake stale ControlMaster socket: %v", err)
+		}
+
+		argsLog := filepath.Join(t.TempDir(), "args.log")
+		ctrlExitLog := filepath.Join(t.TempDir(), "ctrl-exit.log")
+		countFile := filepath.Join(t.TempDir(), "count")
+		fakeSSH := filepath.Join(t.TempDir(), "fake-ssh-stale.sh")
+		script := `#!/bin/sh
+if [ "$1" = "-S" ]; then
+  echo "$*" >> "$TEST_CTRL_EXIT_LOG"
+  exit 0
+fi
+echo "$*" >> "$TEST_ARGS_LOG"
+N=0
+if [ -f "$TEST_COUNT_FILE" ]; then N=$(cat "$TEST_COUNT_FILE"); fi
+N=$((N + 1))
+echo "$N" > "$TEST_COUNT_FILE"
+if [ "$N" -eq 1 ]; then
+  echo "ssh: connect to host 203.0.113.10 port 2299: Can't assign requested address" >&2
+  exit 255
+fi
+LOCAL_SOCK=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-L" ]; then shift; LOCAL_SOCK="${1%%:*}"; fi
+  shift
+done
+ln -sf "$TEST_REAL_SOCK" "$LOCAL_SOCK"
+trap 'exit 0' TERM INT
+while true; do sleep 1; done
+`
+		if err := os.WriteFile(fakeSSH, []byte(script), 0700); err != nil {
+			t.Fatalf("write fake ssh: %v", err)
+		}
+		t.Setenv("TEST_ARGS_LOG", argsLog)
+		t.Setenv("TEST_CTRL_EXIT_LOG", ctrlExitLog)
+		t.Setenv("TEST_COUNT_FILE", countFile)
+		t.Setenv("TEST_REAL_SOCK", liveSock)
+
+		var buf sshPerfLogBuffer
+		prevOut := log.Writer()
+		log.SetOutput(&buf)
+		t.Cleanup(func() { log.SetOutput(prevOut) })
+
+		connID := "66778899001122334455667788990011"
+		sshVersionChecked.Store(connID, "test")
+		sshSandboxProbed.Store(connID, true)
+		t.Cleanup(func() {
+			sshVersionChecked.Delete(connID)
+			sshSandboxProbed.Delete(connID)
+		})
+
+		idleClosed.Store(0)
+		mgr := newSSHTunnelManager()
+		mgr.sshBin = func() string { return fakeSSH }
+		t.Cleanup(func() { mgr.StopAll() })
+
+		mgr.EnsureStarted("owner", desktopConnection{
+			ID:   connID,
+			Kind: desktopConnectionKindSSH,
+			SSH:  &desktopSSHConfig{Target: target, Port: port, RemoteSock: "/home/u/agent.sock"},
+		})
+
+		// Must recover immediately on attempt 2 (well under 30s sshInitialBackoff).
+		waitCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if _, err := mgr.WaitReady(waitCtx, connID); err != nil {
+			t.Fatalf("WaitReady after EADDRNOTAVAIL: %v\nlogs:\n%s", err, buf.String())
+		}
+		if _, err := os.Stat(ctrlPath); !os.IsNotExist(err) {
+			t.Fatalf("stale ControlMaster socket %q still exists (err=%v)", ctrlPath, err)
+		}
+		if rawExit, err := os.ReadFile(ctrlExitLog); err != nil || !strings.Contains(string(rawExit), "-O exit") {
+			t.Fatalf("expected ssh -S ... -O exit on stale ControlMaster, err=%v raw=%q", err, string(rawExit))
+		}
+		if idleClosed.Load() < 1 {
+			t.Fatalf("expected idle HTTP connections to be closed on stale route, count=%d", idleClosed.Load())
+		}
+		rawArgs, err := os.ReadFile(argsLog)
+		if err != nil {
+			t.Fatalf("read args log: %v", err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(rawArgs)), "\n")
+		if len(lines) < 2 {
+			t.Fatalf("expected 2 ssh attempts, got %d:\n%s", len(lines), string(rawArgs))
+		}
+		if !strings.Contains(lines[0], "ControlPath="+ctrlPath) {
+			t.Fatalf("attempt 1 should have seen initial ControlPath=%s, got: %s", ctrlPath, lines[0])
+		}
+		if !strings.Contains(lines[1], "ControlPath=none") || !strings.Contains(lines[1], "ControlMaster=no") {
+			t.Fatalf("attempt 2 fresh redial must pass ControlPath=none and ControlMaster=no, got: %s", lines[1])
+		}
+		logs := buf.String()
+		if !strings.Contains(logs, "event=stale_route_reset connection="+connID+" cause=eaddrnotavail control_removed=true idle_conns_closed=true redial=immediate") {
+			t.Fatalf("expected stale_route_reset log, got:\n%s", logs)
+		}
+	})
+
+	t.Run("ehostunreach_resets_immediately_once_then_backs_off", func(t *testing.T) {
+		countFile := filepath.Join(t.TempDir(), "count")
+		fakeSSH := filepath.Join(t.TempDir(), "fake-ssh-unreach.sh")
+		script := `#!/bin/sh
+if [ "$1" = "-S" ]; then exit 0; fi
+N=0
+if [ -f "$TEST_COUNT_FILE" ]; then N=$(cat "$TEST_COUNT_FILE"); fi
+N=$((N + 1))
+echo "$N" > "$TEST_COUNT_FILE"
+echo "ssh: connect to host 203.0.113.10 port 22: No route to host" >&2
+exit 255
+`
+		if err := os.WriteFile(fakeSSH, []byte(script), 0700); err != nil {
+			t.Fatalf("write fake ssh: %v", err)
+		}
+		t.Setenv("TEST_COUNT_FILE", countFile)
+
+		var buf sshPerfLogBuffer
+		prevOut := log.Writer()
+		log.SetOutput(&buf)
+		t.Cleanup(func() { log.SetOutput(prevOut) })
+
+		connID := "77889900112233445566778899001122"
+		sshVersionChecked.Store(connID, "test")
+		sshSandboxProbed.Store(connID, true)
+		t.Cleanup(func() {
+			sshVersionChecked.Delete(connID)
+			sshSandboxProbed.Delete(connID)
+		})
+
+		idleClosed.Store(0)
+		mgr := newSSHTunnelManager()
+		mgr.sshBin = func() string { return fakeSSH }
+		t.Cleanup(func() { mgr.StopAll() })
+
+		mgr.EnsureStarted("owner", desktopConnection{
+			ID:   connID,
+			Kind: desktopConnectionKindSSH,
+			SSH:  &desktopSSHConfig{Target: "unreach-box", RemoteSock: "/home/u/agent.sock"},
+		})
+
+		readCount := func() int {
+			raw, err := os.ReadFile(countFile)
+			if err != nil {
+				return 0
+			}
+			var n int
+			for _, ch := range strings.TrimSpace(string(raw)) {
+				if ch >= '0' && ch <= '9' {
+					n = n*10 + int(ch-'0')
+				}
+			}
+			return n
+		}
+
+		// Attempt 1 fails with EHOSTUNREACH -> immediate fresh redial (attempt 2).
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if readCount() >= 2 {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if got := readCount(); got != 2 {
+			t.Fatalf("expected 2 attempts (initial + 1 immediate fresh redial), got %d\nlogs:\n%s", got, buf.String())
+		}
+		// Must then enter 30s backoff rather than spinning in a tight loop while genuinely offline.
+		time.Sleep(250 * time.Millisecond)
+		if got := readCount(); got != 2 {
+			t.Fatalf("consecutive EHOSTUNREACH must back off instead of hot-looping, got %d attempts", got)
+		}
+		if idleClosed.Load() < 2 {
+			t.Fatalf("expected idle connections closed on EHOSTUNREACH resets, count=%d", idleClosed.Load())
+		}
+		logs := buf.String()
+		if !strings.Contains(logs, "event=stale_route_reset connection="+connID+" cause=ehostunreach control_removed=false idle_conns_closed=true redial=immediate") {
+			t.Fatalf("expected immediate ehostunreach stale_route_reset log, got:\n%s", logs)
+		}
+	})
 }
