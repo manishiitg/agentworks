@@ -63,6 +63,21 @@ func crewOfflineAppWanted(t crewTeam, a crewTeamRegisteredAgent, _ ...crewOfflin
 	return t.On && a.audience() != crewTeamAudienceOnlyMe, nil
 }
 
+// crewOfflineStatusInputReason names why a copy-status request is not a current app conversation ("" when it is).
+func crewOfflineStatusInputReason(decodeErr error, b crewOfflineBinding) string {
+	switch {
+	case decodeErr != nil:
+		return "bad_body"
+	case b.Provider != "agentworks":
+		return "not_app_provider"
+	case !productConversationKeyPattern.MatchString(b.Session):
+		return "invalid_session"
+	case !b.valid():
+		return "invalid_attachment"
+	}
+	return ""
+}
+
 func (api *StreamingAPI) handleCrewOfflineAppStatus(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		crewOfflineBinding
@@ -70,12 +85,19 @@ func (api *StreamingAPI) handleCrewOfflineAppStatus(w http.ResponseWriter, r *ht
 		// Reset drops this source's copy first (an Edit and resend on the Mac, #3707).
 		Reset bool `json:"reset,omitempty"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in) != nil || in.Provider != "agentworks" || !in.crewOfflineBinding.valid() {
+	decodeErr := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in)
+	project := mux.Vars(r)["project"]
+	claims := GetUserFromContext(r.Context())
+	if reason := crewOfflineStatusInputReason(decodeErr, in.crewOfflineBinding); reason != "" {
+		// 138 of these a day had no reason in the log (health check 19 Dec); one line per person, project and reason.
+		person := ""
+		if claims != nil {
+			person = claims.UserID
+		}
+		logOnChangeEvery("offline_status_invalid|"+project+"|"+person+"|"+reason, logOnChangeSteady, "[AGENT_OFFLINE_COPY] project=%s person=%s tab=%s event=status_refused reason=%s provider=%q", project, person, in.SourceTab, reason, in.Provider)
 		externalError(w, 400, "invalid_source", "Choose a current source app conversation.")
 		return
 	}
-	project := mux.Vars(r)["project"]
-	claims := GetUserFromContext(r.Context())
 	if claims == nil {
 		externalError(w, 403, "source_unavailable", "This source project is unavailable.")
 		return
