@@ -74,7 +74,7 @@ it('does not present failed apps as empty or keep apps from a previous account',
       project: 'other', submission: 'machine', conversation: 'other', detail: expect.stringContaining('reason=network'),
     }))
     expect(host.textContent).not.toContain('machine')
-    expect(host.textContent).not.toContain('Add a new app')
+    expect(host.querySelector('button[aria-label="Add a new app"]')).toBeNull()
     await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click())
     expect(host.textContent).toContain('machine')
   } finally {

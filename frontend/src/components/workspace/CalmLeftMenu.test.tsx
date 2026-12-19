@@ -273,7 +273,7 @@ describe('Calm left menu (#4797)', () => {
     expect(toggle).toBeTruthy()
   })
 
-  it('SidebarProjectDashboards stays visible when empty and offers Add a new app (#7663)', async () => {
+  it('SidebarProjectDashboards stays visible when empty and offers Add a new app on its one line (#7663)', async () => {
     mocks.crewDashboardsTab.mockResolvedValue({ filter: 'sidebar', workspace: 'Crew/demo', items: [] })
     mocks.apiGet.mockResolvedValue({ data: { dashboards: [] } })
 
@@ -283,8 +283,7 @@ describe('Calm left menu (#4797)', () => {
     expect(toggle.textContent).toBe('Apps')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
 
-    await act(async () => toggle.click())
-    const addBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Add a new app'))!
+    const addBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Add a new app"]')!
     expect(addBtn).toBeTruthy()
     await act(async () => addBtn.click())
     expect(mocks.startCreateDraft).toHaveBeenCalledWith('demo', 'app', undefined)
