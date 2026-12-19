@@ -1,6 +1,8 @@
 package server
 
 import (
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -38,5 +40,23 @@ func TestAgentRecentItemsPairsToolResultsAndBlanksSecrets(t *testing.T) {
 	}
 	if got := agentRecentItems(history, 100); len(got) != 8 {
 		t.Fatalf("asking for more returned %d items, want all 8 visible items", len(got))
+	}
+	// #9122: agent status reads the saved file and decodes only the newest messages it needs, with the same items.
+	data, err := json.Marshal(map[string]any{"conversation_history": history})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromFile, total, decoded, err := agentRecentItemsFromJSON(data, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fromFile, items) {
+		t.Fatalf("items from the saved file = %+v, want %+v", fromFile, items)
+	}
+	if total != len(history) || decoded >= total {
+		t.Fatalf("decoded %d of %d messages, want only the newest few", decoded, total)
+	}
+	if all, _, decodedAll, _ := agentRecentItemsFromJSON(data, 100); len(all) != 8 || decodedAll != total {
+		t.Fatalf("asking for more from the file returned %d items after %d decodes, want 8 after %d", len(all), decodedAll, total)
 	}
 }
