@@ -48,12 +48,13 @@ func serveImage(w http.ResponseWriter, r *http.Request, data []byte, kind string
 }
 
 // imageDataURL is a snapshot's cover image as a data: URL, for a frozen copy; "" when it has none.
-func imageDataURL(snap *dashboards.Snapshot) string {
+func imageDataURL(project, page string, snap *dashboards.Snapshot) string {
 	if snap == nil || snap.Image == "" {
 		return ""
 	}
 	data, kind, err := dashboards.ImageOf(*snap)
 	if err != nil {
+		log.Printf("[DASHBOARD_IMAGE] event=cover_unreadable project=%s dashboard=%s reason=%q", project, page, dashboardFailureReason(err))
 		return ""
 	}
 	return "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString(data)
@@ -73,14 +74,14 @@ func previewableImage(kind string) bool { return kind != "" && kind != "image/sv
 var drawCover = drawCoverPNG
 
 // previewImage is a cover image as a public page's link preview shows it (#9205): an SVG is drawn to PNG once, when the
-// page is shared. nil when it can't be drawn: the preview is then plain text.
+// page is shared. nil when it can't be drawn: the preview is then the page's card.
 func previewImage(ctx context.Context, claims *UserClaims, root, project, page string, data []byte, kind string) ([]byte, string) {
 	if previewableImage(kind) {
 		return data, kind
 	}
 	png, err := drawCover(ctx, claims, root, data)
 	if err != nil {
-		log.Printf("[DASHBOARD_IMAGE] event=no_preview project=%s dashboard=%s reason=%q", project, page, dashboardFailureReason(err))
+		log.Printf("[DASHBOARD_IMAGE] event=cover_not_drawn project=%s dashboard=%s reason=%q", project, page, dashboardFailureReason(err))
 		return nil, ""
 	}
 	log.Printf("[DASHBOARD_IMAGE] event=cover_drawn project=%s dashboard=%s bytes=%d", project, page, len(png))
@@ -89,6 +90,10 @@ func previewImage(ctx context.Context, claims *UserClaims, root, project, page s
 
 // grantPreviewImage is the cover of an Artifact a Mac shares publicly, drawn here because Macs have no headless browser.
 func grantPreviewImage(ctx context.Context, claims *UserClaims, q artifactGrantRequest) string {
+	if q.Image == "" {
+		log.Printf("[DASHBOARD_IMAGE] event=card_used project=%s dashboard=%s reason=no_cover", q.Project, q.Page)
+		return ""
+	}
 	if dataURLType(q.Image) != "image/svg+xml" {
 		return q.Image
 	}
@@ -139,10 +144,11 @@ func drawCoverPNG(ctx context.Context, claims *UserClaims, root string, svg []by
 	return data, nil
 }
 
-// publicImageURL is a public page's preview image address; "" without a public address.
-func publicImageURL(code string) string {
+// publicImageURL is a public page's preview image address, new for each version since chat apps keep an image by its
+// address; "" without a public address.
+func publicImageURL(code, version string) string {
 	if base := publicBaseURL(); base != "" {
-		return strings.TrimRight(base, "/") + "/p/" + code + "/image"
+		return strings.TrimRight(base, "/") + "/p/" + code + "/image?v=" + version[:min(len(version), 12)]
 	}
 	return ""
 }
@@ -158,17 +164,16 @@ func servePublicPageImage(w http.ResponseWriter, r *http.Request, code string) {
 		artifactGrantMu.RLock()
 		g, err := readArtifactGrant(dir, code)
 		artifactGrantMu.RUnlock()
-		if err != nil || !g.visibleTo("", true) || !crewTeamAccountActive(g.Owner) || g.Image == "" {
+		if err != nil || !g.visibleTo("", true) || !crewTeamAccountActive(g.Owner) {
 			http.NotFound(w, r)
 			return
 		}
-		meta, encoded, _ := strings.Cut(strings.TrimPrefix(g.Image, "data:"), ",")
-		data, err := base64.StdEncoding.DecodeString(encoded)
-		if err != nil {
-			http.NotFound(w, r)
+		_, encoded, _ := strings.Cut(g.Image, ",")
+		if data, err := base64.StdEncoding.DecodeString(encoded); err == nil && len(data) > 0 && previewableImage(dataURLType(g.Image)) {
+			serveImage(w, r, data, dataURLType(g.Image))
 			return
 		}
-		servePreviewImage(w, r, data, strings.TrimSuffix(meta, ";base64"))
+		serveImage(w, r, pageCard(g.Title, g.Desc), "image/png")
 		return
 	}
 	dir, err := dashboardPublicDir()
@@ -186,16 +191,11 @@ func servePublicPageImage(w http.ResponseWriter, r *http.Request, code string) {
 		http.NotFound(w, r)
 		return
 	}
-	servePreviewImage(w, r, data, record.ImageType)
-}
-
-// servePreviewImage leaves out an SVG: pages shared before covers were drawn still name one in their head.
-func servePreviewImage(w http.ResponseWriter, r *http.Request, data []byte, kind string) {
-	if !previewableImage(kind) {
-		http.NotFound(w, r)
-		return
+	if !previewableImage(record.ImageType) {
+		// Shared before covers were drawn, with an SVG: its page names this address, but not its title.
+		data, record.ImageType = pageCard("", ""), "image/png"
 	}
-	serveImage(w, r, data, kind)
+	serveImage(w, r, data, record.ImageType)
 }
 
 // withPreviewImage adds the link-preview image tags at the top of a public page's head.

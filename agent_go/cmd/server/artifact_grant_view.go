@@ -4,6 +4,7 @@ import (
 	"html"
 	"log"
 	"net/http"
+	"strconv"
 
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
@@ -106,8 +107,6 @@ func grantHead(g artifactGrant) string {
 	if g.Icon != "" {
 		out += `<link rel="icon" href="` + html.EscapeString(g.Icon) + `">`
 	}
-	if g.Image != "" && previewableImage(dataURLType(g.Image)) {
-		out += dashboards.PreviewImageTag(publicImageURL(g.ID))
-	}
-	return out
+	// Always: a preview without a picture is drawn as an empty box (#9205).
+	return out + dashboards.PreviewImageTag(publicImageURL(g.ID, strconv.Itoa(g.Version)))
 }
