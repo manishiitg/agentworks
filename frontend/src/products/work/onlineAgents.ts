@@ -8,7 +8,7 @@ const nameKey = (connection: string | undefined, project: string | undefined, pe
 
 /** Other people's online agents on the person's AI Teammates list: the ones they look after, most recently used first, then
  * the ones they pinned; never their own. Chats with the same name in one project show once, as the latest. Workers stay with the agent they work for:
- * in the left menu and its "What it runs" (#9057). */
+ * in the left menu (#9057). */
 export function onlineAgentRows(bots: OrgSharedBot[]): OrgSharedBot[] {
   const pinned = bots.filter(bot => !bot.mine && !bot.can_maintain && bot.pinned)
   return [...latestByName(bots.filter(bot => !bot.mine && bot.can_maintain && !bot.worker_for)), ...pinned]

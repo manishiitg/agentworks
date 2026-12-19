@@ -37,7 +37,6 @@ import { getAccountScopedStorageKey } from '../../utils/chatIdentity'
 import { useSetupPromptHidden } from '../../components/workspace/SetupPrompt'
 import { WorkContextSubmenu, type WorkContextHiddenSetup, type WorkContextMoreItem } from './WorkContextSubmenu'
 import { OnlineAgentsSection } from './OnlineAgentsSection'
-import { AgentRunsSection } from './AgentRunsSection'
 import { crewTeamTitle, TEAM_SETUP_LINE, WorkContextAccessFooter } from './WorkContextAccessFooter'
 import { WorkContextToolsStrip, type WorkContextToolItem } from './WorkContextToolsStrip'
 import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
@@ -485,9 +484,6 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   >
     {teamActive && teamMenu && <div className="mb-2 border-b border-border pb-2">{teamMenu}</div>}
     {activitySection}
-    {!restrictedContext && !macElsewhere && panelVisible && reviewSessionId && projectId && <AgentRunsSection key={`${scope}:runs:${reviewSessionId}`} session={reviewSessionId} projectId={projectId}
-      agents={teamState.view?.agents} onlineAgents={teamState.view?.online_agents_v1 === true}
-      onAsk={dashboardChatTarget ? message => { void sendWorkspacePaneMessageToChat({ ...dashboardChatTarget, message }).catch(() => addToast('Could not reach this agent. Open its chat and try again.', 'error')) } : undefined} />}
     {macElsewhere ? <div role="note" className="space-y-1.5 px-1 py-1 text-xs text-muted-foreground">
       <p>This project lives on your Mac. Its changes, connections and automations are set on your Mac.</p>
       <p>Artifacts work in projects on the server.</p>
