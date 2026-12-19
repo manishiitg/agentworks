@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/redaction"
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/redaction"
 )
 
 const (
