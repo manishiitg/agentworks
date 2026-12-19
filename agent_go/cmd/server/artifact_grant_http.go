@@ -58,6 +58,9 @@ func (api *StreamingAPI) receiveArtifactGrant(w http.ResponseWriter, r *http.Req
 		grantResult(w, c, artifactGrantRequest{}, nil, missingArtifactGrant)
 		return
 	}
+	if q.Access == "public" && (q.Mode == "publish" || q.Mode == "update") {
+		q.Image = grantPreviewImage(r.Context(), c, q)
+	}
 	shares, err := manageHostedArtifact(c, q)
 	grantResult(w, c, q, shares, err)
 }

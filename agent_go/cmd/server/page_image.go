@@ -2,7 +2,9 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
@@ -56,6 +59,86 @@ func imageDataURL(snap *dashboards.Snapshot) string {
 	return "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString(data)
 }
 
+// dataURLType is a data: URL's media type.
+func dataURLType(u string) string {
+	meta, _, _ := strings.Cut(strings.TrimPrefix(u, "data:"), ",")
+	kind, _, _ := strings.Cut(meta, ";")
+	return kind
+}
+
+// previewableImage is whether chat apps and social sites draw this type in a link preview: they show an empty box for SVG.
+func previewableImage(kind string) bool { return kind != "" && kind != "image/svg+xml" }
+
+// drawCover is the one step that needs a browser; a test of the callers replaces it.
+var drawCover = drawCoverPNG
+
+// previewImage is a cover image as a public page's link preview shows it (#9205): an SVG is drawn to PNG once, when the
+// page is shared. nil when it can't be drawn: the preview is then plain text.
+func previewImage(ctx context.Context, claims *UserClaims, root, project, page string, data []byte, kind string) ([]byte, string) {
+	if previewableImage(kind) {
+		return data, kind
+	}
+	png, err := drawCover(ctx, claims, root, data)
+	if err != nil {
+		log.Printf("[DASHBOARD_IMAGE] event=no_preview project=%s dashboard=%s reason=%q", project, page, dashboardFailureReason(err))
+		return nil, ""
+	}
+	log.Printf("[DASHBOARD_IMAGE] event=cover_drawn project=%s dashboard=%s bytes=%d", project, page, len(png))
+	return png, "image/png"
+}
+
+// grantPreviewImage is the cover of an Artifact a Mac shares publicly, drawn here because Macs have no headless browser.
+func grantPreviewImage(ctx context.Context, claims *UserClaims, q artifactGrantRequest) string {
+	if dataURLType(q.Image) != "image/svg+xml" {
+		return q.Image
+	}
+	_, encoded, _ := strings.Cut(q.Image, ",")
+	svg, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return ""
+	}
+	data, kind := previewImage(ctx, claims, perUserChatsFolderFor(claims.UserID), q.Project, q.Page, svg, "image/svg+xml")
+	if data == nil {
+		return ""
+	}
+	return "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString(data)
+}
+
+const (
+	maxDrawnSVG  = 90_000           // it goes to the browser inside one command-line argument
+	coverTimeout = 12 * time.Second // the Mac waits 20 seconds for the whole share
+)
+
+// drawCoverPNG draws an SVG in the headless browser page previews use. As an image it can run nothing and load nothing.
+func drawCoverPNG(ctx context.Context, claims *UserClaims, root string, svg []byte) ([]byte, error) {
+	if len(svg) > maxDrawnSVG {
+		return nil, errors.New("the SVG cover is too large to draw")
+	}
+	ctx, cancel := context.WithTimeout(ctx, coverTimeout)
+	defer cancel()
+	run, closeBrowser := headlessBrowser(ctx, claims, root, "cover-"+uuid.NewString())
+	defer closeBrowser()
+	if _, err := run("open", "about:blank"); err != nil {
+		return nil, err
+	}
+	raw, err := run("eval", `(async()=>{const i=new Image();i.src='data:image/svg+xml;base64,`+base64.StdEncoding.EncodeToString(svg)+`';await i.decode();`+
+		`const c=document.createElement('canvas');c.width=1200;c.height=630;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,1200,630);`+
+		`const s=Math.min(1200/i.width,630/i.height),w=i.width*s,h=i.height*s;x.drawImage(i,(1200-w)/2,(630-h)/2,w,h);return c.toDataURL('image/png')})()`)
+	if err != nil {
+		return nil, err
+	}
+	drawn, err := parseBrowserEvalOutput(raw)
+	if err != nil {
+		return nil, err
+	}
+	encoded, found := strings.CutPrefix(drawn, "data:image/png;base64,")
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if !found || err != nil || http.DetectContentType(data) != "image/png" {
+		return nil, errors.New("the browser returned no PNG")
+	}
+	return data, nil
+}
+
 // publicImageURL is a public page's preview image address; "" without a public address.
 func publicImageURL(code string) string {
 	if base := publicBaseURL(); base != "" {
@@ -85,7 +168,7 @@ func servePublicPageImage(w http.ResponseWriter, r *http.Request, code string) {
 			http.NotFound(w, r)
 			return
 		}
-		serveImage(w, r, data, strings.TrimSuffix(meta, ";base64"))
+		servePreviewImage(w, r, data, strings.TrimSuffix(meta, ";base64"))
 		return
 	}
 	dir, err := dashboardPublicDir()
@@ -103,7 +186,16 @@ func servePublicPageImage(w http.ResponseWriter, r *http.Request, code string) {
 		http.NotFound(w, r)
 		return
 	}
-	serveImage(w, r, data, record.ImageType)
+	servePreviewImage(w, r, data, record.ImageType)
+}
+
+// servePreviewImage leaves out an SVG: pages shared before covers were drawn still name one in their head.
+func servePreviewImage(w http.ResponseWriter, r *http.Request, data []byte, kind string) {
+	if !previewableImage(kind) {
+		http.NotFound(w, r)
+		return
+	}
+	serveImage(w, r, data, kind)
 }
 
 // withPreviewImage adds the link-preview image tags at the top of a public page's head.
