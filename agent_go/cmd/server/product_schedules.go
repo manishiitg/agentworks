@@ -1703,7 +1703,9 @@ func (s *ProjectActionDispatcher) executeAutomationRun(runCtx context.Context, c
 	var bindErr error
 	freshSessionID := ""
 	newAgentName := "" // set when this run creates a named Crew agent's tab
-	if job.GuestCallerID != "" && !currentProductCallerHasAccess(runCtx, job.GuestCallerID, job.WorkspacePath) {
+	approvedFnCall := job.AutomationKind == "function" && options.FunctionCallID != "" &&
+		maintainerApprovedFunctionCall(runCtx, lookupCrewFunctionCall(options.FunctionCallID), job.ProjectID, job.Schedule.ID, job.GuestCallerID)
+	if job.GuestCallerID != "" && !approvedFnCall && !currentProductCallerHasAccess(runCtx, job.GuestCallerID, job.WorkspacePath) {
 		bindErr = fmt.Errorf("This project is no longer shared with the caller. Ask its owner for access.")
 		scheduleLogf("[PRODUCT_TRIGGER_ACCESS] actor=%s profile=%s project=%s result=denied reason=current_share", sanitizeUserIDForPath(job.GuestCallerID), job.Profile.ID, job.ProjectID)
 	} else if routeErr := s.validateProjectCallConversation(runCtx, job); routeErr != nil {
@@ -1885,7 +1887,9 @@ func (s *ProjectActionDispatcher) executeAutomationRun(runCtx context.Context, c
 		tokenUsage = automationRunUsage(runCtx, s.api.costLedger, job.UserID, runID, startedAt)
 	}
 	for i := 0; i < len(messages); i++ {
-		if job.GuestCallerID != "" && !currentProductCallerHasAccess(runCtx, job.GuestCallerID, job.WorkspacePath) {
+		approvedFnCall := job.AutomationKind == "function" && options.FunctionCallID != "" &&
+			maintainerApprovedFunctionCall(runCtx, lookupCrewFunctionCall(options.FunctionCallID), job.ProjectID, job.Schedule.ID, job.GuestCallerID)
+		if job.GuestCallerID != "" && !approvedFnCall && !currentProductCallerHasAccess(runCtx, job.GuestCallerID, job.WorkspacePath) {
 			runErr = fmt.Errorf("This project is no longer shared with the caller. Ask its owner for access.")
 			break
 		}

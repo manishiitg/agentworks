@@ -516,8 +516,11 @@ func TestDeclaredFunctionCannotBeFiredThroughTheRawTriggerEndpoint(t *testing.T)
 
 func TestCrewFunctionRequireApprovalSettingToolAndHTTP(t *testing.T) {
 	env := newCrewFunctionEnv(t)
+	if _, err := defaultProjectOwners().AddUser("work", "beta", "other"); err != nil {
+		t.Fatal(err)
+	}
 	ownerCtx := internalBotRequestContext(context.Background(), "owner")
-	target := triggerTarget{Kind: triggerCallerCrew, Path: "Crew/owner-tabs", CrewID: "beta", CrewProfile: "work", CrewOwner: "owner"}
+	target := triggerTarget{Kind: triggerCallerCrew, Path: linkBetaPath, CrewID: "beta", CrewProfile: "work", CrewOwner: "owner"}
 
 	// 1. Publishing via manageProjectFunction defaults require_approval to false.
 	out, err := manageProjectFunction(ownerCtx, &UserClaims{UserID: "owner"}, target, map[string]interface{}{

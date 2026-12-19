@@ -72,6 +72,7 @@ func TestServerCrewVaultHandoffWhenOwnerDisabledOrDeleted(t *testing.T) {
 			{"id":"admin1","username":"admin1","role":"admin","products":["work","mcp-gateway"]},
 			{"id":"zed","username":"zed","role":"member","products":["work","mcp-gateway"]}
 		]}`
+		invalidateUserDirectoryCache()
 		var logs bytes.Buffer
 		log.SetOutput(&logs)
 		defer log.SetOutput(os.Stderr)
@@ -167,6 +168,7 @@ func TestServerCrewVaultHandoffWhenOwnerDisabledOrDeleted(t *testing.T) {
 			{"id":"cara","username":"cara","role":"member","products":["work","mcp-gateway"]},
 			{"id":"admin1","username":"admin1","role":"admin","products":["work","mcp-gateway"]}
 		]}`
+		invalidateUserDirectoryCache()
 		f.api.handoffDisabledOwnerCrewVaults(context.Background(), "owner", "admin1")
 
 		custodian, role := crewVaultActiveCustodian(f.projectID)

@@ -339,7 +339,7 @@ func (s *ProjectActionDispatcher) listProductWebhookRuns(w http.ResponseWriter, 
 }
 
 func productWebhookCoordinates(r *http.Request) (string, string) {
-	if r.Method == http.MethodGet || r.Method == http.MethodDelete {
+	if r.Method == http.MethodGet || r.Method == http.MethodDelete || r.Method == http.MethodPatch {
 		return strings.TrimSpace(r.URL.Query().Get("profile_id")), strings.TrimSpace(r.URL.Query().Get("project_id"))
 	}
 	return "", ""
@@ -1051,11 +1051,15 @@ func (s *ProjectActionDispatcher) findInternalProductTrigger(ctx context.Context
 		return agentprofiles.Profile{}, productConversationBinding{}, productProjectManifest{}, nil, fmt.Errorf("%w: %w", ErrInternalTriggerNotFound, err)
 	}
 	if ownerID != sanitizeUserIDForPath(userID) {
-		claims := currentProjectCallerClaims(ctx, userID)
-		ref, ok := resolveCrewPath(ctx, userID, binding.WorkspacePath)
-		if !ok || crewAccessFor(claims, ref) == crewAccessNone {
-			log.Printf("[PRODUCT_TRIGGER_ACCESS] actor=%s profile=%s project=%s result=denied reason=current_share", sanitizeUserIDForPath(userID), profile.ID, manifest.ID)
-			return agentprofiles.Profile{}, productConversationBinding{}, productProjectManifest{}, nil, ErrInternalTriggerNotFound
+		admission, _ := ctx.Value(declaredFunctionDispatchKey{}).(*crewFunctionCall)
+		approvedByMaintainer := maintainerApprovedFunctionCall(ctx, admission, manifest.ID, triggerID, userID)
+		if !approvedByMaintainer {
+			claims := currentProjectCallerClaims(ctx, userID)
+			ref, ok := resolveCrewPath(ctx, userID, binding.WorkspacePath)
+			if !ok || crewAccessFor(claims, ref) == crewAccessNone {
+				log.Printf("[PRODUCT_TRIGGER_ACCESS] actor=%s profile=%s project=%s result=denied reason=current_share", sanitizeUserIDForPath(userID), profile.ID, manifest.ID)
+				return agentprofiles.Profile{}, productConversationBinding{}, productProjectManifest{}, nil, ErrInternalTriggerNotFound
+			}
 		}
 	}
 	trigger, err := selectInternalProductTrigger(manifest.Triggers, triggerID)

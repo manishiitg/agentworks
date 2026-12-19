@@ -511,3 +511,36 @@ func rebuildSavedFunctionCallTarget(call *crewFunctionCall) {
 		call.poll = triggerTargetPollInterval
 	}
 }
+
+// maintainerApprovedFunctionCall reports whether call is an explicitly
+// maintainer-approved published function call whose approver is still a live
+// active maintainer of projectID. Used by internal trigger dispatch so an Org
+// Asker (who has Ask access rather than Space membership) can execute an exact
+// maintainer-approved call while still failing closed if the approver lost
+// maintainer rights.
+func maintainerApprovedFunctionCall(ctx context.Context, call *crewFunctionCall, projectID, triggerID, callerUserID string) bool {
+	if call == nil || strings.TrimSpace(projectID) == "" {
+		return false
+	}
+	call.mu.Lock()
+	approved := call.ApprovalState == functionApprovalApproved && call.ApprovalDispatched && strings.TrimSpace(call.ApprovedBy) != ""
+	approver := strings.TrimSpace(call.ApprovedBy)
+	targetID := strings.TrimSpace(call.TargetID)
+	fnTriggerID := strings.TrimSpace(call.TriggerID)
+	callUser := strings.TrimSpace(call.UserID)
+	target := call.target
+	call.mu.Unlock()
+	if !approved || targetID != strings.TrimSpace(projectID) {
+		return false
+	}
+	if triggerID != "" && fnTriggerID != strings.TrimSpace(triggerID) {
+		return false
+	}
+	if callerUserID != "" && sanitizeUserIDForPath(callUser) != sanitizeUserIDForPath(callerUserID) {
+		return false
+	}
+	if target.Kind == "" {
+		target = triggerTarget{Kind: triggerCallerCrew, CrewID: projectID, CrewProfile: crewProfileID, CrewOwner: ownerOfCrewProjectID(projectID), Path: crewProjectRootByID(projectID)}
+	}
+	return callerIsFunctionMaintainer(approver, functionTargetMaintainers(ctx, target))
+}
