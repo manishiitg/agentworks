@@ -16,6 +16,7 @@ import {
   useSharedAgentPinsStore,
   type PinnedAskAgent,
 } from '../sharedAgentPins'
+import { openListedOwnAgent } from '../openOwnOnlineAgent'
 import { teamChanged } from '../teamApi'
 import { useCompanyPageStore } from './companyPageStore'
 import { errorText } from './signInApps'
@@ -246,6 +247,10 @@ export function OrganizationAgentsPanel({
 
   const handleAsk = (bot: OrgSharedBot, question?: string) => {
     setActionError('')
+    if (openListedOwnAgent(bot)) {
+      closeOrg(false)
+      return
+    }
     if (unifiedShare) {
       const detail: OrgAgentDirectAskDetail = {
         id: bot.id,
@@ -324,7 +329,7 @@ export function OrganizationAgentsPanel({
       <li key={bot.address || bot.id} className="flex items-center gap-1 rounded-lg pr-2 hover:bg-muted/60">
         <button
           type="button"
-          aria-label={`Ask ${bot.name}`}
+          aria-label={bot.mine ? `Open ${bot.name}` : `Ask ${bot.name}`}
           onClick={() => handleAsk(bot)}
           className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
@@ -411,7 +416,7 @@ export function OrganizationAgentsPanel({
           </button>
         </div>
         <p className="text-xs text-muted-foreground">
-          Click an {noun === 'agent' ? 'agent' : 'available bot'} to ask it a question. You only see its answers, not its chat or files.
+          Click an {noun === 'agent' ? 'agent' : 'available bot'} to ask it a question. You only see its answers, not its chat or files. Your own open as normal chats.
         </p>
 
         {unavailable.length > 0 && !loadError && (

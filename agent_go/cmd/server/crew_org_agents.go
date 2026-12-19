@@ -621,8 +621,12 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 			if !canManage && !maintains && !a.canBeAskedByOrgWithTeams(viewer, viewerTeams) {
 				continue
 			}
-			conv, found, err := defaultProductConversationRegistryStore().lookupEntry(ctx, maker, crewProfileID, a.ChatKey)
+			conv, identity, found, err := defaultProductConversationRegistryStore().lookupEntryWithIdentity(ctx, maker, crewProfileID, a.ChatKey)
 			if err != nil || !found || strings.TrimSpace(conv.SessionID) == "" {
+				continue
+			}
+			// A chat its person took off their own list, shared with no one, stays off this one too (#9057).
+			if identity.Unpinned && !a.hasOrgAsk() {
 				continue
 			}
 			addr := bridgeChatAddress(maker, crewProfileID, rec.ProjectID, a.ChatKey)

@@ -10,7 +10,6 @@ import { openAppProduct } from '../../utils/appNavigation'
 import { fillAskFromMyAgentDraft } from '../../utils/agentPurposeDraft'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { AgentAskThread, teamAgentMail, TeamAgentMailError, type MailRefusal } from './TeamAgentAsk'
-import { ModeChip } from './TeammateChatMode'
 import { useTeamTab, type TeamTarget } from './teamApi'
 import type { DirectAskAgent, DirectAskFunction, TerminalConversationSelection } from './terminalConversationSelection'
 import { canAskSeparatelyFromAgent } from './unifiedShareReceiver'
@@ -20,7 +19,6 @@ import {
   sharedPinScopeKey,
   useSharedAgentPins,
   type PinnedAskAgent,
-  type SharedPinScope,
 } from './sharedAgentPins'
 import { randomUUID } from '../../utils/randomUUID'
 
@@ -40,13 +38,7 @@ export interface DirectAskChatProps {
   scope?: string
   onBack?: () => void
   backLabel?: string
-  pinScope?: SharedPinScope
-  isPinned?: boolean
-  onTogglePin?: () => void
-  onAskViaMyAgent?: (question?: string) => void
   onCallFunction?: (fn: DirectAskFunction, input: Record<string, string>) => Promise<unknown>
-  /** When mounted inside WorkSurface, the header is already rendered in the top bar. */
-  hideHeader?: boolean
 }
 
 function formatFunctionResult(result: unknown): string {
@@ -130,7 +122,6 @@ function useResolvedDirectAskPin(
   projectId: string,
   overridePinned?: boolean,
   overrideToggle?: () => void,
-  explicitPinScope?: SharedPinScope,
 ) {
   const authUserId = useAuthStore(state => state.user?.id) || ''
   const connections = useConnectedWorkStore(state => state?.connections)
@@ -143,7 +134,7 @@ function useResolvedDirectAskPin(
     ? connUserId || authUserId
     : live.teamViewerId || connUserId || authUserId
   const pinProject = isOrg ? ORG_SHARED_PIN_PROJECT : projectId || target.localProject || target.project || ''
-  const scope = explicitPinScope || resolveSharedPinScope({
+  const scope = resolveSharedPinScope({
     viewer,
     server,
     project: pinProject,
@@ -251,10 +242,9 @@ export function DirectAskHeader({
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="shrink-0 font-semibold text-foreground">{live.name}</span>
           <span className="min-w-0 truncate text-xs text-muted-foreground">
-            {live.ownerName ? `${live.ownerName} · ` : ''}
+            {live.ownerName ? `${live.ownerName}'s agent · ` : ''}
             <span className={live.working ? 'text-success' : undefined}>{stateLabel}</span>
           </span>
-          <ModeChip mode="ask" unifiedShare />
         </span>
         {live.purpose && (
           <span className="min-w-0 truncate text-[11px] leading-tight text-muted-foreground" title={live.purpose}>
@@ -262,6 +252,16 @@ export function DirectAskHeader({
           </span>
         )}
       </span>
+      <button
+        type="button"
+        data-testid="direct-ask-via-my-agent"
+        title="Write the question in your own chat, so your agent asks and works with the answer"
+        onClick={() => triggerAskViaMyAgent({ projectId: base.projectId || selection.projectId, ownerName: live.ownerName, name: live.name, address: live.address })}
+        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"
+      >
+        <MessageSquareShare aria-hidden="true" className="h-3 w-3" />
+        Ask via my agent
+      </button>
       {pin.onTogglePin && (
         <button
           type="button"
@@ -281,7 +281,8 @@ export function DirectAskHeader({
 /**
  * §4.3 Unified Share Direct Ask screen (shared by Right -> Team Agents, Left -> Pinned Ask,
  * View-only -> Ask separately, Expiry -> Switch to Ask, and Organization -> Agents).
- * Shows zero owner chat history — only the viewer's own Q&A with this agent.
+ * Shows zero owner chat history — only the viewer's own Q&A with this agent. The top bar (DirectAskHeader) is the only
+ * header; until the first question, the middle says whose agent this is, what it helps with and what happens.
  */
 export function DirectAskChat({
   target,
@@ -289,17 +290,10 @@ export function DirectAskChat({
   scope,
   onBack,
   backLabel = 'Back',
-  pinScope,
-  isPinned,
-  onTogglePin,
-  onAskViaMyAgent,
   onCallFunction,
-  hideHeader = false,
 }: DirectAskChatProps) {
   const projectId = agent.projectId || target.project || ''
   const live = useLiveAskAgent(agent, projectId)
-  const pin = useResolvedDirectAskPin(agent, live, target, projectId, isPinned, onTogglePin, pinScope)
-  const showBannerPin = Boolean(pin.onTogglePin) && (!hideHeader || Boolean(onTogglePin))
   const [revokedNotice, setRevokedNotice] = useState('')
   const [activeFn, setActiveFn] = useState<DirectAskFunction | null>(null)
   const [fnInputs, setFnInputs] = useState<Record<string, string>>({})
@@ -310,22 +304,7 @@ export function DirectAskChat({
   const revoked = live.revokedByTeam || Boolean(revokedNotice)
   const threadScope = scope || `direct-ask:${target.connection || 'local'}:${projectId}:${agent.id}:${live.address}`
   const ownerLabel = live.ownerName || ''
-  const privacyLine = ownerLabel
-    ? `${ownerLabel}'s chat history is private · Your Q&A stays here`
-    : 'Chat history is private · Your Q&A stays here'
-  const stateLabel = live.working ? 'Working' : live.online === false ? 'Offline' : 'Online'
   const functions = agent.functions || []
-
-  const handleAskViaMyAgent = (question = '') => {
-    if (onAskViaMyAgent) {
-      onAskViaMyAgent(question)
-      return
-    }
-    triggerAskViaMyAgent(
-      { projectId, ownerName: ownerLabel, name: live.name, address: live.address },
-      question,
-    )
-  }
 
   const handleRefusal = (refusal: MailRefusal) => {
     if (refusal.code && ASK_REVOKED_CODES.has(refusal.code)) {
@@ -402,94 +381,32 @@ export function DirectAskChat({
     </div>
   ) : undefined
 
+  const intro = (
+    <div data-testid="direct-ask-intro" className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">
+      <Avatar name={ownerLabel || live.name} {...live.avatar} connection={target.connection} className="h-12 w-12 text-base font-semibold" />
+      <h2 className="mt-1 text-base font-semibold text-foreground">{live.name}</h2>
+      <p className="text-sm text-muted-foreground">
+        {ownerLabel ? `An AI agent ${ownerLabel} shared with you` : 'An AI agent shared with you'}
+      </p>
+      {live.purpose && (
+        <p className="max-w-md text-sm text-foreground">
+          <span className="text-muted-foreground">Helps with: </span>
+          {live.purpose}
+        </p>
+      )}
+      <p className="mt-2 max-w-md text-xs text-muted-foreground">
+        {live.questionsOnly ? 'Pick a question below' : 'Type a question below'} and it answers here, using its own AI model and files.
+        {' '}{ownerLabel ? `${ownerLabel}'s` : "Its owner's"} own chat stays private.
+      </p>
+    </div>
+  )
+
   return (
     <section
       aria-label={`Ask ${live.name}`}
       data-testid="direct-ask-screen"
       className="flex min-h-0 flex-1 flex-col bg-background"
     >
-      {/* Honest 1-line top privacy banner (§4.3) */}
-      <div
-        role="status"
-        data-testid="direct-ask-banner"
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-1.5 text-xs text-muted-foreground"
-      >
-        <span className="flex min-w-0 items-center gap-1.5">
-          <Lock aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-          <span className="min-w-0 truncate">{privacyLine}</span>
-        </span>
-        <span className="flex shrink-0 items-center gap-1.5">
-          {!hideHeader && onBack && (
-            <button
-              type="button"
-              onClick={onBack}
-              className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
-            >
-              <ArrowLeft aria-hidden="true" className="h-3 w-3" />
-              {backLabel}
-            </button>
-          )}
-          {showBannerPin && pin.onTogglePin && (
-            <button
-              type="button"
-              data-testid="direct-ask-pin"
-              aria-pressed={pin.isPinned}
-              onClick={pin.onTogglePin}
-              className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
-            >
-              <Pin aria-hidden="true" className="h-3 w-3" />
-              {pin.isPinned ? 'Unpin' : 'Pin'}
-            </button>
-          )}
-          <button
-            type="button"
-            data-testid="direct-ask-via-my-agent"
-            onClick={() => handleAskViaMyAgent()}
-            className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
-          >
-            <MessageSquareShare aria-hidden="true" className="h-3 w-3" />
-            Ask via my agent
-          </button>
-        </span>
-      </div>
-
-      {/* Compact 2-line agent summary card */}
-      <div
-        data-testid="direct-ask-card"
-        className="flex shrink-0 items-center gap-2.5 border-b border-border/70 px-4 py-2.5 text-xs"
-      >
-        <span aria-hidden="true" className="relative h-8 w-8 shrink-0">
-          <Avatar
-            name={ownerLabel || live.name}
-            {...live.avatar}
-            connection={target.connection}
-            className="h-8 w-8 text-xs font-semibold"
-          />
-          <span
-            className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-background ${
-              live.online === false ? 'bg-muted-foreground/50' : 'bg-success'
-            }`}
-          />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-semibold text-foreground">{live.name}</span>
-            {ownerLabel && <span className="text-muted-foreground">· {ownerLabel}</span>}
-            {agent.source === 'org' && agent.projectName && (
-              <span className="text-muted-foreground">· {agent.projectName}</span>
-            )}
-            <span className={live.working ? 'font-medium text-success' : 'text-muted-foreground'}>
-              · {stateLabel}
-            </span>
-          </div>
-          {live.purpose && (
-            <p className="mt-0.5 truncate text-muted-foreground" title={live.purpose}>
-              {live.purpose}
-            </p>
-          )}
-        </div>
-      </div>
-
       {/* Offline notice when host Mac is offline */}
       {!revoked && live.online === false && (
         <div
@@ -602,11 +519,8 @@ export function DirectAskChat({
             agent={live.runtime}
             mode="ask"
             placeholder={live.online === false ? `Ask ${live.name}… (choose Send when back online)` : `Ask ${live.name}…`}
-            note={
-              live.questionsOnly
-                ? `${live.name} answers listed questions only. Your Q&A stays here.`
-                : `Ask ${live.name} a question. Your Q&A stays here — ${ownerLabel ? `${ownerLabel}'s` : 'the owner’s'} chat history is private.`
-            }
+            note={`You see ${live.name}'s answers here. ${ownerLabel ? `${ownerLabel}'s` : "Its owner's"} own chat stays private.`}
+            intro={intro}
             questions={live.examples}
             questionsOnly={live.questionsOnly}
             lockFreeText={live.questionsOnly}

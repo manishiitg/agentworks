@@ -113,39 +113,26 @@ afterEach(async () => {
 })
 
 describe('DirectAskChat (#8903 §4.3)', () => {
-  it('renders private-history banner with zero owner transcript, sends direct ask, supports Ask via my agent and Pin', async () => {
+  it('says whose agent this is with zero owner transcript, and sends direct ask', async () => {
     mocks.post
       .mockResolvedValueOnce({ data: { inbox_id: 'inbox-1', message_id: 'm1', delivery: 'delivered' } })
       .mockResolvedValueOnce({ data: { messages: [{ message_id: 'm2', sender: 'Deploy Helper', message: 'v1.2 shipped cleanly.' }], next_cursor: 2 } })
-    const onTogglePin = vi.fn()
-
     await act(async () =>
       root.render(
         <DirectAskChat
           target={{ project: 'crew' }}
           agent={baseAgent}
-          isPinned={false}
-          onTogglePin={onTogglePin}
         />,
       ),
     )
 
-    // Zero owner transcript mounted; privacy banner + card visible.
+    // Zero owner transcript mounted; the intro says whose agent it is and what it helps with.
     expect(host.querySelector('[data-teammate-transcript]')).toBeNull()
-    expect(host.querySelector('[data-testid="direct-ask-banner"]')?.textContent).toContain("Sam's chat history is private")
-    expect(host.querySelector('[data-testid="direct-ask-card"]')?.textContent).toContain('Deploy Helper')
-    expect(host.querySelector('[data-testid="direct-ask-card"]')?.textContent).toContain('Answers deploy status')
-
-    // Pin toggle works.
-    const pinBtn = host.querySelector<HTMLButtonElement>('[data-testid="direct-ask-pin"]')!
-    expect(pinBtn.getAttribute('aria-pressed')).toBe('false')
-    await act(async () => { pinBtn.click() })
-    expect(onTogglePin).toHaveBeenCalledTimes(1)
-
-    // Ask via my agent drafts in the viewer's own chat without touching owner chat.
-    const viaOwn = host.querySelector<HTMLButtonElement>('[data-testid="direct-ask-via-my-agent"]')!
-    await act(async () => { viaOwn.click() })
-    expect(mocks.askViaOwn).toHaveBeenCalledWith('crew', 'Sam', 'Deploy Helper', 'agent:sam/deploy-helper', '')
+    const intro = host.querySelector('[data-testid="direct-ask-intro"]')?.textContent
+    expect(intro).toContain('Deploy Helper')
+    expect(intro).toContain('An AI agent Sam shared with you')
+    expect(intro).toContain('Answers deploy status')
+    expect(intro).toContain("Sam's own chat stays private")
 
     // Direct Ask typing sends to the agent address and renders only viewer Q&A.
     await type('Is staging healthy?')
@@ -311,7 +298,8 @@ describe('DirectAskChat (#8903 §4.3)', () => {
     const close = vi.fn()
     await act(async () => root.render(<DirectAskHeader selection={sel!} close={close} />))
     expect(host.querySelector('[data-testid="direct-ask-header"]')?.textContent).toContain('Deploy Helper')
-    expect(host.querySelector('[data-testid="direct-ask-header"]')?.textContent).toContain('Ask')
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="direct-ask-via-my-agent"]')!.click() })
+    expect(mocks.askViaOwn).toHaveBeenCalledWith('crew', 'Sam', 'Deploy Helper', 'agent:sam/deploy-helper', '')
     await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Back to chat"]')!.click() })
     expect(close).toHaveBeenCalledTimes(1)
   })
@@ -332,15 +320,10 @@ describe('DirectAskChat (#8903 §4.3)', () => {
     await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="direct-ask-pin"]')!.click() })
     expect(useSharedAgentPinsStore.getState().isPinned(teamScope, 'agent-1')).toBe(false)
 
-    // Org pin via standalone DirectAskChat writes under (srv-viewer, srv-1, 'org').
-    await act(async () =>
-      root.render(
-        <DirectAskChat
-          target={{ project: 'remote-proj', connection: 'srv-1' }}
-          agent={{ ...baseAgent, id: 'org-bot-1', address: 'agent:org/bot-1', source: 'org', projectId: 'remote-proj', connection: 'srv-1' }}
-        />,
-      ),
-    )
+    // Org pin writes under (srv-viewer, srv-1, 'org').
+    openAskAgent('crew', { project: 'remote-proj', connection: 'srv-1' }, { ...baseAgent, id: 'org-bot-1', address: 'agent:org/bot-1', source: 'org', projectId: 'remote-proj', connection: 'srv-1' })
+    const orgSel = useTerminalConversationSelection.getState().selection!
+    await act(async () => root.render(<DirectAskHeader selection={orgSel} close={vi.fn()} />))
     const orgScope = resolveSharedPinScope({ viewer: 'srv-viewer', server: 'srv-1', project: ORG_SHARED_PIN_PROJECT })
     const orgPinBtn = host.querySelector<HTMLButtonElement>('[data-testid="direct-ask-pin"]')!
     await act(async () => { orgPinBtn.click() })

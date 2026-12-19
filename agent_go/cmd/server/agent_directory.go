@@ -625,7 +625,9 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		for _, row := range agents {
 			listed[stringField(row["target"])] = true
 		}
-		for _, bot := range listOrgSharedBots(ctx, claims.UserID) {
+		bots := listOrgSharedBots(ctx, claims.UserID)
+		sort.SliceStable(bots, func(i, j int) bool { return bots[i].LastActiveAt > bots[j].LastActiveAt })
+		for _, bot := range bots {
 			if !bot.Mine || bot.Address == "" {
 				continue
 			}
