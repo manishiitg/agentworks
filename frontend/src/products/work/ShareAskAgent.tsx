@@ -4,13 +4,13 @@ import type { ShareTab } from './UnifiedShare'
 
 const EXAMPLE: Record<ShareTab, string> = {
   People: 'Let Maya ask you questions',
-  Places: 'Reply to mentions in #support on Slack',
+  'Slack & apps': 'Reply to mentions in #support on Slack',
   Permissions: 'Maya can ask for deploys, everyone else read only',
 }
 
 /** The person's words, plus what the agent needs to save them itself. */
 export function shareAskPrompt(text: string) {
-  return `${text.trim()}\n\nThis is about who can use you and what they may do. Set it up yourself and save it: people, permissions and questions with sessions action=identity, and places such as Slack with their own tools. Change only what I asked for, and ask me only if it is unclear. Then tell me in one line what changed.`
+  return `${text.trim()}\n\nThis is about who can use you and what they may do. Set it up yourself and save it: people, permissions and questions with sessions action=identity, and Slack or other apps with their own tools. Change only what I asked for, and ask me only if it is unclear. Then tell me in one line what changed.`
 }
 
 export const WRITE_PERMISSIONS_PROMPT = 'Write your permissions from your purpose and our work in this chat: what you may do when others ask (when_others_ask), and 2–3 questions people can ask you if you have none (examples). Save them with sessions action=identity. Don’t change who can use you, and leave out private details. Then show me what you saved so I can change it.'

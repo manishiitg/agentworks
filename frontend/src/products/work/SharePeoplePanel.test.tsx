@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChatStore } from '../../stores/useChatStore'
 import { TeamBox } from './TeamBox'
-import { buildShareAccessState, buildShareCandidates, buildShareChangesForRecipients, buildShareStatusItems } from './shareAccessModel'
+import { buildShareAccessState, buildShareCandidates, buildShareChangesForRecipients, buildShareStatusItems, sharePill } from './shareAccessModel'
 import type { CrewSharePage, TeamTabAgent, TeamTabState, TeamTabView } from './teamApi'
 
 const mocks = vi.hoisted(() => ({
@@ -257,6 +257,11 @@ describe('shareAccessModel (#9008)', () => {
   })
 })
 
+it('the header pill shows only who can ask and how many can collaborate', () => {
+  expect(sharePill({ shared: true }, 'chosen', 2)).toEqual({ ask: 'Team', collaborate: '2' })
+  expect(sharePill({ shared: false, ask_people: [{ user_id: 'rakesh', name: 'Rakesh' }] }, 'only_me', 0)).toEqual({ ask: '1', collaborate: '' })
+})
+
 describe('TeamBox Unified Share popover (#9007, #9008)', () => {
   let host: HTMLDivElement
   let root: Root
@@ -331,7 +336,7 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
 
     // Who can use it comes first, its places included; adding people comes second.
     const text = dialog.textContent!
-    expect(text.indexOf('Who can use')).toBeLessThan(text.indexOf('Add people'))
+    expect(text.indexOf('Who can use')).toBeLessThan(text.indexOf('Let people ask it'))
 
     // Each person gets their own level in one click: Rakesh asks, Ayush collaborates.
     expect(dialog.querySelector('[data-testid="share-permission-help"]')?.textContent).toContain('can’t see this chat')
@@ -509,12 +514,12 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t save')
     expect(dialog.querySelector('button[aria-label="Let Sam ask"]')).toBeTruthy()
 
-    // Places tab stays intact and does not grant people access.
+    // The apps tab stays intact and does not grant people access.
     const placesTab = [...dialog.querySelectorAll<HTMLButtonElement>('[aria-label="Share options"] button')].find(b =>
-      b.textContent === 'Places',
+      b.textContent === 'Slack & apps',
     )!
     await act(async () => { placesTab.click() })
-    expect(dialog.textContent).toContain('Connecting a place lets this agent watch or reply there. It never grants people access to your chat.')
+    expect(dialog.textContent).toContain('Nobody there can see this chat.')
   })
 
   const openPermissions = async () => {
@@ -572,9 +577,19 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     await openSharePopover(makeTeamState())
     const row = document.querySelector('[data-testid="share-places-row"]')!
     expect(row.textContent).toContain('Slack')
-    await act(async () => { buttonIn(row, 'Open Places').click() })
-    const places = [...document.querySelectorAll('[aria-label="Share options"] button')].find(b => b.textContent === 'Places')!
+    await act(async () => { buttonIn(row, 'Open Slack & apps').click() })
+    const places = [...document.querySelectorAll('[aria-label="Share options"] button')].find(b => b.textContent === 'Slack & apps')!
     expect(places.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('puts working together first for an agent on a Mac, and asking first for an online one (#9057)', async () => {
+    mocks.crewSharePage.mockResolvedValue(makeSharePage('proj:chat:lead'))
+    await openSharePopover(makeTeamState({}, { place: 'mac' }))
+    const dialog = document.querySelector('[role="dialog"]')!
+    const order = () => [...dialog.querySelectorAll('button[aria-label^="Let Rakesh"]')].map(b => b.textContent)
+    expect(order()).toEqual(['Collaborate', 'Ask'])
+    expect(dialog.querySelector('[data-testid="share-mac-note"]')).not.toBeNull()
+    expect(dialog.querySelector('[data-testid="share-rule-row"]')).toBeNull()
   })
 
   it('sends plain words to the agent’s own chat from any tab (#9057)', async () => {

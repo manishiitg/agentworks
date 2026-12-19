@@ -30,13 +30,13 @@ export function placeSummary(places: CrewSharePlace[] = []) {
   })
 }
 
-const SHARE_TABS = ['People', 'Places', 'Permissions'] as const
+const SHARE_TABS = ['People', 'Slack & apps', 'Permissions'] as const
 export type ShareTab = (typeof SHARE_TABS)[number]
 
-export function UnifiedShare({ people, places, permissions, ask, preference, close }: {
-  /** Gets the tab switch, so who can use the agent can point to its places. */
+export function UnifiedShare({ people, apps, permissions, ask, preference, close }: {
+  /** Gets the tab switch, so who can use the agent can point to the other tabs. */
   people: (open: (tab: ShareTab) => void) => ReactNode
-  places: ReactNode
+  apps: ReactNode
   permissions: ReactNode
   /** Telling the agent in words, under every tab. */
   ask?: (tab: ShareTab) => ReactNode
@@ -46,7 +46,7 @@ export function UnifiedShare({ people, places, permissions, ask, preference, clo
   const [tab, select] = useState<ShareTab>(() => {
     try {
       const last = preference && localStorage.getItem(preference)
-      if (last === 'Permissions' || (last === 'Places' && places)) return last
+      if (last === 'Permissions' || (last === 'Slack & apps' && apps)) return last
     } catch { /* optional */ }
     return 'People'
   })
@@ -82,11 +82,11 @@ export function UnifiedShare({ people, places, permissions, ask, preference, clo
       <div hidden={tab !== 'People'} className="min-h-0 overflow-y-auto overscroll-contain">
         {people(open)}
       </div>
-      <div hidden={tab !== 'Places'} className="min-h-0 overflow-y-auto overscroll-contain">
+      <div hidden={tab !== 'Slack & apps'} className="min-h-0 overflow-y-auto overscroll-contain">
         <p className="mb-3 text-muted-foreground">
-          Connecting a place lets this agent watch or reply there. It never grants people access to your chat.
+          Connect Slack or another app so this agent can watch or reply there. Nobody there can see this chat.
         </p>
-        {places || <p>No connected places available.</p>}
+        {apps || <p>No apps to connect yet.</p>}
       </div>
       <div hidden={tab !== 'Permissions'} className="min-h-0 overflow-y-auto overscroll-contain">
         {permissions}

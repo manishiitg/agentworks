@@ -18,7 +18,7 @@ import {
 } from 'lucide-react'
 import { orgAgentsApi, type OrgAgentTargetsResponse } from '../../api/orgAgents'
 import { Avatar } from '../../components/ui/Avatar'
-import { PairingAvailability } from './PairAccessControls'
+import { runsOnMac } from './PairAccessControls'
 import {
   buildShareAccessState,
   buildShareCandidates,
@@ -60,7 +60,10 @@ export interface SharePeoplePanelProps {
   outsidersCanPair?: boolean
   /** Connected places where this agent answers people, by name. */
   placeNames?: string[]
-  onOpenPlaces?: () => void
+  onOpenApps?: () => void
+  /** What it may do when others ask, shown for an online agent: it answers with nobody watching. */
+  rule?: string
+  onOpenPermissions?: () => void
 }
 
 // What each level means, on every row (owner, 19 Dec: "its not clear where and how this agent is shared").
@@ -74,6 +77,10 @@ const TARGET_LINE: Partial<Record<ShareAccessRow['target'], string>> = { team: '
 // View-only grants are made in chat. Existing grants still need an honest status.
 type GrantLevel = Exclude<SharePermissionLevel, 'view'>
 const LEVELS: readonly GrantLevel[] = ['ask', 'collaborate']
+const LEVEL_HELP: Record<GrantLevel, string> = {
+  ask: 'they ask questions and can’t see this chat.',
+  collaborate: 'they read this whole chat and reply in it.',
+}
 
 function LevelIcon({ level, className = 'size-4 shrink-0' }: { level: ShareAccessLevel; className?: string }) {
   switch (level) {
@@ -164,7 +171,9 @@ export function SharePeoplePanel({
   loadOrgTargets,
   outsidersCanPair = false,
   placeNames = [],
-  onOpenPlaces,
+  onOpenApps,
+  rule = '',
+  onOpenPermissions,
 }: SharePeoplePanelProps) {
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState('')
@@ -224,6 +233,10 @@ export function SharePeoplePanel({
     [teamOn, teamName, teammates, canOrgShare, orgTargets, directKeys, meId, teamLevel, outsidersCanPair],
   )
 
+  // Owner, 19 Dec: on a Mac people mostly work together live, so Collaborate leads; an online agent is mostly asked.
+  const onMac = runsOnMac(agent, target)
+  const mainLevel: GrantLevel = onMac ? 'collaborate' : 'ask'
+  const sortedRows = [...directRows].sort((a, b) => Number((b.level === 'ask') === (mainLevel === 'ask')) - Number((a.level === 'ask') === (mainLevel === 'ask')))
   const teamHasFullChat = teamLevel === 'view' || teamLevel === 'collaborate'
   const teamRow = directRows.find(row => row.target === 'team')
   // The Team already lets a person ask, so only collaborating is left to add.
@@ -231,7 +244,7 @@ export function SharePeoplePanel({
     const levels: GrantLevel[] = []
     if (item.target !== 'person' || teamLevel === null) levels.push('ask')
     if (item.supportsFullChat) levels.push('collaborate')
-    return levels
+    return onMac ? levels.reverse() : levels
   }
 
   const trimmedQuery = query.trim().toLowerCase()
@@ -403,7 +416,7 @@ export function SharePeoplePanel({
         ) : (
           <>
           <div className="flex flex-col gap-1">
-            {directRows.map(row => (
+            {sortedRows.map(row => (
               <div
                 key={row.key}
                 data-testid={`share-access-row-${row.key}`}
@@ -485,11 +498,11 @@ export function SharePeoplePanel({
                 </span>
                 <div className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium text-foreground">{placeNames.join(', ')}</span>
-                  <span className="block text-[11px] text-muted-foreground">Connected place · Nobody there can see this chat</span>
+                  <span className="block text-[11px] text-muted-foreground">Connected · Nobody there can see this chat</span>
                 </div>
-                {onOpenPlaces && (
-                  <button type="button" onClick={onOpenPlaces} className="shrink-0 rounded-lg px-2 py-1.5 text-xs font-medium text-primary hover:bg-muted">
-                    Open Places
+                {onOpenApps && (
+                  <button type="button" onClick={onOpenApps} className="shrink-0 rounded-lg px-2 py-1.5 text-xs font-medium text-primary hover:bg-muted">
+                    Open Slack & apps
                   </button>
                 )}
               </div>
@@ -532,7 +545,7 @@ export function SharePeoplePanel({
         </p>
       ) : (
         <div className="mt-4 border-t border-border pt-3.5">
-          <h3 className="mb-1 text-sm font-semibold">Add people</h3>
+          <h3 className="mb-1 text-sm font-semibold">{onMac ? 'Work together in this chat' : 'Let people ask it'}</h3>
           {teamRow && teamLevel === 'collaborate' && (
             <div data-testid="share-limit-team" className="mb-2 text-xs text-muted-foreground">
               Everyone in {teamRow.name} can collaborate.{' '}
@@ -544,7 +557,9 @@ export function SharePeoplePanel({
           )}
           {!nothingToAdd && <>
           <p data-testid="share-permission-help" className="mb-2 text-[11px] text-muted-foreground">
-            <b className="font-medium text-foreground">Ask:</b> they ask questions and can’t see this chat. <b className="font-medium text-foreground">Collaborate:</b> they read this whole chat and reply in it.
+            {(onMac ? [...LEVELS].reverse() : LEVELS).map(level => (
+              <span key={level}><b className="font-medium text-foreground">{level === 'ask' ? 'Ask:' : 'Collaborate:'}</b> {LEVEL_HELP[level]} </span>
+            ))}
           </p>
           <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/40">
             <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
@@ -603,7 +618,7 @@ export function SharePeoplePanel({
                       aria-label={`Let ${candidate.name} ${level === 'ask' ? 'ask' : 'collaborate'}`}
                       title={SHARE_LEVEL_META[level].help}
                       onClick={() => void handleAdd(candidate, level)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border px-2 py-1.5 text-xs font-medium text-foreground hover:border-primary hover:bg-primary/10 hover:text-primary disabled:opacity-50"
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium disabled:opacity-50 ${level === mainLevel ? 'border-primary bg-primary text-primary-foreground hover:bg-primary/90' : 'border-border text-foreground hover:border-primary hover:bg-primary/10 hover:text-primary'}`}
                     >
                       <LevelIcon level={level} className="size-3.5 shrink-0" />
                       {level === 'ask' ? 'Ask' : 'Collaborate'}
@@ -651,7 +666,21 @@ export function SharePeoplePanel({
         {notice}
       </div>
 
-      <div className="mt-3 [&>p]:mb-0"><PairingAvailability agent={agent} target={target} /></div>
+      {onMac ? (
+        <p data-testid="share-mac-note" className="mt-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
+          This agent runs on your Mac. It answers only while your Mac is on.
+        </p>
+      ) : onOpenPermissions && (
+        <div data-testid="share-rule-row" className="mt-4 flex items-start gap-2.5 border-t border-border pt-3.5">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm font-semibold">What it may do when asked</h3>
+            <p className="line-clamp-2 text-[11px] text-muted-foreground">{rule.trim() || 'No limits set. It answers even when you are away.'}</p>
+          </div>
+          <button type="button" onClick={onOpenPermissions} className="shrink-0 rounded-lg px-2 py-1.5 text-xs font-medium text-primary hover:bg-muted">
+            {rule.trim() || !canChange ? 'Open Permissions' : 'Set permissions'}
+          </button>
+        </div>
+      )}
 
       {menu &&
         createPortal(
