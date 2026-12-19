@@ -1,6 +1,28 @@
 package server
 
-import "testing"
+import (
+	"sync/atomic"
+	"testing"
+)
+
+// The override exists only in the test binary. Delivery goroutines may
+// still be observing the switch when a rollback test changes it.
+var askThreadTestOverride atomic.Pointer[bool]
+
+func init() {
+	installed := askThreadsEnabled
+	askThreadsEnabled = func() bool {
+		if v := askThreadTestOverride.Load(); v != nil {
+			return *v
+		}
+		return installed()
+	}
+}
+func setAskThreadsForTest(t *testing.T, on bool) {
+	t.Helper()
+	previous := askThreadTestOverride.Swap(&on)
+	t.Cleanup(func() { askThreadTestOverride.Store(previous) })
+}
 
 func TestAskThreadScopeAndAdmission(t *testing.T) {
 	e := agentMessageEndpoint{ID: "project", UserID: "maker", PublishedAgent: "project:chat:agent", PublishedAsker: "caller", ReplyInbox: "inbox-1", Session: "ask"}
@@ -25,7 +47,7 @@ func TestAskThreadScopeAndAdmission(t *testing.T) {
 
 func TestAskThreadLane(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
-	t.Setenv("AGENTWORKS_ASK_THREADS", "1")
+	setAskThreadsForTest(t, true)
 	source := agentMessageEndpoint{UserID: "caller", External: true}
 	dest := agentMessageEndpoint{Kind: triggerCallerCrew, UserID: "maker", Session: "main", ID: "project", ChatKey: "project:chat:tab"}
 	c := agentConversation{ID: "inbox-1", Endpoints: [2]agentMessageEndpoint{source, dest}}
@@ -41,7 +63,7 @@ func TestAskThreadLane(t *testing.T) {
 	d.ChatKey, d.Session = askThreadKey(d), "side"
 	d.AskMainSession = "main"
 	c.Endpoints[1] = d
-	t.Setenv("AGENTWORKS_ASK_THREADS", "0")
+	setAskThreadsForTest(t, false)
 	if askLaneDestination(c, m).Session != "main" || c.Endpoints[1].Session != "side" {
 		t.Fatal("rollback lost binding or failed to use Main")
 	}

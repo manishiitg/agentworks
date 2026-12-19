@@ -44,7 +44,7 @@ func TestAskSyncCheckpointRetry(t *testing.T) {
 	}
 }
 func TestAskDigestBinding(t *testing.T) {
-	t.Setenv("AGENTWORKS_ASK_THREADS", "1")
+	setAskThreadsForTest(t, true)
 	d := &askDigest{owner: "maker", key: "main", session: "session", data: "reference only"}
 	ctx := context.WithValue(context.Background(), askDigestKey{}, d)
 	if askDigestPrompt(ctx, "other", "main", "session") != "" || askDigestPrompt(ctx, "maker", "main", "changed") != "" || d.attached.Load() {
