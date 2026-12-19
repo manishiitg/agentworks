@@ -70,8 +70,10 @@ func crewTeamPanelFor(ctx context.Context, t crewTeam, viewer string, out *crewT
 	panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "context", Label: "Team context", Note: note},
 		apicontract.TeamPanelMenuItem{Key: "sync", Label: "Files", Note: "Instructions"})
 	owner := viewer == t.OwnerID
-	if t.On && (owner || steps > 0) {
-		panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "onboarding", Label: "Onboarding steps"})
+	// Everyone who may set up the project can open the full list, even with nothing left to do (owner, 19 Dec): the panel's
+	// own row goes away then.
+	if t.On && (owner || steps > 0 || !crewOnboardingProjectUser(t.ProjectID, viewer)) {
+		panel.Menu = append(panel.Menu, apicontract.TeamPanelMenuItem{Key: "onboarding", Label: "Recommended"})
 	}
 	panel.SetUpOnboarding = t.On && owner && steps == 0 && !crewTeamOnboardingHintDismissed(viewer, t.ProjectID)
 	// Where company Teams are on (#8127) the panel is titled with the project, not "Team · <name>". This server hosts the
@@ -183,8 +185,8 @@ func crewTeamMarkRunning(out *crewTeamTabReply, people []crewTeamAgentsPerson) (
 	return len(ids), ids
 }
 
-// The owner's "Not now" on "Set up onboarding for new teammates" hides it for good (#8102); it stays reachable from
-// ⚙ › Onboarding steps. Kept with the person's other Team notices.
+// The owner's "Not now" on the line that offers to set this up for new teammates hides it for good (#8102); it stays reachable from
+// ⚙ › Recommended. Kept with the person's other Team notices.
 func crewTeamOnboardingHintKey(project string) string { return "onboarding_hint:" + project }
 
 func crewTeamOnboardingHintDismissed(person, project string) bool {

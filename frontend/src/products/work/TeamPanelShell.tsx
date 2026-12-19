@@ -20,7 +20,7 @@ export type TeamPanelSectionControl = {
  * Team server older than the app. */
 export function teamPanelMenu(view: Pick<TeamTabView, 'team_panel' | 'panel_kind'>): MenuItem[] {
   const menu: TeamPanelMenuItem[] = view.team_panel?.menu ?? [{ key: 'context', label: 'Team context' }, { key: 'sync', label: 'Files', note: 'Instructions' },
-    { key: 'onboarding', label: 'Onboarding steps' }, { key: 'settings', label: 'Team settings' }]
+    { key: 'onboarding', label: 'Recommended' }, { key: 'settings', label: 'Team settings' }]
   return [{ key: 'people', label: 'People', note: 'Roles, invites' }, ...menu.filter(item => item.key !== 'context')]
 }
 
@@ -38,8 +38,9 @@ export function TeamPanelMenu({ menu, onPick, sectionControl }: {
   const hiddenSections = sectionControl
     ? sectionControl.sections.filter(section => sectionControl.hidden.has(section.key))
     : []
-  const hasOnboardingSection = Boolean(sectionControl?.sections.some(section => section.key === 'onboarding'))
-  const visibleMenu = hasOnboardingSection ? menu.filter(item => item.key !== 'onboarding') : menu
+  // The Recommended row goes away when nothing is left, so its list stays in this menu; when hidden it is already above.
+  const visibleMenu = hiddenSections.some(section => section.key === 'onboarding') ? menu.filter(item => item.key !== 'onboarding')
+    : menu.map(item => item.key === 'onboarding' ? { ...item, label: 'Recommended' } : item)
 
   return <DropdownMenu.Root>
     <DropdownMenu.Trigger aria-label="Team menu" title="Team menu" className="relative grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
@@ -121,7 +122,7 @@ export function TeamPanelHeader({ name, header, online, menu, back, pin, onPick,
   </div>
 }
 
-/** The slim lines above Catch me up: the owner's "Set up onboarding" while the Team has no steps (Not now hides it for
+/** The slim lines above Catch me up: the owner's "Recommend apps and skills" while the Team has no steps (Not now hides it for
  * good), and each person's "Finish setting up" while steps are left. The server decides both. */
 export function TeamPanelLines({ panel, target, onOnboarding }: { panel: Pick<TeamPanelView, 'onboarding' | 'set_up_onboarding'>; target: TeamTarget; onOnboarding: () => void }) {
   const [hiding, setHiding] = useState(false)
@@ -141,7 +142,7 @@ export function TeamPanelLines({ panel, target, onOnboarding }: { panel: Pick<Te
   const line = 'flex min-w-0 flex-1 items-center gap-1 truncate rounded-md px-1.5 py-1 text-left text-xs font-medium text-primary hover:bg-muted'
   return <>
     {panel.set_up_onboarding && <div className="flex min-w-0 items-center">
-      <button type="button" className={line} onClick={onOnboarding}><span className="truncate">Set up onboarding for new teammates</span><ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0" /></button>
+      <button type="button" className={line} onClick={onOnboarding}><span className="truncate">Recommend apps and skills to teammates</span><ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0" /></button>
       <button type="button" aria-label="Not now" title="Not now" disabled={hiding} onClick={() => void notNow()} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"><X aria-hidden="true" className="h-3 w-3" /></button>
     </div>}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}

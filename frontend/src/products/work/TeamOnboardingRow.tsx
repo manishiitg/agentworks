@@ -4,21 +4,19 @@ import { teamOnboardingApi, type TeamOnboardingStateResponse } from '../../api/t
 import { teamUpdateMatchesProject } from './teamApi'
 import type { TeamSetupList } from './TeamSetups'
 
-// Count assigned steps, not checklist subtasks or other people's progress.
-// The bundle also lists pending checklists, but drops them once complete.
-export function onboardingProgress(list?: TeamSetupList, bundle?: TeamOnboardingStateResponse) {
+// How many recommended things still need this person. Steps count once (the bundle repeats pending checklists), and
+// skipped, done, automatic and other people's items never count. Undefined: not known yet, or not theirs to set up.
+export function recommendedCount(list?: TeamSetupList, bundle?: TeamOnboardingStateResponse) {
   if (!list || (bundle?.enabled && !bundle.setup_allowed)) return
-  const assigned = (list.setups ?? []).filter(step => step.for_you)
+  const steps = (list.setups ?? []).filter(step => step.for_you && step.pending && !step.skipped)
   const items = bundle?.enabled ? (bundle.items ?? []).filter(item =>
-    item.for_me !== false && !item.auto_available && item.state !== 'available' && !item.id.startsWith('checklist:'),
+    item.for_me !== false && !item.auto_available && !['available', 'done', 'skipped'].includes(item.state) &&
+    !item.id.startsWith('checklist:'),
   ) : []
-  const total = assigned.length + items.length
-  if (!total) return
-  const done = assigned.filter(step => !step.pending && !step.skipped && step.total > 0 && step.done >= step.total).length +
-    items.filter(item => item.state === 'done').length
-  return { done, total }
+  return steps.length + items.length
 }
 
+/** One quiet row, only while something new needs the person (owner, 19 Dec). The full list stays in ⚙ › Recommended. */
 export function TeamOnboardingRow({ list, project, workspacePath, onOpen, onHide }: {
   list?: TeamSetupList
   project: string
@@ -41,24 +39,26 @@ export function TeamOnboardingRow({ list, project, workspacePath, onOpen, onHide
         const next = await teamOnboardingApi.state(workspacePath, project)
         if (seq === generation && (!next.enabled || next.project === project)) setBundle(next)
       } catch {
-        // Never claim completion with a partial count. Opening the sheet is still available.
+        // Never show a partial count. ⚙ › Recommended still opens the list.
       }
     }
     void read()
     window.addEventListener('agentworks:team-updated', read)
     return () => { generation++; window.removeEventListener('agentworks:team-updated', read) }
   }, [ready, project, workspacePath])
-  const progress = workspacePath && !bundle ? undefined : onboardingProgress(list, bundle)
+  const count = workspacePath && !bundle ? undefined : recommendedCount(list, bundle)
+  useEffect(() => {
+    if (count !== undefined) console.info('[RECOMMENDED]', { event: count ? 'row_shown' : 'row_hidden', project, count })
+  }, [count, project])
+  if (!count) return null
   return <div className="flex min-w-0 items-center gap-1 whitespace-nowrap rounded-lg border border-border px-2 py-1 text-xs">
     <button type="button" onClick={onOpen} className="flex min-h-6 min-w-0 flex-1 items-center gap-1.5 py-1 font-medium hover:text-primary">
       <Sparkles aria-hidden className="size-3.5 shrink-0 text-primary" />
-      Onboarding
-      {progress && <span className="font-normal tabular-nums text-muted-foreground">
-        <span aria-hidden>{progress.done}/{progress.total}</span>
-        <span className="sr-only">{progress.done} of {progress.total} steps complete</span>
-      </span>}
+      Recommended
+      <span className="font-normal tabular-nums text-muted-foreground"><span aria-hidden>· {count}</span>
+        <span className="sr-only">{count} to set up</span></span>
     </button>
-    <button type="button" aria-label="Hide Onboarding" onClick={onHide}
+    <button type="button" aria-label="Hide Recommended" onClick={onHide}
       className="rounded px-1 py-1 text-muted-foreground hover:text-foreground">Hide</button>
   </div>
 }
