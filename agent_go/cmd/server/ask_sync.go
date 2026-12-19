@@ -19,6 +19,8 @@ import (
 )
 
 type askSyncState struct {
+	NoteQuery  string         `json:"note_query,omitempty"`
+	PullID     string         `json:"pull_id,omitempty"`
 	Trigger    string         `json:"trigger"`
 	Schedule   string         `json:"schedule,omitempty"`
 	Cron       string         `json:"cron,omitempty"`
@@ -137,25 +139,28 @@ func selectAskBatch(items []askThreadItem, pull string) []askThreadItem {
 }
 
 func commitAskBatch(path string, st askSyncState, batch []askThreadItem, turn func() error) error {
-	if len(batch) == 1 && batch[0].Row.Status != "finished" {
-		return turn()
-	}
+	reference := len(batch) == 1 && batch[0].Row.Status != "finished"
 	next := make(map[string]int, len(st.Checkpoint)+len(batch))
 	for k, v := range st.Checkpoint {
 		next[k] = v
 	}
 	st.Checkpoint = next
 	for _, item := range batch {
-		st.Checkpoint[item.Row.ThreadID] = item.Revision
+		if !reference {
+			st.Checkpoint[item.Row.ThreadID] = item.Revision
+		}
 	}
 	// Validate and stage the exact next checkpoint before consuming a turn.
 	stage := path + ".pending"
 	if err := writeAskSync(stage, st); err != nil {
 		return err
 	}
-	defer os.Remove(stage)
+	// Keep the intent through a crash or failed rename. Recovery checks the durable completion, not the last response.
 	if err := turn(); err != nil {
 		return err
+	}
+	if reference {
+		return os.Remove(stage)
 	}
 	return os.Rename(stage, path)
 }
@@ -164,8 +169,8 @@ func commitAskBatch(path string, st askSyncState, batch []askThreadItem, turn fu
 // message, or a persisted queue argument.
 type askDigestKey struct{}
 type askDigest struct {
-	owner, key, session, data string
-	attached                  atomic.Bool
+	owner, key, session, data, queryID string
+	attached                           atomic.Bool
 }
 
 func askDigestPrompt(ctx context.Context, owner, key, session string) string {
@@ -209,6 +214,13 @@ func (api *StreamingAPI) runAskSync(ctx context.Context, actor string, agent org
 	if api.conversationTurnOccupied(main.SessionID) {
 		return fail("main_busy")
 	}
+	recovered, err := recoverAskBatch(path, &st, api.askNoteSaved(main.SessionID))
+	if err != nil {
+		return fail("recovery_unavailable")
+	}
+	if recovered && st.PullID == pull && pull != "" {
+		return 1, nil
+	}
 	items, err := askItems(ctx, agent, current, st.Checkpoint)
 	if err != nil {
 		return fail("mailbox_unavailable")
@@ -232,7 +244,8 @@ func (api *StreamingAPI) runAskSync(ctx context.Context, actor string, agent org
 	if err != nil || len(b) > 65536 {
 		return fail("batch_too_large")
 	}
-	d := &askDigest{owner: agent.MakerID, key: agent.ChatKey, session: main.SessionID, data: string(b)}
+	st.NoteQuery, st.PullID = "query_sync_"+uuid.NewString(), pull
+	d := &askDigest{queryID: st.NoteQuery, owner: agent.MakerID, key: agent.ChatKey, session: main.SessionID, data: string(b)}
 	ctx = internalBotRequestContext(context.WithValue(ctx, UserContextKey, (*UserClaims)(nil)), agent.MakerID)
 	ctx = context.WithValue(ctx, teammateBtwTurnKey{}, teammateBtwTurnInfo{AskerID: actor})
 	ctx = context.WithValue(ctx, askDigestKey{}, d)
@@ -254,7 +267,7 @@ func (api *StreamingAPI) runAskSync(ctx context.Context, actor string, agent org
 		req["is_auto_notification"] = true
 		req["crew_ask_read_only"] = true
 		result, e := api.startSessionInternalWithResult(ctx, req, current.SessionID, agent.MakerID, nil)
-		if e != nil || !d.attached.Load() || result.QueryID == "" || strings.TrimSpace(result.FinalResponse) == "" {
+		if e != nil || !d.attached.Load() || result.QueryID != d.queryID || strings.TrimSpace(result.FinalResponse) == "" {
 			return errors.New("main_turn_incomplete")
 		}
 		return nil

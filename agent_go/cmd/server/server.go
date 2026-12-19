@@ -1877,6 +1877,11 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	if ask := crewAskInputFromContext(r.Context()); ask != nil {
 		queryID = ask.Query
 	}
+	// The event observer persists this private attempt ID on the completion
+	// itself. Never take it from request JSON or infer it from response text.
+	if d, _ := r.Context().Value(askDigestKey{}).(*askDigest); d != nil && d.queryID != "" {
+		queryID = d.queryID
+	}
 
 	// One trace for the whole conversation; the in-app event stream is the only tracer.
 	var tracer observability.Tracer = observability.NoopTracer{}
