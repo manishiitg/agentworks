@@ -243,7 +243,7 @@ export function DirectAskHeader({
         />
         <span
           className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-background ${
-            live.working ? 'bg-emerald-500' : live.online === false ? 'bg-muted-foreground/50' : 'bg-emerald-500'
+            live.working ? 'bg-success' : live.online === false ? 'bg-muted-foreground/50' : 'bg-success'
           }`}
         />
       </span>
@@ -252,7 +252,7 @@ export function DirectAskHeader({
           <span className="shrink-0 font-semibold text-foreground">{live.name}</span>
           <span className="min-w-0 truncate text-xs text-muted-foreground">
             {live.ownerName ? `${live.ownerName} · ` : ''}
-            <span className={live.working ? 'text-emerald-600 dark:text-emerald-400' : undefined}>{stateLabel}</span>
+            <span className={live.working ? 'text-success' : undefined}>{stateLabel}</span>
           </span>
           <ModeChip mode="ask" unifiedShare />
         </span>
@@ -467,7 +467,7 @@ export function DirectAskChat({
           />
           <span
             className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-background ${
-              live.online === false ? 'bg-muted-foreground/50' : 'bg-emerald-500'
+              live.online === false ? 'bg-muted-foreground/50' : 'bg-success'
             }`}
           />
         </span>
@@ -478,7 +478,7 @@ export function DirectAskChat({
             {agent.source === 'org' && agent.projectName && (
               <span className="text-muted-foreground">· {agent.projectName}</span>
             )}
-            <span className={live.working ? 'font-medium text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}>
+            <span className={live.working ? 'font-medium text-success' : 'text-muted-foreground'}>
               · {stateLabel}
             </span>
           </div>
@@ -495,9 +495,9 @@ export function DirectAskChat({
         <div
           role="status"
           data-testid="direct-ask-offline"
-          className="mx-4 mt-2 flex items-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground"
+          className="mx-4 mt-2 flex items-center gap-2 rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-foreground"
         >
-          <WifiOff aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+          <WifiOff aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-warning" />
           <span>
             {ownerLabel ? `${ownerLabel}'s Mac` : 'This agent'} is offline — send a question and choose{' '}
             <strong className="font-medium">Send when back online</strong>.

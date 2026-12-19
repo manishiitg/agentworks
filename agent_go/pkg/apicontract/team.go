@@ -1323,6 +1323,100 @@ type TeamAgentRuleResponse struct {
 	DraftCard        bool                  `json:"draft_card,omitempty"`
 }
 
+// OrgAgentAudienceKind is who an organization agent is shared with (#8828, #8903).
+type OrgAgentAudienceKind string
+
+const (
+	OrgAgentAudienceOrganization OrgAgentAudienceKind = "organization"
+	OrgAgentAudienceScoped       OrgAgentAudienceKind = "scoped"
+)
+
+// AllOrgAgentAudienceKinds returns every valid OrgAgentAudienceKind in deterministic order.
+func AllOrgAgentAudienceKinds() []OrgAgentAudienceKind {
+	return []OrgAgentAudienceKind{OrgAgentAudienceOrganization, OrgAgentAudienceScoped}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (OrgAgentAudienceKind) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllOrgAgentAudienceKinds()))
+	for _, v := range AllOrgAgentAudienceKinds() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "OrgAgentAudienceKind",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
+// OrgBotFunctionSummary describes one callable function offered by an organization agent.
+type OrgBotFunctionSummary struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	InputKeys   []string `json:"input_keys,omitempty"`
+}
+
+// OrgSharedBot is one row returned by GET /api/org-agents (#8828, #8903, #9057).
+type OrgSharedBot struct {
+	ID            string                  `json:"id"`
+	ProjectID     string                  `json:"project_id"`
+	ProjectName   string                  `json:"project_name"`
+	ChatKey       string                  `json:"chat_key"`
+	Tab           string                  `json:"tab"`
+	Address       string                  `json:"address"`
+	Name          string                  `json:"name"`
+	MakerID       string                  `json:"maker_id"`
+	MakerName     string                  `json:"maker_name"`
+	Mine          bool                    `json:"mine"`
+	CanManage     bool                    `json:"can_manage"`
+	Online        bool                    `json:"online"`
+	Audience      OrgAgentAudienceKind    `json:"audience,omitempty"`
+	OrgAskTeams   []TeamOrgAudienceTeam   `json:"org_ask_teams,omitempty"`
+	OrgAskPeople  []TeamAudiencePerson    `json:"org_ask_people,omitempty"`
+	Purpose       string                  `json:"purpose"`
+	Examples      []string                `json:"examples"`
+	QuestionsOnly bool                    `json:"questions_only"`
+	WhenOthersAsk string                  `json:"when_others_ask,omitempty"`
+	Functions     []OrgBotFunctionSummary `json:"functions"`
+	ConnectionID  string                  `json:"connection_id,omitempty"`
+	ServerName    string                  `json:"server_name,omitempty"`
+	CanMaintain   bool                    `json:"can_maintain,omitempty"`
+	Pinned        bool                    `json:"pinned,omitempty"`
+}
+
+// OrgSharedBotsResponse is the response of GET /api/org-agents.
+type OrgSharedBotsResponse struct {
+	Bots           []OrgSharedBot `json:"bots"`
+	CanShareOnline bool           `json:"can_share_online"`
+	UnifiedShare   bool           `json:"unified_share,omitempty"`
+	OnlineAgentsV1 bool           `json:"online_agents_v1,omitempty"`
+	ConnectionID   string         `json:"connection_id,omitempty"`
+	ServerName     string         `json:"server_name,omitempty"`
+}
+
+// OrgAgentTargetTeam is one organization Team option returned by GET /api/org-agents/targets.
+type OrgAgentTargetTeam struct {
+	TeamID       string `json:"team_id"`
+	Name         string `json:"name"`
+	MembersCount int    `json:"members_count"`
+}
+
+// OrgAgentTargetPerson is one active organization person returned by GET /api/org-agents/targets.
+type OrgAgentTargetPerson struct {
+	UserAvatarFields
+	UserID   string `json:"user_id"`
+	Name     string `json:"name"`
+	Username string `json:"username,omitempty"`
+}
+
+// OrgAgentTargetsResponse is the response of GET /api/org-agents/targets.
+type OrgAgentTargetsResponse struct {
+	Teams        []OrgAgentTargetTeam   `json:"teams"`
+	People       []OrgAgentTargetPerson `json:"people"`
+	ConnectionID string                 `json:"connection_id,omitempty"`
+	ServerName   string                 `json:"server_name,omitempty"`
+}
+
 // TeamSchema is the root container reflected by cmd/schema-gen into
 // agent_go/schemas/team.schema.json -> frontend/src/generated/team.ts.
 type TeamSchema struct {
@@ -1393,6 +1487,13 @@ type TeamSchema struct {
 	ChatPresencePayload      ChatPresencePayload      `json:"chat_presence_payload"`
 	PairQueuedMessage        PairQueuedMessage        `json:"pair_queued_message"`
 	PairAttachment           PairAttachment           `json:"pair_attachment"`
+	OrgAgentAudienceKind     OrgAgentAudienceKind     `json:"org_agent_audience_kind"`
+	OrgBotFunctionSummary    OrgBotFunctionSummary    `json:"org_bot_function_summary"`
+	OrgSharedBot             OrgSharedBot             `json:"org_shared_bot"`
+	OrgSharedBotsResponse    OrgSharedBotsResponse    `json:"org_shared_bots_response"`
+	OrgAgentTargetTeam       OrgAgentTargetTeam       `json:"org_agent_target_team"`
+	OrgAgentTargetPerson     OrgAgentTargetPerson     `json:"org_agent_target_person"`
+	OrgAgentTargetsResponse  OrgAgentTargetsResponse  `json:"org_agent_targets_response"`
 }
 
 // TeamTracker is one place the Team tracks work (owner, 12 Dec): set in its Ship it file, or found from the issue links

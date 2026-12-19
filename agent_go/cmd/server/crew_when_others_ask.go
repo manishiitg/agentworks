@@ -278,6 +278,52 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 	return nil
 }
 
+// crewTeamRuleErrorReason maps agent-rule and share-access errors to stable machine reason codes
+// for structured refusal logs (never raw err.Error() free text, #9088).
+func crewTeamRuleErrorReason(err error) string {
+	var spaceRule errOnlineSpaceRule
+	switch {
+	case errors.As(err, &spaceRule):
+		return "online_space_rule"
+	case errors.Is(err, errOrgShareOnlineOnly):
+		return "online_only_org_share"
+	case errors.Is(err, errOrgAskFeatureOff):
+		return "feature_off"
+	case errors.Is(err, errOrgAskInvalidAudience):
+		return "invalid_org_ask_audience"
+	case errors.Is(err, errOrgAskOnly):
+		return "org_ask_only"
+	case errors.Is(err, errShareAmbiguousChange):
+		return "ambiguous_share_change"
+	case errors.Is(err, errShareTeamAccessApplies):
+		return "team_access_applies"
+	case errors.Is(err, errCrewTeamNotActive):
+		return "team_not_active"
+	case errors.Is(err, errCrewTeamAgentNotYours):
+		return "agent_not_yours"
+	case errors.Is(err, errPairAccess):
+		return "invalid_pair_access"
+	case errors.Is(err, errCrewPairTimerDisabled):
+		return "pair_timer_disabled"
+	case errors.Is(err, errCrewPairTimerInvalid):
+		return "invalid_pair_timer"
+	case errors.Is(err, errCrewPairSessionExpired):
+		return "pair_expired"
+	case errors.Is(err, errCrewShareUnknown):
+		return "invalid_pair"
+	case errors.Is(err, errCrewTeamAudiencePerson):
+		return "invalid_people"
+	case errors.Is(err, errCrewPairTerminal):
+		return "terminal_agent"
+	case errors.Is(err, errWhenAsksPerson):
+		return "invalid_people"
+	case errors.Is(err, errWhenOthersAskTooLong):
+		return "rule_too_long"
+	default:
+		return "agent_update_failed"
+	}
+}
+
 // handleCrewTeamAgentRule is POST /crew-teams/{project}/agent-rule (crewTeamAgentRuleChange).
 func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, person string) {
 	var in crewTeamAgentRuleChange
@@ -294,7 +340,7 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 	targetProject, person, key := crewTeamProjectRecordTarget(r.Context(), project, person, in.Key)
 	in.Key = key
 	refuse := func(err error) {
-		log.Printf("[CREW_TEAM] project=%s event=agent_rule_refused agent=%q caller=%s resolved_person=%s owner=%s from_chat=%t reason=%q", targetProject, in.Key, logUsernameForUserID(caller), logUsernameForUserID(person), logUsernameForUserID(owner), in.FromChat, err.Error())
+		log.Printf("[CREW_TEAM] project=%s event=agent_rule_refused agent=%q caller=%s resolved_person=%s owner=%s from_chat=%t reason=%s", targetProject, in.Key, logUsernameForUserID(caller), logUsernameForUserID(person), logUsernameForUserID(owner), in.FromChat, crewTeamRuleErrorReason(err))
 		var spaceRule errOnlineSpaceRule
 		switch {
 		case errors.As(err, &spaceRule):

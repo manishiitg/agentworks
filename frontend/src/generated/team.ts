@@ -16,6 +16,7 @@ export type SidebarProjectLocation = "mac" | "server";
 export type TeamTabPlaceTone = "ok" | "wait" | "server";
 export type TeamSetupReach = "" | "team";
 export type TeamOverviewPeriod = "day" | "week";
+export type OrgAgentAudienceKind = "organization" | "scoped";
 export type TeamSyncDirection = "upload" | "download";
 export type SidebarProjectWhere = "mac" | "web";
 
@@ -55,7 +56,14 @@ export interface TeamSchema {
   monitor_response: TeamMonitorResponse;
   monitor_work: TeamMonitorWork;
   online_project: TeamOnlineProject;
+  org_agent_audience_kind: OrgAgentAudienceKind;
+  org_agent_target_person: OrgAgentTargetPerson;
+  org_agent_target_team: OrgAgentTargetTeam;
+  org_agent_targets_response: OrgAgentTargetsResponse;
   org_audience_team: TeamOrgAudienceTeam;
+  org_bot_function_summary: OrgBotFunctionSummary;
+  org_shared_bot: OrgSharedBot;
+  org_shared_bots_response: OrgSharedBotsResponse;
   overlap: TeamOverlap;
   overview: TeamOverview;
   overview_agent_tokens: TeamOverviewAgentTokens;
@@ -776,6 +784,64 @@ export interface TeamOnlineProject {
   name: string;
   project_id: string;
   space?: string;
+}
+export interface OrgAgentTargetPerson {
+  avatar_color?: string;
+  avatar_icon?: string;
+  avatar_url?: string;
+  name: string;
+  user_id: string;
+  username?: string;
+}
+export interface OrgAgentTargetTeam {
+  members_count: number;
+  name: string;
+  team_id: string;
+}
+export interface OrgAgentTargetsResponse {
+  connection_id?: string;
+  people: OrgAgentTargetPerson[];
+  server_name?: string;
+  teams: OrgAgentTargetTeam[];
+}
+export interface OrgBotFunctionSummary {
+  description?: string;
+  input_keys?: string[];
+  name: string;
+}
+export interface OrgSharedBot {
+  address: string;
+  audience?: OrgAgentAudienceKind;
+  can_maintain?: boolean;
+  can_manage: boolean;
+  chat_key: string;
+  connection_id?: string;
+  examples: string[];
+  functions: OrgBotFunctionSummary[];
+  id: string;
+  maker_id: string;
+  maker_name: string;
+  mine: boolean;
+  name: string;
+  online: boolean;
+  org_ask_people?: TeamAudiencePerson[];
+  org_ask_teams?: TeamOrgAudienceTeam[];
+  pinned?: boolean;
+  project_id: string;
+  project_name: string;
+  purpose: string;
+  questions_only: boolean;
+  server_name?: string;
+  tab: string;
+  when_others_ask?: string;
+}
+export interface OrgSharedBotsResponse {
+  bots: OrgSharedBot[];
+  can_share_online: boolean;
+  connection_id?: string;
+  online_agents_v1?: boolean;
+  server_name?: string;
+  unified_share?: boolean;
 }
 export interface PairAttachment {
   file_base64: string;

@@ -535,7 +535,8 @@ func planCrewTeamAccessChanges(ctx context.Context, project, person, key string,
 		}
 	}
 
-	// Pass 3: External Organization Ask-only targets.
+	// Pass 3: External Organization Ask-only targets (read teams/users at most once per request, #9088).
+	var orgLookup orgAudienceLookup
 	for _, c := range changes {
 		switch c.Target {
 		case apicontract.TeamShareTargetOrg:
@@ -543,7 +544,7 @@ func planCrewTeamAccessChanges(ctx context.Context, project, person, key string,
 		case apicontract.TeamShareTargetOrgTeam:
 			id := strings.TrimSpace(c.ID)
 			if c.Level == apicontract.TeamShareAccessAsk {
-				if _, err := sanitizeOrgAskTeams([]string{id}); err != nil {
+				if _, err := orgLookup.sanitizeTeams([]string{id}); err != nil {
 					return validatedAccessChangesPlan{}, err
 				}
 				orgTeams[id] = true
@@ -553,7 +554,7 @@ func planCrewTeamAccessChanges(ctx context.Context, project, person, key string,
 		case apicontract.TeamShareTargetOrgPerson:
 			id := strings.TrimSpace(c.ID)
 			if c.Level == apicontract.TeamShareAccessAsk {
-				if _, err := sanitizeOrgAskPeople([]string{id}, targetOwner); err != nil {
+				if _, err := orgLookup.sanitizePeople([]string{id}, targetOwner); err != nil {
 					return validatedAccessChangesPlan{}, err
 				}
 				orgPeople[id] = true
@@ -657,7 +658,7 @@ func applyCrewTeamAccessChanges(ctx context.Context, project, person, key string
 		return nil
 	}
 	if err := validateAccessChangesShape(changes); err != nil {
-		logTeamShareDecision("refused", project, key, person, "", "", "", err.Error())
+		logTeamShareDecision("refused", project, key, person, "", "", "", crewTeamRuleErrorReason(err))
 		return err
 	}
 	project, person, key = crewTeamProjectRecordTarget(ctx, project, person, key)
@@ -683,7 +684,7 @@ func applyCrewTeamAccessChanges(ctx context.Context, project, person, key string
 
 	plan, err := planCrewTeamAccessChanges(ctx, project, person, key, changes)
 	if err != nil {
-		logTeamShareDecision("refused", project, key, person, "", "", "", err.Error())
+		logTeamShareDecision("refused", project, key, person, "", "", "", crewTeamRuleErrorReason(err))
 		return err
 	}
 	if err = updateCrewTeamRegisteredAgent(plan.project, plan.targetOwner, plan.stored, func(a *crewTeamRegisteredAgent) {

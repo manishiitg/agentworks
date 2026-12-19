@@ -425,6 +425,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 	// 1. Viewer's own agents (never auto-register unconfigured agents on read so existing co-owner visibility stays intact).
 	ownAgents := memberTeamAgentsWithDefault(ctx, t, viewer, viewer, defaultKey)
 	viewerName := crewPersonShortName(viewer)
+	var orgLookup orgAudienceLookup
 	for _, a := range ownAgents {
 		reg, registered := t.registeredAgent(viewer, a.ChatKey)
 		id := a.ChatKey
@@ -462,8 +463,8 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		hasAskPeople := false
 		if registered {
 			row.OrgShared = reg.OrgShared
-			row.OrgAskTeams = orgAskTeamsView(reg.OrgAskTeams)
-			row.OrgAskPeople = orgAskPeopleView(reg.OrgAskPeople)
+			row.OrgAskTeams = orgLookup.teamsView(reg.OrgAskTeams)
+			row.OrgAskPeople = orgLookup.peopleView(reg.OrgAskPeople)
 			if space == onlineSpaceTeam {
 				row.Audience, row.Shared = apicontract.TeamAudience(reg.audience()), reg.Shared
 				row.AskPeople = crewAskPeopleView(t, reg.OwnerID, reg.AskPeople)

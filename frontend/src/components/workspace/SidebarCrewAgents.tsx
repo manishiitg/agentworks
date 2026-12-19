@@ -74,9 +74,16 @@ function SidebarHiddenAgents({ count, action, expanded, hasActive = false, onTog
   </>
 }
 
+const EMPTY_CREW_AGENTS: CrewAgentRow[] = []
+const EMPTY_CREW_CLOSED: CrewClosedAgent[] = []
+
 /** One agent list for every project in the left menu (open or not): groups, fork trees, marks and disclosures stay identical when switching projects (#5744). */
 export function SidebarCrewAgents({ projectId, selected, popup = false, reordering = false, onSelect, onClosedOpened, loaded, preferences = sidebarPreferenceScope(loaded?.connectionId), beforeArchive, sharedKeys, sharedRows }: { sharedKeys?: ReadonlySet<string>; sharedRows?: ReactNode; beforeArchive?: ReactNode; projectId: string; selected?: boolean; popup?: boolean; reordering?: boolean; onSelect?: (tabId: string) => void; onClosedOpened?: () => void; preferences?: SidebarPreferenceScope; loaded?: SidebarLoadedAgents }) {
-  const crew = useCrewAgentsStore(state => state)
+  const crew = useCrewAgentsStore(useShallow(state => (
+    loaded
+      ? { projectId: null as string | null, agents: EMPTY_CREW_AGENTS, closed: EMPTY_CREW_CLOSED }
+      : { projectId: state.projectId, agents: state.agents, closed: state.closed }
+  )))
   const markUnread = useChatStore(state => state.markTabUnread)
   const editable = !loaded
   const isSelectedProject = selected ?? editable
@@ -1256,7 +1263,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
           <span className="flex-1" />
           <span className="shrink-0 rounded-full border border-border/80 bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">{accessLabel}</span>
           {timer && <span data-testid="sidebar-pair-timer" className="shrink-0 rounded-full border border-border/80 bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums text-muted-foreground">⏱ {timer}</span>}
-          {online && <span aria-label="Online" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />}
+          {online && <span aria-label="Online" className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" />}
         </button>
         <button
           type="button"
