@@ -17,8 +17,33 @@ import (
 type runOnlineOneClickKey struct{}
 
 func runOnlineOneClick(ctx context.Context) bool {
-	on, _ := ctx.Value(runOnlineOneClickKey{}).(bool)
+	_, on := ctx.Value(runOnlineOneClickKey{}).(continuePlace)
 	return on
+}
+
+const chooseServerProblem = "Choose the server for your private chat."
+
+// privatePlace is the person's private online space. A project with no Team link can reach several companies'
+// servers: the one that already holds this project's space is used, and list order never decides which company gets
+// a private chat. choose=true: the person says which server, once.
+func privatePlace(rows []continuePlace) (place continuePlace, choose bool) {
+	var all, used []continuePlace
+	for _, row := range rows {
+		if row.Space != onlineSpaceMine {
+			continue
+		}
+		all = append(all, row)
+		if row.Problem == "" && row.Project != "" {
+			used = append(used, row)
+		}
+	}
+	switch {
+	case len(all) == 1:
+		return all[0], false
+	case len(used) == 1:
+		return used[0], false
+	}
+	return continuePlace{}, len(all) > 1
 }
 
 // continueTeamAgent is the part of a Team tab row that says whether a chat is shared with the Team.
@@ -63,19 +88,31 @@ func oneClickPlace(rows []continuePlace, teamChat bool) (continuePlace, string, 
 	if teamChat {
 		reason = "no_team"
 	}
-	problem := ""
-	for _, row := range rows {
-		if row.Space == onlineSpaceMine && row.Problem == "" {
-			return row, reason, ""
-		}
-		if problem == "" {
-			problem = row.Problem
-		}
+	row, choose := privatePlace(rows)
+	if choose {
+		return continuePlace{}, "", chooseServerProblem
+	}
+	if row.Space == onlineSpaceMine && row.Problem == "" {
+		return row, reason, ""
+	}
+	problem := row.Problem
+	for _, other := range rows {
+		problem = firstNonEmptyTrimmed(problem, other.Problem)
 	}
 	return continuePlace{}, "", firstNonEmptyTrimmed(problem, "No online project is available for this chat. Check this project's server connection.")
 }
 
-// handleRunOnlineOneClick is POST /api/crew-teams/{project}/continue-online/run {key}: the person's own Mac chat moves
+// chosenPlace is the server the person picked when several could take this chat, checked against the current rows.
+func chosenPlace(rows []continuePlace, chosen continuePlace) (continuePlace, string, string) {
+	for _, row := range rows {
+		if row.Space == onlineSpaceMine && row.matches(chosen) {
+			return row, "person_choice", ""
+		}
+	}
+	return continuePlace{}, "", "That destination is no longer available. Choose again."
+}
+
+// handleRunOnlineOneClick is POST /api/crew-teams/{project}/continue-online/run {key, place?}: the person's own Mac chat moves
 // online now. The plan card above the message box shows the move.
 func (api *StreamingAPI) handleRunOnlineOneClick(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
@@ -91,7 +128,8 @@ func (api *StreamingAPI) handleRunOnlineOneClick(w http.ResponseWriter, r *http.
 		return
 	}
 	var in struct {
-		Key string `json:"key"`
+		Key   string        `json:"key"`
+		Place continuePlace `json:"place"` // only when the person had to choose between several servers
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil || strings.TrimSpace(in.Key) == "" {
 		externalError(w, 400, "invalid_arguments", "Open the chat you want to run online and try again.")
@@ -103,7 +141,7 @@ func (api *StreamingAPI) handleRunOnlineOneClick(w http.ResponseWriter, r *http.
 		externalError(w, 409, "no_source", "Send a message in this chat first.")
 		return
 	}
-	ctx := context.WithValue(r.Context(), runOnlineOneClickKey{}, true)
+	ctx := context.WithValue(r.Context(), runOnlineOneClickKey{}, in.Place)
 	const note = "Continued from the Mac with one click. The whole conversation is above: carry on from the last message."
 	if _, err := api.continueOnlinePropose(ctx, claims.UserID, record.SessionID, project, record.ConversationKey, "", note, nil, nil, nil, nil, false); err != nil {
 		logOnlineAgent("placed", "project", project, "agent", record.ConversationKey, "outcome", "refused", "reason", "plan_problem")

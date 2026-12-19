@@ -360,6 +360,9 @@ func (api *StreamingAPI) continueOnlineDestination(ctx context.Context, userID s
 	rows := api.onlinePlaces(ctx, plan)
 	if pick == nil && runOnlineOneClick(ctx) {
 		row, reason, problem := oneClickPlace(rows, plan.chatTeam)
+		if chosen, _ := ctx.Value(runOnlineOneClickKey{}).(continuePlace); chosen.Connection != "" {
+			row, reason, problem = chosenPlace(rows, chosen)
+		}
 		if problem != "" {
 			plan.Problem = problem
 			return
