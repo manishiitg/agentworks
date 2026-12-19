@@ -276,3 +276,18 @@ it('keeps chat/code typography free of !important and wires --aw-* variable slot
   expect(markdown).toContain('--aw-code-block-border')
   expect(markdown).toContain('--aw-blockquote-border')
 })
+
+// #9144: legacy palette remaps, semantic utilities, and prose tables must not use !important so custom themes override cleanly.
+it('keeps legacy palette remaps, semantic utilities, and prose tables free of !important', () => {
+  const indexCss = readFileSync('src/index.css', 'utf8')
+  const stripped = indexCss.replace(/\/\*[\s\S]*?\*\//g, '')
+
+  expect(stripped).not.toContain("vscode-light.css")
+  expect(stripped).not.toContain('.dark-plus')
+  expect(stripped).not.toContain('.llm-discovery-candidate')
+  // Semantic Tailwind utilities (.text-primary, .bg-primary, .text-foreground, etc.) must not be overridden with !important.
+  expect(stripped).not.toMatch(/\.(?:bg|text|border)-(?:primary|success|warning|info|destructive|foreground|muted-foreground)\s*\{[^}]*!important/)
+  // No .dark palette or prose table rules may carry !important.
+  expect(stripped).not.toMatch(/\.dark\b[^{]*\{[^}]*!important/)
+  expect(stripped).not.toMatch(/\.markdown-content\.prose\s+table[^{]*\{[^}]*!important/)
+})

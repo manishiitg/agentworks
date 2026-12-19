@@ -1359,27 +1359,27 @@ const MARKDOWN_STATIC_COMPONENTS = {
   hr: () => <hr className="my-6 border-gray-300 dark:border-gray-600" />,
   table: ({ children }: { children?: React.ReactNode }) => <MarkdownTable>{children}</MarkdownTable>,
   thead: ({ children }: { children?: React.ReactNode }) => (
-    <thead className="bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+    <thead className="bg-muted/60 border-b border-border">
       {children}
     </thead>
   ),
   tbody: ({ children }: { children?: React.ReactNode }) => (
-    <tbody className="bg-white dark:bg-gray-900 divide-y divide-gray-200 dark:divide-gray-700">
+    <tbody className="bg-card divide-y divide-border">
       {children}
     </tbody>
   ),
   tr: ({ children }: { children?: React.ReactNode }) => (
-    <tr className="transition-colors [tbody_&:hover]:bg-gray-50 dark:[tbody_&:hover]:bg-gray-800 [tbody_&:focus]:bg-gray-50 dark:[tbody_&:focus]:bg-gray-800 [tbody_&:active]:bg-gray-100 dark:[tbody_&:active]:bg-gray-700">
+    <tr className="transition-colors [tbody_&:hover]:bg-muted/50 [tbody_&:focus]:bg-muted/50 [tbody_&:active]:bg-muted/75">
       {children}
     </tr>
   ),
   th: ({ children }: { children?: React.ReactNode }) => (
-    <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wider break-words overflow-wrap-anywhere">
+    <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider break-words overflow-wrap-anywhere">
       {children}
     </th>
   ),
   td: ({ children }: { children?: React.ReactNode }) => (
-    <td className="px-4 py-3 text-sm text-gray-900 dark:text-gray-100 break-words overflow-wrap-anywhere [tr:hover_&]:text-gray-900 [tr:hover_&]:dark:text-gray-100 [tr:focus_&]:text-gray-900 [tr:focus_&]:dark:text-gray-100 [tr:active_&]:text-gray-900 [tr:active_&]:dark:text-gray-100">
+    <td className="px-4 py-3 text-sm text-foreground break-words overflow-wrap-anywhere">
       {children}
     </td>
   ),
