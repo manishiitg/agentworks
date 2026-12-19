@@ -106,6 +106,25 @@ describe('OrganizationAgentsPanel & orgAgentsApi (#9088)', () => {
     }
   })
 
+  it('never calls an unshared agent shared, and offers Turn off only when there is sharing to turn off', async () => {
+    const own = { mine: true, can_manage: true, can_maintain: true, audience: 'scoped' as const }
+    vi.spyOn(orgAgentsApi, 'list').mockResolvedValue({
+      bots: [sampleBot({ ...own, id: 'private' }), sampleBot({ ...own, id: 'shared', address: 'agent:ops/shared', org_ask_teams: [{ team_id: 't', name: 'Design', members_count: 2 }] })],
+      can_share_online: true, unified_share: true, online_agents_v1: true,
+    } as OrgSharedBotsResponse)
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    try {
+      await act(async () => { root.render(<OrganizationAgentsPanel />) })
+      expect(host.textContent).toContain('Not shared with the organization')
+      expect(host.textContent).not.toContain('Shared with your Team or you')
+      expect(host.textContent).toContain('Design')
+      expect([...host.querySelectorAll('button')].filter(b => b.textContent === 'Turn off')).toHaveLength(1)
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
   it('hydrates from initialData without extra fetches, supports legacy local Pin, and coalesces concurrent orgAgentsApi.list calls', async () => {
     const resp: OrgSharedBotsResponse = {
       bots: [sampleBot()],

@@ -62,7 +62,13 @@ function draftAskInActiveChat(bot: OrgSharedBot, question?: string): boolean {
   return true
 }
 
+/** Whether this agent is shared through the Organization. Only its manager gets the list of who it is shared with. */
+function sharedHere(bot: OrgSharedBot): boolean {
+  return bot.audience !== 'scoped' || !bot.can_manage || !!bot.org_ask_teams?.length || !!bot.org_ask_people?.length
+}
+
 function audienceBadgeLabel(bot: OrgSharedBot): string {
+  if (!sharedHere(bot)) return 'Not shared with the organization'
   if (bot.audience !== 'scoped') return 'Everyone in Organization'
   const names = [
     ...(bot.org_ask_teams || []).map(t => t.name),
@@ -537,7 +543,7 @@ export function OrganizationAgentsPanel({
                         )
                       })()}
                     </div>
-                    {bot.can_manage ? (
+                    {bot.can_manage ? sharedHere(bot) && (
                       <button
                         type="button"
                         disabled={busyId === bot.id}

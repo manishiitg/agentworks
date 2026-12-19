@@ -42,6 +42,17 @@ describe('SidebarOnlineAgents', () => {
     act(() => root.unmount())
   })
 
+  it('shows the first five and opens the rest on request', async () => {
+    state.resp = { bots: Array.from({ length: 7 }, (_, i) => bot(`a${i}`, { can_maintain: true })), can_share_online: true, online_agents_v1: true }
+    const { host, root } = await render()
+    const rows = () => host.querySelectorAll('[data-testid="sidebar-online-agent"]').length
+    expect(rows()).toBe(5)
+    const more = [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all 7')!
+    act(() => more.click())
+    expect(rows()).toBe(7)
+    act(() => root.unmount())
+  })
+
   it('says how to add one when empty, and keeps the old section with the flag off', async () => {
     state.resp = { bots: [], can_share_online: true, online_agents_v1: true }
     let r = await render()

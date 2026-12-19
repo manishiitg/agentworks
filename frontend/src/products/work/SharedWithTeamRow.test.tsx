@@ -17,6 +17,8 @@ describe('SharedWithTeamRow', () => {
     expect(onAsk).toHaveBeenCalledWith(agent)
     await act(async () => root.render(<SharedWithTeamRow teamName="Engineering" agents={[]} onAsk={onAsk} />))
     expect(host.textContent).toContain('None. Share an agent with Engineering to show it here.')
+    await act(async () => root.render(<SharedWithTeamRow teamName="" agents={[]} onAsk={onAsk} />))
+    expect(host.textContent).toContain('Share an agent with this Team to show it here.')
     act(() => root.unmount())
   })
 })
