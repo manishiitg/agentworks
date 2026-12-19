@@ -39,7 +39,7 @@ async function render(node = <OnlineAgentsSection />) {
 afterEach(() => { document.body.innerHTML = ''; localStorage.clear() })
 
 describe('OnlineAgentsSection', () => {
-  it('shows maintained then pinned, never the person's own; no space rows', async () => {
+  it('shows maintained then pinned, never your own; no space rows', async () => {
     state.resp = { bots: [bot('pinned', { pinned: true }), bot('other', {}), bot('looked-after', { can_maintain: true }), bot('own', { can_maintain: true, mine: true, pinned: true })], can_share_online: true, online_agents_v1: true }
     const { host, root } = await render()
     const rows = [...host.querySelectorAll('[data-testid="team-agent-row"]')].map(el => el.textContent || '')
