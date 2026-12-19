@@ -106,13 +106,6 @@ describe('useNotifyFocus mobile visibility and client kind', () => {
       expect(JSON.parse(firstInit.body as string).session).toBe('')
       expect((firstInit.headers as Record<string, string>)['X-AgentWorks-Client']).toBe('mobile')
 
-      // Switch to Chats home tab: still hidden, still no notification clearing for sess-bg.
-      await act(async () => {
-        useMobileChatVisibilityStore.getState().setMobileCompanionTab('chats')
-      })
-      expect(getNotificationsMock).not.toHaveBeenCalled()
-      expect(closeMock).not.toHaveBeenCalled()
-
       // Open Chat view: now sess-bg is actually visible -> clears its notifications and reports focus.
       await act(async () => {
         useMobileChatVisibilityStore.getState().setMobileCompanionTab('chat')
@@ -126,9 +119,9 @@ describe('useNotifyFocus mobile visibility and client kind', () => {
       expect(JSON.parse(secondInit.body as string).session).toBe('sess-bg')
       expect((secondInit.headers as Record<string, string>)['X-AgentWorks-Client']).toBe('mobile')
 
-      // Navigate back to Chats: clears focus on server immediately.
+      // Navigate back to the Inbox: clears focus on server immediately.
       await act(async () => {
-        useMobileChatVisibilityStore.getState().setMobileCompanionTab('chats')
+        useMobileChatVisibilityStore.getState().setMobileCompanionTab('needs')
       })
       expect(fetchMock).toHaveBeenCalledTimes(3)
       const [, thirdInit] = fetchMock.mock.calls[2]
