@@ -30,8 +30,19 @@ func WithRequest(ctx context.Context) (context.Context, *Request) {
 	return context.WithValue(ctx, requestKey{}, counter), counter
 }
 
-// Reads is the number of reads counted so far.
-func (r *Request) Reads() int64 { return r.reads.Load() }
+// FromRequest returns the counter WithRequest attached to ctx, or nil.
+func FromRequest(ctx context.Context) *Request {
+	counter, _ := ctx.Value(requestKey{}).(*Request)
+	return counter
+}
+
+// Reads is the number of reads counted so far (0 for a nil counter).
+func (r *Request) Reads() int64 {
+	if r == nil {
+		return 0
+	}
+	return r.reads.Load()
+}
 
 // Millis is their total time.
 func (r *Request) Millis() int64 { return time.Duration(r.nanos.Load()).Milliseconds() }
