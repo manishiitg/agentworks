@@ -1885,6 +1885,13 @@ func (s *ProjectActionDispatcher) executeAutomationRun(runCtx context.Context, c
 			runErr = fmt.Errorf("This project is no longer shared with the caller. Ask its owner for access.")
 			break
 		}
+		if strings.HasPrefix(job.Schedule.ID, askJobPrefix) {
+			finalResponse, runErr = s.api.scheduledAskSync(runCtx, job, conversation)
+			if runErr != nil {
+				log.Print("[SYNC_ASKS] event=refused reason=schedule_unavailable")
+			}
+			break
+		}
 		message := messages[i]
 		if err := runCtx.Err(); err != nil {
 			runErr = err
