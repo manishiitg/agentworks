@@ -3,7 +3,6 @@ package server
 import (
 	"crypto/sha256"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
