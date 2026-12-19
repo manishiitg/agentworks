@@ -1,164 +1,78 @@
-import { useEffect, useState } from 'react'
-import { Cloud } from 'lucide-react'
+import { PinOff } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
-import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
-import { useCompanyPageStore } from './company/companyPageStore'
-import { closeSidebarToolTab } from './sidebarToolTabs'
-import { openListedOwnAgent } from './openOwnOnlineAgent'
-import { launchDirectAskAgent, type PinnedAskAgent } from './sharedAgentPins'
-import { ONLINE_AGENTS_CHANGED_EVENT, orgAgentsApi, type OrgSharedBot } from '../../api/orgAgents'
+import { sidebarAgentRowClass, sidebarSelectedRowClass } from '../../components/workspace/sidebarAgentLayout'
 import { SidebarPinnedOrgAgents } from '../../components/workspace/SidebarPinnedOrgAgents'
-import { TeamPanelRow } from './TeamPanelRow'
+import { orgAgentsApi, type OrgSharedBot } from '../../api/orgAgents'
+import { useChatStore } from '../../stores/useChatStore'
+import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
+import { AgentPlaceIcon } from './AgentPlaceIcon'
+import { useCompanyPageStore } from './company/companyPageStore'
+import { onlineAgentRow, onlineAskTarget, useOnlineAgents } from './onlineAgents'
+import { openListedOwnAgent } from './openOwnOnlineAgent'
+import { useProjectDashboardPage } from './projectDashboardOpen'
+import { useProjectWorkflowPage } from './projectWorkflowOpen'
+import { isDirectAskAgentShown, launchDirectAskAgent } from './sharedAgentPins'
+import { closeSidebarToolTab } from './sidebarToolTabs'
+import { TeamRoutes } from './TeamRoutes'
+import type { TeamPanelAgent } from './TeamPanel'
+import { useShownTerminalConversation } from './terminalConversationSelection'
 
-const FIRST_ROWS = 5
+const NO_AGENTS: TeamPanelAgent[] = []
 
-/** The person's online agents: the ones they maintain, most recently used first, then the ones they pinned. Chats with the
- * same name in one project show once, as the latest; the project lists them all. */
-export function onlineAgentRows(bots: OrgSharedBot[]): OrgSharedBot[] {
-  const maintained = bots.filter(bot => bot.can_maintain).sort((a, b) => (b.last_active_at || '').localeCompare(a.last_active_at || ''))
-  const pinned = bots.filter(bot => !bot.can_maintain && bot.pinned)
-  const seen = new Set<string>()
-  const latest = maintained.filter(bot => {
-    const key = [bot.connection_id || '', bot.project_id, bot.maker_id, bot.name.trim().toLowerCase()].join('\n')
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
-  return [...latest, ...pinned]
+/** The right panel's Agents list where there is no Team on screen: the person's own online agents and the ones they pinned. */
+export function OnlineAgentsSection() {
+  const projectId = useProductSurfaceStore(store => store?.selectedWorkProjectId) || ''
+  return <div className="min-w-0 text-xs">
+    <TeamRoutes agents={NO_AGENTS} target={{ project: projectId }} scope={'online:' + projectId} openOwn={() => undefined} unifiedShare projectId={projectId} />
+  </div>
 }
 
-function askTarget(bot: OrgSharedBot): PinnedAskAgent {
-  return {
-    id: bot.id,
-    address: bot.address,
-    name: bot.name,
-    ownerId: bot.maker_id,
-    ownerName: bot.maker_name,
-    purpose: bot.purpose || undefined,
-    examples: bot.examples,
-    questionsOnly: bot.questions_only,
-    functions: bot.functions,
-    online: bot.online,
-    projectId: bot.project_id,
-    projectName: bot.project_name,
-    connection: bot.connection_id,
-    source: 'org',
-  }
-}
-
-// Whether this screen has shown the section before: only then does a failed load say so instead of staying out of the way.
-const SEEN_KEY = 'agentworks:online-agents-seen'
-function seenBefore(): boolean {
-  try { return localStorage.getItem(SEEN_KEY) === '1' } catch { return false }
-}
-
-/** One read of the person's online agents; a failed one is tried again every 30 seconds. */
-function useOnlineAgents() {
-  const [failed, setFailed] = useState(false)
-  const [attempt, setAttempt] = useState(0)
-  const [state, setState] = useState<{ v1: boolean; rows: OrgSharedBot[] } | null>(null)
-
-  useEffect(() => {
-    let alive = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const load = () => {
-      orgAgentsApi
-        .list()
-        .then(resp => {
-          if (!alive) return
-          setFailed(false)
-          setState({ v1: resp.online_agents_v1 === true, rows: onlineAgentRows(resp.bots) })
-          try { localStorage.setItem(SEEN_KEY, resp.online_agents_v1 === true ? '1' : '0') } catch { /* this screen only */ }
-        })
-        .catch(() => {
-          if (!alive) return
-          setFailed(true)
-          setState(current => current ?? { v1: seenBefore(), rows: [] })
-          clearTimeout(timer)
-          timer = setTimeout(load, 30000)
-        })
-    }
-    load()
-    window.addEventListener(ONLINE_AGENTS_CHANGED_EVENT, load)
-    return () => {
-      alive = false
-      clearTimeout(timer)
-      window.removeEventListener(ONLINE_AGENTS_CHANGED_EVENT, load)
-    }
-  }, [attempt])
-
-  return { state, failed, retry: () => setAttempt(n => n + 1) }
-}
-
-/** The left menu keeps the older "Pinned agents" only where Online Agents v1 is off; with it on, online agents are in
- * the right panel (owner, 19 Dec). */
-export function SidebarOldPinnedAgents({ activeServer }: { activeServer: string }) {
-  const { state } = useOnlineAgents()
-  return state && !state.v1 ? <SidebarPinnedOrgAgents activeServer={activeServer} /> : null
-}
-
-/**
- * Online Agents v1 (#9057): the right panel's "Online agents" section (owner, 19 Dec; it was in the left menu) — agents
- * the person maintains, then the ones they pinned, saved on the server. This Team's own come first (teamProjects).
- */
-export function OnlineAgentsSection({ teamProjects = [] }: { teamProjects?: string[] }) {
+/** The left menu's pinned online agents (owner, 19 Dec: one pin, the same for every agent). Pins are saved on the server;
+ * where Online Agents v1 is off, the older list saved on this device stays. */
+export function SidebarPinnedAgents({ activeServer }: { activeServer: string }) {
+  const { v1, loaded, bots } = useOnlineAgents()
   const selectedProjectId = useProductSurfaceStore(store => store?.selectedWorkProjectId) || ''
-  const [open, setOpen] = useState(true)
-  const [showAll, setShowAll] = useState(false)
-  const { state, failed, retry } = useOnlineAgents()
-  if (!state?.v1) return null
+  const shown = useShownTerminalConversation(selectedProjectId || undefined)
+  if (!loaded) return null
+  if (!v1) return <SidebarPinnedOrgAgents activeServer={activeServer} />
+  const pinned = bots.filter(bot => bot.pinned)
+  if (!pinned.length) return null
 
-  const inTeam = (bot: OrgSharedBot) => teamProjects.includes(bot.project_id)
-  const rows = [...state.rows.filter(inTeam), ...state.rows.filter(bot => !inTeam(bot))]
-  const severalCompanies = new Set(rows.map(bot => bot.connection_id || '')).size > 1
+  const open = (bot: OrgSharedBot) => {
+    useCompanyPageStore.getState().setOpen(false)
+    closeSidebarToolTab()
+    if (useProjectDashboardPage.getState().page) useProjectDashboardPage.getState().close()
+    if (useProjectWorkflowPage.getState().page) useProjectWorkflowPage.getState().close()
+    if (!openListedOwnAgent(bot)) {
+      launchDirectAskAgent(selectedProjectId || bot.project_id, { project: bot.project_id, connection: bot.connection_id }, onlineAskTarget(bot))
+    }
+    window.dispatchEvent(new Event('close-app-sidebar'))
+  }
+  const unpin = (bot: OrgSharedBot) => {
+    orgAgentsApi.pin(bot.project_id, bot.chat_key, false, bot.connection_id)
+      .catch(() => useChatStore.getState().addToast('Could not save the pin. Try again.', 'error'))
+  }
 
-  return (
-    <section aria-label="Online agents" data-testid="online-agents" className="min-w-0 space-y-0.5 text-xs">
-      <TeamPanelRow icon={Cloud} label="Online agents" count={rows.length || undefined} expanded={open} onClick={() => setOpen(value => !value)} />
-      {!open ? null : rows.length === 0 && failed ? (
-        <p className="px-1.5 text-[11px] text-muted-foreground">
-          Could not load online agents.{' '}
-          <button type="button" onClick={retry} className="underline hover:text-foreground">Try again</button>
-        </p>
-      ) : rows.length === 0 ? (
-        <p className="px-1.5 text-[11px] text-muted-foreground">None yet. Use the cloud icon on a chat.</p>
-      ) : (
-        <div role="list" aria-label="Online agents" className="space-y-0.5">
-          {(showAll ? rows : rows.slice(0, FIRST_ROWS)).map(bot => (
-            <div key={`${bot.connection_id || 'local'}:${bot.id}`} role="listitem">
-              <button
-                type="button"
-                data-testid="online-agent"
-                title={[bot.name, bot.project_name ? `In ${bot.project_name}` : '', bot.purpose].filter(Boolean).join('\n')}
-                onClick={() => {
-                  useCompanyPageStore.getState().setOpen(false)
-                  closeSidebarToolTab()
-                  if (!openListedOwnAgent(bot)) {
-                    const project = bot.project_id || selectedProjectId
-                    launchDirectAskAgent(selectedProjectId || project, { project, connection: bot.connection_id }, askTarget(bot))
-                  }
-                }}
-                className="flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <Avatar name={bot.maker_name || bot.name} connection={bot.connection_id} className="h-5 w-5 shrink-0 rounded-full text-[9px]" />
-                <span className="min-w-0 flex-1 truncate font-medium text-foreground">{bot.name}</span>
-                {!bot.mine && bot.maker_name && <span className="max-w-[35%] shrink-0 truncate text-[10.5px] text-muted-foreground">{bot.maker_name}</span>}
-                {severalCompanies && bot.server_name && <span className="max-w-[35%] shrink-0 truncate text-[10.5px] text-muted-foreground">{bot.server_name}</span>}
-              </button>
-            </div>
-          ))}
-          {rows.length > FIRST_ROWS && (
-            <button
-              type="button"
-              aria-expanded={showAll}
-              onClick={() => setShowAll(value => !value)}
-              className="w-full rounded-md px-1.5 py-1 text-left text-[11px] text-muted-foreground hover:bg-background/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {showAll ? 'Show fewer' : `Show all ${rows.length}`}
-            </button>
-          )}
+  return <section aria-label="Pinned agents" data-testid="sidebar-pinned-agents" className="mb-2.5 shrink-0 space-y-0.5">
+    <h2 className="px-2 pb-0.5 pt-1 text-xs font-medium text-muted-foreground">Pinned agents</h2>
+    <div role="list" aria-label="Pinned agents" className="space-y-0.5">
+      {pinned.map(bot => {
+        const active = isDirectAskAgentShown(shown, bot.id)
+        return <div key={`${bot.connection_id || 'local'}:${bot.id}`} role="listitem" data-testid="sidebar-pinned-online-agent" className={`group relative flex min-w-0 items-center rounded-md ${active ? sidebarSelectedRowClass : 'hover:bg-muted'}`}>
+          <button type="button" aria-current={active ? 'page' : undefined} onClick={() => open(bot)}
+            title={[bot.mine ? bot.name : `${bot.name} · ${bot.maker_name}`, bot.project_name ? `In ${bot.project_name}` : '', bot.purpose].filter(Boolean).join('\n')}
+            className={`min-w-0 flex-1 ${sidebarAgentRowClass} gap-2 pr-7 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? 'font-medium text-foreground' : 'text-foreground/90 group-hover:text-foreground'}`}>
+            <Avatar name={bot.maker_name || bot.name} connection={bot.connection_id} className="h-4 w-4 shrink-0 rounded-full text-[8px]" />
+            <span className="block min-w-0 truncate">{bot.name}</span>
+            <span className="flex-1" />
+            <AgentPlaceIcon agent={onlineAgentRow(bot)} className="h-3 w-3" />
+          </button>
+          <button type="button" aria-label={`Unpin ${bot.name}`} title="Unpin from left menu" onClick={() => unpin(bot)}
+            className="absolute right-1 top-1/2 hidden h-6 w-6 -translate-y-1/2 place-items-center rounded bg-muted text-muted-foreground hover:text-foreground focus-visible:grid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:grid group-focus-within:grid max-md:grid">
+            <PinOff aria-hidden="true" className="h-3 w-3" />
+          </button>
         </div>
-      )}
-    </section>
-  )
+      })}
+    </div>
+  </section>
 }

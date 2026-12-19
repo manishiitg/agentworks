@@ -8,7 +8,8 @@ import type { CrewPeoplePerson, CrewPeopleTeam, TeamOnlineProject, TeamOverlap, 
 import { AgentCardOnHover } from './AgentCardPreview'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
-import { useEffect, useState, type ReactNode } from 'react'
+import type { TeamSharedAgent } from '../../generated/team'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ChevronRight, Globe, Sparkles, Users } from 'lucide-react'
 import { MODE_WORD, teammateChatMode } from './TeammateChatMode'
 import { formatChatClock } from '../../utils/relativeTime'
@@ -133,8 +134,10 @@ export type TeamPanelSectionDisplay = {
  peopleExpanded?: boolean
 }
 
-export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp,list,sectionDisplay,unifiedShare=false,pinScope,projectId,hasNoOwnChats,keepPin,onlineAgentsV1=false}: {
- /** Online agents have their own section in the panel, so there is no Always-on agents row. */
+export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp,list,sectionDisplay,unifiedShare=false,pinScope,projectId,hasNoOwnChats,keepPin,onlineAgentsV1=false,sharedWithTeam}: {
+ /** Agents other online projects shared with this Team. */
+ sharedWithTeam?:TeamSharedAgent[]
+ /** Online agents are in the Agents list, so there is no Always-on agents row. */
  onlineAgentsV1?:boolean
  connection?:string
  target?:TeamTarget
@@ -161,6 +164,7 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  keepPin?:(pin:PinnedAskAgent)=>boolean
 }) {
  const showAgents = sectionDisplay?.showAgents !== false
+ const teamProjects = useMemo(() => onlineProjects.map(project => project.project_id), [onlineProjects])
  const showPeople = sectionDisplay?.showPeople !== false
  const showOnlineRows = !sectionDisplay?.sheet && !onlineAgentsV1
  const [query,setQuery]=useState('')
@@ -338,7 +342,7 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
   }
  const introKey='team-intro:'+ (viewerScope || scope)
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
-  {showAgents && target && <TeamRoutes key={'routes:' + introKey + (sectionDisplay?.agentsExpanded ? ':sheet' : '')} scope={introKey} agents={agents} target={target} openOwn={onAsk} onOpenTeammate={onAsk} onHide={sectionDisplay?.onHideAgents} defaultExpanded={Boolean(sectionDisplay?.agentsExpanded)} unifiedShare={unifiedShare} pinScope={pinScope} projectId={projectId} hasNoOwnChats={hasNoOwnChats} keepPin={keepPin} />}
+  {showAgents && target && <TeamRoutes key={'routes:' + introKey + (sectionDisplay?.agentsExpanded ? ':sheet' : '')} scope={introKey} agents={agents} target={target} openOwn={onAsk} onOpenTeammate={onAsk} onHide={sectionDisplay?.onHideAgents} defaultExpanded={Boolean(sectionDisplay?.agentsExpanded)} unifiedShare={unifiedShare} pinScope={pinScope} projectId={projectId} hasNoOwnChats={hasNoOwnChats} keepPin={keepPin} teamProjects={teamProjects} sharedWithTeam={sharedWithTeam} />}
   {showAgents && <>
    {!unifiedShare && <MeetSharedAgents key={introKey} storageKey={introKey} agents={target ? agents.filter(row => !row.shared && !pairedPeer(row)) : agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>}
    {!!related.length&&<div><h3>Related to your work</h3>{related}</div>}

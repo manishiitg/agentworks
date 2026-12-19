@@ -16,6 +16,9 @@ import { useConnectedWorkStore } from '../stores/useConnectedWorkStore'
 import { isLocalDeployment } from '../products/productSurfaceConfig'
 import { fetchSiblingSshMachines, type SiblingSshMachine } from '../products/work/siblingSshMachines'
 import { useTeamTab, type TeamTabPerson } from '../products/work/teamApi'
+import type { TeamPanelAgent } from '../products/work/TeamPanel'
+import { AgentCardOnHover } from '../products/work/AgentCardPreview'
+import { AgentPlaceIcon } from '../products/work/AgentPlaceIcon'
 import {
   parseUnifiedNodeFromWorkspacePath,
   resolveUnifiedHubRoute,
@@ -56,6 +59,8 @@ export interface CrewReference {
   shared?: boolean
   linked?: boolean
   online?: boolean
+  /** Where a Team or online agent runs and whose it is, for its icon and card (the same as in the Agents list). */
+  listed?: TeamPanelAgent
   /** Extra identity strings matched during search (e.g. teammate owner, linked project name, renamed project title). */
   matchAliases?: string[]
   /** The person's own AgentWorks (server role "agentworks"): own icon, listed first. */
@@ -74,6 +79,8 @@ export interface MentionPickerItem {
   project_name?: string
   device_id?: string
   machine_name?: string
+  place?: string
+  machine_kind?: string
   chat_id?: string
   agent_id?: string
   online?: boolean
@@ -163,6 +170,10 @@ export function buildGroupsFromMentionPicker(
       machineName: item.machine_name,
       linked: opts?.linked,
       online: item.online,
+      ...(item.kind === 'team_agent' || item.kind === 'org_agent' || item.kind === 'own_agent' && item.place ? { listed: {
+        id: item.id, name: item.name, purpose: item.purpose, person: item.owner || '', person_id: item.owner_id, mine: item.kind === 'own_agent',
+        address: item.target, can_message: true, online: item.online === true, place: item.place || '', machine_kind: item.machine_kind, machine_name: item.machine_name,
+      } } : {}),
       badge,
       secondaryLabel,
       matchAliases: [item.owner, item.project_name, item.machine_name, ...(item.teams || []), opts?.groupTitle].filter(Boolean) as string[],
@@ -2038,14 +2049,14 @@ export function CrewReferencePicker({
                     : [item.secondaryLabel, item.shared ? 'Shared with you · Open from Artifacts' : '', item.workspacePath]
                         .filter(Boolean)
                         .join('\n') || item.label
-                return (
+                const row = (
                   <div
                     key={item.presetId}
                     id={rowID(item)}
                     role="option"
                     aria-label={item.label}
                     aria-selected={isSelected}
-                    title={tooltip}
+                    title={item.listed ? undefined : tooltip}
                     className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
                       isSelected
                         ? 'bg-accent text-foreground'
@@ -2093,6 +2104,7 @@ export function CrewReferencePicker({
                           {rightMeta}
                         </span>
                       )}
+                      {item.listed && <AgentPlaceIcon agent={item.listed} className="h-3 w-3" />}
                     </div>
                     {item.kind === 'project' ? (
                       <button
@@ -2119,6 +2131,7 @@ export function CrewReferencePicker({
                     )}
                   </div>
                 )
+                return item.listed ? <AgentCardOnHover key={item.presetId} agent={item.listed}>{row}</AgentCardOnHover> : row
               })}
             </div>
           ))

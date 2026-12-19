@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Bot, MessageCircle } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import type { TeamPanelAgent } from './TeamPanel'
+import { agentPlace } from './AgentPlaceIcon'
+import { teammateAccessLevel } from './sharedAgentPins'
 import type { WorkContext } from './teamApi'
 import { WorkContextChip } from './WorkContextChip'
 
@@ -19,6 +21,8 @@ export type AgentCardFields = {
   workContext?: WorkContext | null
   /** Whose agent it is, on a teammate's agent. */
   owner?: string
+  /** Where it runs and what you can do with it ("Online · You can ask it"), on a listed agent. */
+  about?: string
   /** What its Slack watches cover, as the server words it ("Watching #releases · Draft & ask", #8433). */
   watching?: string[]
 }
@@ -43,6 +47,7 @@ export function AgentCardPreview({ card, className = '', teammate = false, profi
           {profileActions}
         </div>
         {card.owner && <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{card.owner}'s agent</div>}
+        {card.about && <div data-testid="agent-card-about" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{card.about}</div>}
       </div>
     </div>
     {card.purpose ? <p className="leading-relaxed text-foreground [overflow-wrap:anywhere]">{card.purpose}</p> :
@@ -64,8 +69,18 @@ export function AgentCardPreview({ card, className = '', teammate = false, profi
   </div>
 }
 
+const ACCESS_LINE = { collaborate: 'You can read and write in its chat', view: 'You can read its chat', ask: 'You can ask it' }
+
+/** The same line for every listed agent: where it runs, and what the person can do with it. */
+function agentAbout(agent: TeamPanelAgent): string {
+  const place = agentPlace(agent)
+  const access = agent.mine ? null : teammateAccessLevel(agent)
+  return [place?.label, place?.off, agent.mine ? 'Yours' : access && ACCESS_LINE[access]].filter(Boolean).join(' · ')
+}
+
 // Only project the teammate profile. Never use a chat excerpt to fill a missing field.
-export function AgentCardOnHover({ agent, children, disabled }: {
+export function AgentCardOnHover({ agent, children, disabled, className }: {
+  className?: string
   agent: TeamPanelAgent
   children: ReactNode | ((controls: {visible: boolean; toggle: () => void; hide: () => void}) => ReactNode)
   disabled?: boolean
@@ -140,13 +155,13 @@ export function AgentCardOnHover({ agent, children, disabled }: {
       document.removeEventListener('scroll', scroll, true)
     }
   }, [open, agent, disabled])
-  return <div ref={anchor} onMouseEnter={show} onPointerEnter={event => { if (event.pointerType === 'mouse') show() }}
+  return <div ref={anchor} className={className} onMouseEnter={show} onPointerEnter={event => { if (event.pointerType === 'mouse') show() }}
     onMouseLeave={leave} onFocus={show} onBlur={hide} onClick={typeof children === 'function' ? undefined : hide}>
     {typeof children === 'function' ? children({visible: open, toggle, hide}) : children}
     {open && !disabled && createPortal(<div ref={panel} role="tooltip" onMouseEnter={cancel}
       className="fixed z-[9999] max-h-[min(28rem,calc(100dvh-1rem))] w-[min(20rem,calc(100vw-1rem))] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl [overflow-wrap:anywhere]">
       <AgentCardPreview teammate card={{
-        name: agent.name, owner: agent.mine ? undefined : agent.person, purpose: agent.purpose, features: agent.features,
+        name: agent.name, owner: agent.mine ? undefined : agent.person, about: agentAbout(agent), purpose: agent.purpose, features: agent.features,
         responsibilities: agent.responsibilities, limits: agent.when_others_ask,
         examples: agent.examples, workContext: agent.work_context, watching: agent.watching,
       }} />

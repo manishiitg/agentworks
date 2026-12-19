@@ -19,8 +19,9 @@ export type {
   OrgSharedBotsResponse,
 }
 
-/** Fired after a pin changes so the left menu's Online agents section reloads. */
+/** Fired after a change so every list of online agents reloads; with a pin change as its detail, the lists show it at once. */
 export const ONLINE_AGENTS_CHANGED_EVENT = 'agentworks:online-agents-changed'
+export type OnlineAgentPinChange = { projectId: string; chatKey: string; pinned: boolean }
 
 export interface OrgAgentFunctionCallPayload {
   function: string
@@ -67,7 +68,14 @@ export const orgAgentsApi = {
   /** Pins or unpins an agent for the signed-in person; pins live on the organization server (#9057). */
   async pin(projectId: string, chatKey: string, pinned: boolean, connectionId?: string): Promise<void> {
     const params = connectionId?.trim() ? { connection_id: connectionId.trim() } : undefined
-    await api.post('/api/agent-pins', { project: projectId, agent: chatKey, pinned }, { params, skipSessionContext: true })
+    const show = (value: boolean) => window.dispatchEvent(new CustomEvent<OnlineAgentPinChange>(ONLINE_AGENTS_CHANGED_EVENT, { detail: { projectId, chatKey, pinned: value } }))
+    show(pinned)
+    try {
+      await api.post('/api/agent-pins', { project: projectId, agent: chatKey, pinned }, { params, skipSessionContext: true })
+    } catch (cause) {
+      show(!pinned)
+      throw cause
+    }
     window.dispatchEvent(new Event(ONLINE_AGENTS_CHANGED_EVENT))
   },
 

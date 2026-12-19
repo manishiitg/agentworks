@@ -279,7 +279,7 @@ export function DirectAskHeader({
 }
 
 /**
- * §4.3 Unified Share Direct Ask screen (shared by Right -> Team Agents, Left -> Pinned Ask,
+ * §4.3 Unified Share Direct Ask screen (shared by Right -> Agents, Left -> Pinned Ask,
  * View-only -> Ask separately, Expiry -> Switch to Ask, and Organization -> Agents).
  * Shows zero owner chat history — only the viewer's own Q&A with this agent. The top bar (DirectAskHeader) is the only
  * header; until the first question, the middle says whose agent this is, what it helps with and what happens.
