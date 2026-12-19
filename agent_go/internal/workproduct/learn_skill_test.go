@@ -18,7 +18,7 @@ func TestLearnSkillAndCommandRegistered(t *testing.T) {
 	if def == nil {
 		t.Fatal("expected BuiltinDefinition(learn) to be non-nil")
 	}
-	for _, want := range []string{"MEMORY.md", "skills/<name>/SKILL.md", "Save / Skip", "direct commit/push", "never", "Organization"} {
+	for _, want := range []string{"MEMORY.md", "skills/<name>/SKILL.md", "Save / Skip", "direct commit/push", "If the repo says nothing, open a PR", "commit directly or open a PR", "Organization"} {
 		if !strings.Contains(def.Content, want) {
 			t.Errorf("learn skill missing %q", want)
 		}
