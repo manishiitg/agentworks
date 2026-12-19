@@ -25,6 +25,15 @@ export type TeamOnboardingItemState =
   | 'skipped'
   | 'done'
   | 'available'
+  | 'waiting'
+
+export type TeamOnboardingAppState =
+  | 'connect'
+  | 'sign_in_again'
+  | 'use_here'
+  | 'ask_access'
+  | 'asked'
+  | 'connected'
 
 export type TeamOnboardingPerson = {
   id: string
@@ -50,6 +59,9 @@ export type TeamOnboardingItem = {
   provenance?: TeamOnboardingProvenance
   auto_available?: boolean
   connect_screen?: string
+  app_state?: TeamOnboardingAppState
+  company_account?: boolean
+  linked_key?: string
   has_scripts?: boolean
   command_name?: string
   command_content?: string

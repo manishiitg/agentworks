@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, ExternalLink, Lock, Plus, Sparkles } from 'lucide-react'
+import { Check, ExternalLink, Lock, Plus, Sparkles, X } from 'lucide-react'
 import { copyPersonalMcpStarterPrompt, openPersonalMcpEndpoint } from './personalMcpCatchUp'
 import {
   teamOnboardingApi,
@@ -9,9 +9,13 @@ import {
   type TeamOnboardingPublishItem,
   type TeamOnboardingStateResponse,
 } from '../../api/teamOnboarding'
+import type { PersonCompanyApp } from '../../api/companyApps'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
 import { openCompanyAppSetup } from '../../components/integrations/CompanyAppsChatNotice'
+import { CompanyAppIcon } from '../../components/integrations/CompanyAppIcon'
+import { SignInCopyIconButton, logGoogleConnectLinkCopied } from '../../components/integrations/SignInLinkRow'
+import { COMPANY_APPS_CHANGED_EVENT, useCompanyApps } from '../../components/integrations/useCompanyApps'
 import { claudeConnectorLink } from '../../components/integrations/HostedAiAppGuide'
 import { teamFailure, type TeamTarget } from './teamApi'
 
@@ -23,7 +27,7 @@ const KIND_LABELS: Record<TeamOnboardingItemKind, string> = {
   secret: 'Vault key',
   app: 'Vault app',
   vault_mcp: 'Vault MCP',
-  connect_app: 'Org app',
+  connect_app: 'App',
   mcp: 'MCP setup',
   step: 'Setup step',
 }
@@ -35,6 +39,25 @@ function provenanceLabel(p?: TeamOnboardingItem['provenance']): string {
   return ''
 }
 
+function connectButtonLabel(appState?: TeamOnboardingItem['app_state']): string {
+  if (appState === 'sign_in_again') return 'Sign in'
+  if (appState === 'use_here') return 'Use here'
+  if (appState === 'ask_access') return 'Ask for access'
+  return 'Connect'
+}
+
+function toPersonCompanyApp(it: TeamOnboardingItem): PersonCompanyApp {
+  return {
+    name: it.name,
+    state: it.app_state || 'connect',
+    needs_you: it.state === 'new',
+    hidden: false,
+    opens: it.connect_screen,
+    company_account: it.company_account,
+    linked_key: it.linked_key,
+  }
+}
+
 export function UnifiedTeamOnboardingPanel({
   target,
   projectId,
@@ -42,7 +65,7 @@ export function UnifiedTeamOnboardingPanel({
   refreshKey,
   onEnabledChange,
 }: {
-  target: TeamTarget
+  target?: TeamTarget
   projectId: string
   workspacePath?: string
   refreshKey: number
@@ -55,7 +78,7 @@ export function UnifiedTeamOnboardingPanel({
   const [starterCopied, setStarterCopied] = useState(false)
   const [showPublish, setShowPublish] = useState(false)
 
-  // Quick bulk-publish composer state (supports adding commands, schedules, MCP steps, or referencing plugins/skills).
+  // Quick bulk-publish composer state (only offered when this project belongs to a Team).
   const [draftKind, setDraftKind] = useState<TeamOnboardingItemKind>('command')
   const [draftName, setDraftName] = useState('')
   const [draftDesc, setDraftDesc] = useState('')
@@ -66,6 +89,13 @@ export function UnifiedTeamOnboardingPanel({
   const [staged, setStaged] = useState<TeamOnboardingPublishItem[]>([])
 
   const gen = useRef(0)
+  const targetProject = target?.project || ''
+
+  const companyApps = useCompanyApps(
+    workspacePath || '',
+    Boolean(workspacePath),
+    screen => openCompanyAppSetup(screen),
+  )
 
   const load = useCallback(async () => {
     if (!workspacePath) {
@@ -74,7 +104,7 @@ export function UnifiedTeamOnboardingPanel({
     }
     const seq = ++gen.current
     try {
-      const next = await teamOnboardingApi.state(workspacePath, target.project)
+      const next = await teamOnboardingApi.state(workspacePath, targetProject || undefined)
       if (gen.current !== seq) return
       setState(next)
       setError('')
@@ -84,11 +114,19 @@ export function UnifiedTeamOnboardingPanel({
       setState(null)
       onEnabledChange?.(false)
     }
-  }, [workspacePath, target.project, onEnabledChange])
+  }, [workspacePath, targetProject, onEnabledChange])
 
   useEffect(() => {
     void load()
   }, [load, refreshKey])
+
+  useEffect(() => {
+    const onAppsChanged = () => {
+      void load()
+    }
+    window.addEventListener(COMPANY_APPS_CHANGED_EVENT, onAppsChanged)
+    return () => window.removeEventListener(COMPANY_APPS_CHANGED_EVENT, onAppsChanged)
+  }, [load])
 
   if (!state || !state.enabled || state.setup_allowed === false) return null
 
@@ -98,10 +136,10 @@ export function UnifiedTeamOnboardingPanel({
     setError('')
     setNotice('')
     try {
-      const res = await teamOnboardingApi.apply(workspacePath, target.project, op, itemId)
+      const res = await teamOnboardingApi.apply(workspacePath, targetProject || undefined, op, itemId)
       setState(res.state)
       const parts: string[] = []
-      if (res.applied_direct > 0) parts.push(`Synced ${res.applied_direct} directly`)
+      if (res.applied_direct > 0) parts.push(`Added ${res.applied_direct} directly`)
       if (res.batched_prompt) {
         if (sendToOpenChat(projectId, res.batched_prompt)) {
           parts.push('sent remaining setup to chat')
@@ -112,12 +150,18 @@ export function UnifiedTeamOnboardingPanel({
       if (res.skipped_edited > 0) parts.push(`${res.skipped_edited} local edit protected`)
       if (res.errors?.length) setError(res.errors.join(' · '))
       if (parts.length) setNotice(parts.join(' · '))
-      window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project: target.project } }))
+      window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project: targetProject } }))
     } catch (e) {
       setError(teamFailure(e).message)
     } finally {
       setBusyKey(null)
     }
+  }
+
+  const handleConnectApp = async (it: TeamOnboardingItem) => {
+    const live = companyApps.data?.apps.find(a => a.name.toLowerCase() === it.name.toLowerCase())
+    await companyApps.connect(live ?? toPersonCompanyApp(it))
+    await load()
   }
 
   const stageCurrent = () => {
@@ -149,7 +193,7 @@ export function UnifiedTeamOnboardingPanel({
   }
 
   const publishStaged = async () => {
-    if (!staged.length) return
+    if (!staged.length || !target) return
     setBusyKey('publish')
     setError('')
     setNotice('')
@@ -157,7 +201,7 @@ export function UnifiedTeamOnboardingPanel({
       const res = await teamOnboardingApi.publish(target, staged)
       setStaged([])
       setShowPublish(false)
-      setNotice(res.notice || 'Published Team Onboarding bundle.')
+      setNotice(res.notice || 'Published Recommended items.')
       window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project: target.project } }))
       await load()
     } catch (e) {
@@ -169,13 +213,56 @@ export function UnifiedTeamOnboardingPanel({
 
   const items = state.items || []
   const pending = items.filter(
-    i => i.state === 'new' || i.state === 'update' || i.state === 'conflict' || i.state === 'removed',
+    i =>
+      i.state === 'new' ||
+      i.state === 'update' ||
+      i.state === 'conflict' ||
+      i.state === 'removed' ||
+      i.state === 'waiting',
   )
   const actionable = pending.filter(i => (i.state === 'new' || i.state === 'update') && i.mode !== 'connect')
-  const autoAvailable = items.filter(i => i.state === 'available' || i.auto_available)
-  const active = items.filter(i => i.state === 'done' && !i.auto_available)
+  const alreadyAvailable = items.filter(
+    i => i.state === 'available' || i.state === 'done' || Boolean(i.auto_available),
+  )
   const skipped = items.filter(i => i.state === 'skipped')
   const people = state.people || []
+
+  const renderConnectAction = (it: TeamOnboardingItem) => {
+    if (it.state === 'waiting' || it.app_state === 'asked') {
+      return <span className="text-[11px] text-muted-foreground">Asked</span>
+    }
+    const step = companyApps.pending[it.name]
+    if (step === 'working') {
+      return <span className="text-[11px] text-muted-foreground">Connecting…</span>
+    }
+    if (step === 'signing_in') {
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+          <span>Finish signing in…</span>
+          {companyApps.signInUrls[it.name] && (
+            <SignInCopyIconButton
+              url={companyApps.signInUrls[it.name]}
+              appName={it.name}
+              onCopied={() => {
+                if (it.name.toLowerCase() === 'google') logGoogleConnectLinkCopied('organization_panel')
+              }}
+              onCopyError={companyApps.reportError}
+            />
+          )}
+        </span>
+      )
+    }
+    return (
+      <button
+        type="button"
+        disabled={busyKey !== null}
+        onClick={() => void handleConnectApp(it)}
+        className="rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+      >
+        {connectButtonLabel(it.app_state)}
+      </button>
+    )
+  }
 
   const renderCard = (it: TeamOnboardingItem) => (
     <div
@@ -190,8 +277,16 @@ export function UnifiedTeamOnboardingPanel({
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-          <div className="font-medium text-foreground">
-            {it.name} <span className="font-normal text-muted-foreground">· {KIND_LABELS[it.kind] || it.kind}</span>
+          <div className="flex items-center gap-1.5 font-medium text-foreground">
+            {it.kind === 'connect_app' && (
+              <span aria-hidden="true" className="shrink-0">
+                <CompanyAppIcon name={it.name} size="xs" />
+              </span>
+            )}
+            <span>
+              {it.name}{' '}
+              <span className="font-normal text-muted-foreground">· {KIND_LABELS[it.kind] || it.kind}</span>
+            </span>
           </div>
           {it.description && <p className="mt-0.5 text-[11px] text-muted-foreground">{it.description}</p>}
           <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
@@ -200,28 +295,17 @@ export function UnifiedTeamOnboardingPanel({
                 {provenanceLabel(it.provenance)}
               </span>
             )}
-            <span className="rounded-full border border-border px-1.5 py-px text-muted-foreground">
-              {it.mode === 'vault' ? (
+            {it.mode === 'vault' && (
+              <span className="rounded-full border border-border px-1.5 py-px text-muted-foreground">
                 <span className="inline-flex items-center gap-0.5">
                   <Lock className="h-2.5 w-2.5" aria-hidden="true" /> Vault
                 </span>
-              ) : it.mode === 'connect' ? (
-                'Sign in'
-              ) : it.mode === 'chat' ? (
-                'In chat'
-              ) : (
-                'Direct'
-              )}
-            </span>
-            {it.audience_label && (
-              <span className="rounded-full border border-border px-1.5 py-px text-muted-foreground">
-                {it.audience_label}
               </span>
             )}
             {(it.state === 'done' || it.state === 'available') && (
               <span className="inline-flex items-center gap-0.5 rounded-full border border-emerald-500/45 px-1.5 py-px text-emerald-600 dark:text-emerald-400">
                 <Check className="h-2.5 w-2.5" aria-hidden="true" />
-                {it.state === 'available' ? 'Available' : 'Up to date'}
+                {it.app_state === 'connected' ? 'Connected' : 'Available'}
               </span>
             )}
             {it.state === 'conflict' && (
@@ -237,17 +321,10 @@ export function UnifiedTeamOnboardingPanel({
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1">
-          {(it.state === 'new' || it.state === 'update') && (
+          {(it.state === 'new' || it.state === 'update' || it.state === 'waiting') && (
             <>
               {it.mode === 'connect' ? (
-                <button
-                  type="button"
-                  disabled={busyKey !== null}
-                  onClick={() => openCompanyAppSetup(it.connect_screen || 'integrations')}
-                  className="rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                >
-                  Connect
-                </button>
+                renderConnectAction(it)
               ) : (
                 <button
                   type="button"
@@ -255,17 +332,21 @@ export function UnifiedTeamOnboardingPanel({
                   onClick={() => void runOp('apply_item', it.id)}
                   className="rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
                 >
-                  {it.state === 'update' ? 'Update' : 'Apply'}
+                  {it.state === 'update' ? 'Update' : 'Add'}
                 </button>
               )}
-              <button
-                type="button"
-                disabled={busyKey !== null}
-                onClick={() => void runOp('skip', it.id)}
-                className="rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted disabled:opacity-50"
-              >
-                Skip
-              </button>
+              {it.state !== 'waiting' && (
+                <button
+                  type="button"
+                  disabled={busyKey !== null}
+                  aria-label={`Skip ${it.name}`}
+                  title="Skip"
+                  onClick={() => void runOp('skip', it.id)}
+                  className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              )}
             </>
           )}
           {it.state === 'conflict' && (
@@ -324,19 +405,25 @@ export function UnifiedTeamOnboardingPanel({
   )
 
   const webOrigin = typeof window !== 'undefined' ? window.location.origin : ''
-  const canConnectClaudeWeb = /^https?:\/\//i.test(webOrigin) && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(webOrigin)
+  const canConnectClaudeWeb =
+    /^https?:\/\//i.test(webOrigin) && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(webOrigin)
   const claudeWebConnectHref = canConnectClaudeWeb
     ? claudeConnectorLink('AgentWorks', `${webOrigin}/api/external/v1/mcp`)
     : ''
 
+  const mergedNotice = notice || companyApps.note
+  const mergedError = error || companyApps.error
+
   return (
-    <section aria-label="Unified Team Onboarding" className="mb-3 space-y-2.5 border-b border-border pb-3 text-xs">
+    <section aria-label="Recommended" className="mb-3 space-y-2.5 border-b border-border pb-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-2">
         <div>
           <p className="font-semibold text-foreground">
-            {pending.length ? `${pending.length} item${pending.length > 1 ? 's' : ''} to review` : 'Team Onboarding up to date'}
+            {pending.length ? `Recommended · ${pending.length} to set up` : 'Recommended'}
           </p>
-          <p className="text-[11px] text-muted-foreground">rev {state.revision}</p>
+          <p className="text-[11px] text-muted-foreground">
+            {pending.length ? 'Apps, plugins, skills, secrets, and setup steps' : 'Everything recommended is set up'}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {claudeWebConnectHref && (
@@ -358,21 +445,19 @@ export function UnifiedTeamOnboardingPanel({
               onClick={() => void runOp('apply_all')}
               className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
             >
-              {busyKey === 'apply_all'
-                ? 'Applying…'
-                : items.some(i => i.state === 'update')
-                  ? `Update all (${actionable.length})`
-                  : `Apply all (${actionable.length})`}
+              {busyKey === 'apply_all' ? 'Setting up…' : `Set up all (${actionable.length})`}
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => setShowPublish(v => !v)}
-            className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 text-[11px] font-medium hover:bg-muted"
-          >
-            <Plus className="h-3 w-3" aria-hidden="true" />
-            Publish
-          </button>
+          {target && (
+            <button
+              type="button"
+              onClick={() => setShowPublish(v => !v)}
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 text-[11px] font-medium hover:bg-muted"
+            >
+              <Plus className="h-3 w-3" aria-hidden="true" />
+              Publish
+            </button>
+          )}
         </div>
       </div>
 
@@ -413,20 +498,20 @@ export function UnifiedTeamOnboardingPanel({
         </div>
       )}
 
-      {notice && (
+      {mergedNotice && (
         <p role="status" className="rounded-lg bg-muted px-2.5 py-1.5 text-foreground">
-          {notice}
+          {mergedNotice}
         </p>
       )}
-      {error && (
+      {mergedError && (
         <p role="alert" className="text-destructive">
-          {error}
+          {mergedError}
         </p>
       )}
 
-      {showPublish && (
+      {showPublish && target && (
         <div className="space-y-2 rounded-xl border border-border bg-card p-2.5">
-          <p className="font-semibold text-foreground">Publish to Team Onboarding (1 revision)</p>
+          <p className="font-semibold text-foreground">Add to Team Recommended (1 revision)</p>
           <div className="grid gap-1.5">
             <div className="flex gap-1.5">
               <select
@@ -542,43 +627,27 @@ export function UnifiedTeamOnboardingPanel({
                 onClick={() => void publishStaged()}
                 className="mt-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
               >
-                {busyKey === 'publish' ? 'Publishing…' : `Publish bundle (${staged.length})`}
+                {busyKey === 'publish' ? 'Publishing…' : `Publish (${staged.length})`}
               </button>
             </div>
           )}
         </div>
       )}
 
-      {pending.length > 0 && (
-        <div className="space-y-1.5">
-          <p className="text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Needs attention ({pending.length})
-          </p>
-          {pending.map(renderCard)}
-        </div>
-      )}
+      {pending.length > 0 && <div className="space-y-1.5">{pending.map(renderCard)}</div>}
 
-      {active.length > 0 && (
+      {alreadyAvailable.length > 0 && (
         <details>
-          <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Applied ({active.length})
+          <summary className="cursor-pointer text-[11px] font-semibold text-muted-foreground">
+            Already available ({alreadyAvailable.length})
           </summary>
-          <div className="mt-1.5 space-y-1.5">{active.map(renderCard)}</div>
-        </details>
-      )}
-
-      {autoAvailable.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Available automatically ({autoAvailable.length}) · no install needed
-          </summary>
-          <div className="mt-1.5 space-y-1.5">{autoAvailable.map(renderCard)}</div>
+          <div className="mt-1.5 space-y-1.5">{alreadyAvailable.map(renderCard)}</div>
         </details>
       )}
 
       {skipped.length > 0 && (
         <details>
-          <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <summary className="cursor-pointer text-[11px] font-semibold text-muted-foreground">
             Skipped ({skipped.length})
           </summary>
           <div className="mt-1.5 space-y-1.5">{skipped.map(renderCard)}</div>
