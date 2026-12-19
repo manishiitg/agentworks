@@ -51,3 +51,28 @@ func TestSlackAskLaterReplyAfterSync(t *testing.T) {
 		t.Fatal("replayed older exchange")
 	}
 }
+
+func TestSlackAskBindingSharedThreadDistinctEvents(t *testing.T) {
+	thread := services.ThreadID{ConnectionID: "app", ChannelID: "channel", ThreadTS: "root"}
+	agent := agentMessageEndpoint{UserID: "owner", PublishedAgent: "project:chat:one"}
+	key := slackThreadConversationKey(agent.PublishedAgent, thread)
+	var in slackAskInput
+	in.owner = agent.UserID
+	in.profile.ID = crewProfileID
+	in.thread = thread
+	in.binding.ConversationKey = key
+	for _, person := range []string{"first", "second"} {
+		in.caller = person
+		in.msg = services.BotIncomingMessage{Platform: "slack", ConnectionID: "app", ChannelID: "channel", MessageTS: "event-" + person, UserID: person, UserEmail: person + "@example.com", PresetProfile: &services.ProfileRoute{ConversationKey: agent.PublishedAgent}}
+		if !in.matches(agent, key, person, in.msg.MessageTS) {
+			t.Fatal("authorized sender binding lost")
+		}
+		if in.matches(agent, key, "other", in.msg.MessageTS) || in.matches(agent, key, person, "root") || in.matches(agent, key+"x", person, in.msg.MessageTS) {
+			t.Fatal("accepted unrelated sender, event or thread")
+		}
+		in.msg.ConnectionID = "another"
+		if in.matches(agent, key, person, in.msg.MessageTS) {
+			t.Fatal("wrong connector")
+		}
+	}
+}
