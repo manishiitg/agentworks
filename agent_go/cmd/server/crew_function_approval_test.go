@@ -15,6 +15,9 @@ import (
 
 func setupFunctionApprovalEnv(t *testing.T) (crewFunctionEnv, triggerTarget, crewFunction) {
 	t.Helper()
+	docsDir := t.TempDir()
+	t.Setenv("WORKSPACE_DOCS_PATH", docsDir)
+	t.Setenv("DOCS_DIR", docsDir)
 	env := newCrewFunctionEnv(t)
 	withMemoryUserDirectory(t, `{"users":[
 		{"id":"owner","username":"owner","role":"member","products":["work"],"can_create":true},
@@ -255,6 +258,7 @@ func TestGatedFunctionApprovalSurvivesRestartAndNeverDoubleRuns(t *testing.T) {
 	if n, payloads := countDeliveredFunctionPayloads(env.mock, fn.Name); n != 1 || payloads[0]["args"].(map[string]any)["env"] != "staging" {
 		t.Fatalf("post-restart dispatch mismatch: count=%d payloads=%+v", n, payloads)
 	}
+	reloaded.finish("completed", nil, "")
 
 	// Simulate a SECOND restart after ApprovalDispatched=true: must never run again.
 	crewFunctionCalls.Lock()
@@ -369,6 +373,7 @@ func TestGatedFunctionDenyExpiryAndMaintainerBypass(t *testing.T) {
 			if call.Status == crewFunctionStatusAwaitingApproval || call.ApprovalCardID != "" {
 				t.Fatalf("maintainer %s was asked for approval: %+v", maintainer, call)
 			}
+			call.finish("completed", nil, "")
 		}
 		if len(soloNeedsForUser(context.Background(), "owner")) != 0 || len(soloNeedsForUser(context.Background(), "coowner")) != 0 {
 			t.Fatal("maintainer self-call created a Needs-you card")
@@ -387,5 +392,6 @@ func TestGatedFunctionDenyExpiryAndMaintainerBypass(t *testing.T) {
 		if safeCall.Status == crewFunctionStatusAwaitingApproval || safeCall.ApprovalCardID != "" {
 			t.Fatalf("non-gated function asked for approval: %+v", safeCall)
 		}
+		safeCall.finish("completed", nil, "")
 	})
 }

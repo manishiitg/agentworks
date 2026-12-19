@@ -1308,7 +1308,7 @@ func (api *StreamingAPI) superviseCrewFunctionCall(call *crewFunctionCall, timeo
 			lastSign = call.UpdatedAt
 		}
 		call.mu.Unlock()
-		state, err := api.readTriggerTargetRun(ctx, call.UserID, call.caller, call.target, call.TriggerID, runID)
+		state, err := api.readTriggerTargetRun(context.WithValue(ctx, declaredFunctionDispatchKey{}, call), call.UserID, call.caller, call.target, call.TriggerID, runID)
 		if err == nil {
 			lookupFailures = 0
 			call.mu.Lock()
@@ -1951,7 +1951,7 @@ func (api *StreamingAPI) registerCrewFunctionToolSet(registrar definitionToolReg
 				out["recent_activity"] = activity
 			}
 		} else if !terminal && call.TargetKind == triggerCallerCrew && runID != "" {
-			state, stateErr := api.readTriggerTargetRun(ctx, userID, call.caller, call.target, call.TriggerID, runID)
+			state, stateErr := api.readTriggerTargetRun(context.WithValue(ctx, declaredFunctionDispatchKey{}, call), userID, call.caller, call.target, call.TriggerID, runID)
 			if stateErr != nil {
 				return "", fmt.Errorf("cannot check function call %s: %w", call.ID, stateErr)
 			}
