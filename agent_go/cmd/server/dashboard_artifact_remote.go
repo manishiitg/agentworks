@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,8 +20,8 @@ type remoteTeamPage struct {
 
 // Never infer a remote URL from a local code alone. Verify the actual signed-in reader route, its Team and the copy's
 // stamp: which project, page and code it is. current is false while the server still has an earlier version; the link
-// is the same page and shows the new version once the Team's folder has synced.
-func verifiedTeamPageURL(server, team, project, id, code, title, page string, got remoteTeamPage) (link string, current bool) {
+// is the same page and shows the new version once the Team's folder has synced. pages are the forms a current copy may have.
+func verifiedTeamPageURL(server, team, project, id, code, title string, pages []string, got remoteTeamPage) (link string, current bool) {
 	u, err := url.Parse(server)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !validDashboardShortCode(code) || !got.TeamCopy || team == "" || got.Team != team {
 		return "", false
@@ -35,7 +36,8 @@ func verifiedTeamPageURL(server, team, project, id, code, title, page string, go
 	if !copied.ownedBy(project, id) || copied.Code != code {
 		return "", false
 	}
-	current = got.HTML == dashboardTeamStamp(page, dashboardTeamMark{ID: id, Project: project, Code: code, By: got.By, Title: title})
+	mark := dashboardTeamMark{ID: id, Project: project, Code: code, By: got.By, Title: title}
+	current = slices.ContainsFunc(pages, func(page string) bool { return got.HTML == dashboardTeamStamp(page, mark) })
 	return strings.TrimRight(server, "/") + "/d/" + code, current
 }
 
@@ -61,11 +63,13 @@ func (api *StreamingAPI) addTeamPageURL(ctx context.Context, c *UserClaims, t da
 	if err != nil {
 		return
 	}
+	// A copy from before copies carried the title, description and icon (#8959) is current too.
+	bare, _ := dashboards.SelfContained(source.Snapshot.Files)
 	var copy remoteTeamPage
 	reason := "unavailable"
 	if crewTeamRemoteJSON(ctx, c.UserID, conn, http.MethodGet, "/api/dashboards/by-code/"+code, nil, &copy) == nil {
 		reason = "copy_mismatch"
-		if link, current := verifiedTeamPageURL(conn.Server, b.PeerProjectID, t.ID, id, code, source.Snapshot.Title, page, copy); link != "" {
+		if link, current := verifiedTeamPageURL(conn.Server, b.PeerProjectID, t.ID, id, code, source.Snapshot.Title, []string{page, bare}, copy); link != "" {
 			// The Team's server copy is the link people get (owner, 18 Dec, #8988); the Mac's own stays as local_url.
 			out["local_url"], out["url"] = out["url"], link
 			out["shareable"], out["scope"] = true, "team"

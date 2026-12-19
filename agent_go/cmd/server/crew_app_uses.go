@@ -55,6 +55,27 @@ func readAppOnline(project, app string) *crewAppOnline {
 	return &crewAppOnline{Project: receipt.IDs["project"], Dashboard: receipt.IDs["dashboard"], URL: receipt.IDs["url"]}
 }
 
+// addAppOnlineURL makes an App's link the one other people can open (#8041): its online copy's, when it was put online from
+// this Mac. Otherwise, in a project with a Team, the reply says how to get one; the Mac's own link opens only here.
+func addAppOnlineURL(t dashboardTarget, app string, out map[string]any) {
+	if !IsLocalMode() || t.Kind != "crew" || app == "" {
+		return
+	}
+	status := "mac_only"
+	if online := readAppOnline(t.ID, app); online != nil && online.URL != "" {
+		status = "published"
+		out["local_url"], out["url"] = out["url"], online.URL
+		out["shareable"], out["scope"] = true, "online"
+		delete(out, "warning")
+		out["authentication"] = "Opens for signed-in people who can open the online project this App is in. This URL grants no access."
+		out["note"] = "The online App is its own copy: changes made on this Mac reach it when it is published again."
+	} else if _, ok := crewTeamCopyHere(t.ID); ok {
+		out["warning"] = "This App is only on this Mac, so its link opens only here and nobody else in the Team can use it. To give them a link, offer to put it online: publish_online mode=review placement=team, then mode=publish, and hand out the url that returns."
+	}
+	out["online_status"] = status
+	logOnChange("app_link:"+t.ID+":"+app, "[DASHBOARD_LINK] event=app_lookup project=%q app=%q reason=%s", t.ID, app, status)
+}
+
 const crewAppUsesMax = 200
 
 var crewAppUseID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
