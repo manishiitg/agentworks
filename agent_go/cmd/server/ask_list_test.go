@@ -46,7 +46,7 @@ func TestAskListProjection(t *testing.T) {
 
 func TestAskListRefusesUnauthenticatedAndNonMaintainer(t *testing.T) {
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
-	t.Setenv("AGENTWORKS_ASK_THREADS", "1")
+	setAskThreadsForTest(t, true)
 	f, _ := newExternalCrewCommandFixture(t)
 	withMemoryUserDirectory(t, `{"users":[{"id":"viewer","username":"viewer","role":"member","products":["work"]}]}`)
 	activateTestAccounts(t, "viewer")

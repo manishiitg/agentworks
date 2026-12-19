@@ -6,7 +6,9 @@ import (
 )
 
 func TestSlackAskFollowupUsesAdmittedSenderNotCachedOpener(t *testing.T) {
-	t.Setenv("AGENTWORKS_ASK_THREADS", "1")
+	previous := slackAskThreadsEnabled
+	slackAskThreadsEnabled = func() bool { return true }
+	t.Cleanup(func() { slackAskThreadsEnabled = previous })
 	thread := ThreadID{Platform: "slack", ConnectionID: "app", ChannelID: "channel", ThreadTS: "root"}
 	opener := BotIncomingMessage{Platform: "slack", UserID: "first", UserEmail: "first@example.com", ChannelID: "channel"}
 	active := &activeBotSession{SessionID: "same", profileTurn: true, Metadata: botMetaFromMsg(opener, thread)}

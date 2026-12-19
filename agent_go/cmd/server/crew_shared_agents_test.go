@@ -23,12 +23,12 @@ import (
 // Real workspace HTTP and persisted registry/history, with only the paid model
 // turn replaced. Pin the shared-tab decision across native chat and MCP.
 func TestCrewSharedAgentsKeepExistingConversationAndAuthority(t *testing.T) {
-	t.Setenv("AGENTWORKS_ASK_THREADS", "0")
+	setAskThreadsForTest(t, false)
 	testSharedAgentAuthority(t, false)
 }
 
 func TestIsolatedAskReplyAndRevocation(t *testing.T) {
-	t.Setenv("AGENTWORKS_ASK_THREADS", "0")
+	setAskThreadsForTest(t, false)
 	testSharedAgentAuthority(t, true)
 }
 
@@ -395,7 +395,7 @@ func testLinkedAskReply(t *testing.T, f *externalToolsFixture, ctx, otherCtx con
 		t.Fatal("private Team agent was admitted")
 	}
 	if isolated {
-		t.Setenv("AGENTWORKS_ASK_THREADS", "1")
+		setAskThreadsForTest(t, true)
 	}
 	turns := make(chan string, 4)
 	agentMessageTurn = func(_ *StreamingAPI, _ context.Context, _ map[string]interface{}, session, _ string) (internalSessionTurnResult, error) {

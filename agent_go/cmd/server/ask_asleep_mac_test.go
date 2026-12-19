@@ -125,13 +125,13 @@ func TestTryAsleepMacCopyAnswer(t *testing.T) {
 	privateAddr := "agent:owner/" + idPrivateSynced
 
 	// 1. Flag off (default): always returns ok=false.
-	t.Setenv("AGENTWORKS_ASK_THREADS", "")
+	setAskThreadsForTest(t, false)
 	if out, ok := tryAsleepMacCopyAnswer(priyaCtx, "u-priya", crewTeamOfflineChoiceNeeded{Address: sharedAddr, Since: savedAt, Readable: true}, "What happened with Stripe webhook retry?"); ok || out != nil {
 		t.Fatalf("expected flag-off to skip copy answer, got ok=%t out=%v", ok, out)
 	}
 
 	// Enable flag for remaining checks.
-	t.Setenv("AGENTWORKS_ASK_THREADS", "1")
+	setAskThreadsForTest(t, true)
 
 	// 2. Shared synced Mac + matching topic question: answered from copy with exact age wording, no chat text in logs.
 	logBuf.Reset()

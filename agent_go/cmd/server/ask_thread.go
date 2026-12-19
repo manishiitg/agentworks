@@ -4,13 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"os"
 	"strings"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 )
 
-// The flag controls new bindings only. Never redirect an existing thread back
-// into the owner's chat on a rolling restart.
-func askThreadsEnabled() bool { return os.Getenv("AGENTWORKS_ASK_THREADS") == "1" }
+var askThreadsEnabled = func() bool { return featureflags.On(featureflags.AskThreads) }
 
 type askThreadMainKey struct{}
 

@@ -52,3 +52,22 @@ func TestLocalStageReachesOnlyRunFromSourceLaptops(t *testing.T) {
 		}
 	}
 }
+
+func TestAskThreadsHeldEvenOnSourceLaptops(t *testing.T) {
+	for _, tc := range []struct{ ring, mode string }{{"test", "local"}, {"test", "server"}, {"", "local"}} {
+		t.Setenv(RingEnv, tc.ring)
+		t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", tc.mode)
+		found := false
+		for _, status := range Statuses() {
+			if status.Name == AskThreads {
+				found = true
+				if status.Stage != StageLocal || status.On || On(AskThreads) {
+					t.Fatal("Ask rollout must stay held until integration is complete")
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing Ask flag")
+		}
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"github.com/manishiitg/mcpagent/mcpclient"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/chathistory"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
@@ -3426,6 +3427,8 @@ func (m *BotConversationManager) buildQueryRequestForActive(active *activeBotSes
 	return req
 }
 
+var slackAskThreadsEnabled = func() bool { return featureflags.On(featureflags.AskThreads) }
+
 // turnRequestForActive builds a later turn for an active session: through the
 // profile-turn builder when the session runs in a product profile's
 // conversation (so every turn carries that profile), else the generic bot
@@ -3445,7 +3448,7 @@ func (m *BotConversationManager) turnRequestForActive(active *activeBotSession, 
 			msg := BotIncomingMessage{Platform: platform, WorkspaceUserID: userID, ChannelID: threadID.ChannelID, ThreadTS: threadID.ThreadTS, Text: query, IsMention: true, PresetProfile: profileRoute, ResumeSessionID: sessionID, DirectMessage: directMessage && platform == "slack"}
 			// Take the sender from this admitted event, never the last writer
 			// of active.Metadata (a Slack thread can have several senders).
-			slackEvent := platform == "slack" && !msg.DirectMessage && os.Getenv("AGENTWORKS_ASK_THREADS") == "1"
+			slackEvent := platform == "slack" && !msg.DirectMessage && slackAskThreadsEnabled()
 			if slackEvent {
 				msg.UserID, msg.UserName, msg.UserEmail = incoming.UserID, incoming.UserName, incoming.UserEmail
 				msg.ConnectionID, msg.MessageTS = incoming.ConnectionID, incoming.MessageTS
