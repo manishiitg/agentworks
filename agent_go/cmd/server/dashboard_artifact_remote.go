@@ -17,22 +17,26 @@ type remoteTeamPage struct {
 	By       string `json:"shared_by"`
 }
 
-// Never infer a remote URL from a local code alone. Verify the actual signed-in
-// reader route, including its Team and the full current self-contained document.
-func verifiedTeamPageURL(server, team, project, id, code, title, page string, got remoteTeamPage) string {
+// Never infer a remote URL from a local code alone. Verify the actual signed-in reader route, its Team and the copy's
+// stamp: which project, page and code it is. current is false while the server still has an earlier version; the link
+// is the same page and shows the new version once the Team's folder has synced.
+func verifiedTeamPageURL(server, team, project, id, code, title, page string, got remoteTeamPage) (link string, current bool) {
 	u, err := url.Parse(server)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !validDashboardShortCode(code) || !got.TeamCopy || team == "" || got.Team != team {
-		return ""
+		return "", false
 	}
 	meta := map[string]any{}
 	addShareabilityMetadata(meta, server)
 	if meta["shareable"] != true {
-		return ""
+		return "", false
 	}
-	if got.HTML != dashboardTeamStamp(page, dashboardTeamMark{ID: id, Project: project, Code: code, By: got.By, Title: title}) {
-		return ""
+	var copied crewTeamArtifact
+	copied.readStamp([]byte(got.HTML[:min(len(got.HTML), 8<<10)]))
+	if !copied.ownedBy(project, id) || copied.Code != code {
+		return "", false
 	}
-	return strings.TrimRight(server, "/") + "/d/" + code
+	current = got.HTML == dashboardTeamStamp(page, dashboardTeamMark{ID: id, Project: project, Code: code, By: got.By, Title: title})
+	return strings.TrimRight(server, "/") + "/d/" + code, current
 }
 
 func (api *StreamingAPI) addTeamPageURL(ctx context.Context, c *UserClaims, t dashboardTarget, id, short string, out map[string]any) {
@@ -53,7 +57,7 @@ func (api *StreamingAPI) addTeamPageURL(ctx context.Context, c *UserClaims, t da
 	if err != nil || source.Snapshot == nil || !source.Snapshot.Artifact {
 		return
 	}
-	page, err := dashboards.SelfContained(source.Snapshot.Files)
+	page, err := dashboardTeamPage(*source.Snapshot)
 	if err != nil {
 		return
 	}
@@ -61,13 +65,15 @@ func (api *StreamingAPI) addTeamPageURL(ctx context.Context, c *UserClaims, t da
 	reason := "unavailable"
 	if crewTeamRemoteJSON(ctx, c.UserID, conn, http.MethodGet, "/api/dashboards/by-code/"+code, nil, &copy) == nil {
 		reason = "copy_mismatch"
-		if link := verifiedTeamPageURL(conn.Server, b.PeerProjectID, t.ID, id, code, source.Snapshot.Title, page, copy); link != "" {
+		if link, current := verifiedTeamPageURL(conn.Server, b.PeerProjectID, t.ID, id, code, source.Snapshot.Title, page, copy); link != "" {
 			// The Team's server copy is the link people get (owner, 18 Dec, #8988); the Mac's own stays as local_url.
 			out["local_url"], out["url"] = out["url"], link
 			out["shareable"], out["scope"] = true, "team"
 			delete(out, "warning")
 			out["authentication"] = "Opens for signed-in people in this project's Team. This URL grants no access."
-			reason = "verified"
+			if reason = "verified"; !current {
+				reason = "updating" // the copy there is this page, one version behind until the next sync
+			}
 		}
 	}
 	out["online_status"] = reason

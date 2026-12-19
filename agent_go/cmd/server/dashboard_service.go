@@ -735,7 +735,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 	}
 	result, err := dashboardWorkspaceRequest(r.Context(), req)
 	if err != nil {
-		log.Printf("[DASHBOARD_REQUEST] failed: action=%q kind=%q project_id=%q dashboard_id=%q document_path=%q status=%d", args.Action, target.Kind, target.ID, args.ID, args.Document, wf.StatusCode(err))
+		log.Printf("[DASHBOARD_REQUEST] failed: action=%q kind=%q project_id=%q dashboard_id=%q document_path=%q status=%d reason=%q", args.Action, target.Kind, target.ID, args.ID, args.Document, wf.StatusCode(err), dashboardFailureReason(err))
 		dashboardError(w, err)
 		return
 	}
@@ -881,6 +881,13 @@ func (api *StreamingAPI) dashboardDocumentAction(w http.ResponseWriter, r *http.
 		api.addTeamPageURL(r.Context(), claims, target, artifactID, shortURL, out)
 		externalJSON(w, out)
 	}
+}
+
+// dashboardFailureReason is a refusal's first two lines: a compile error names the problem there and quotes the page after.
+func dashboardFailureReason(err error) string {
+	lines := strings.SplitN(err.Error(), "\n", 3)
+	reason := []rune(strings.Join(lines[:min(len(lines), 2)], " "))
+	return string(reason[:min(len(reason), 300)])
 }
 
 func dashboardFileGuard(claims *UserClaims) *wf.FolderGuard {
