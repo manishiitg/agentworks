@@ -446,10 +446,11 @@ func formatApprovedFunctionResumeMessage(call *crewFunctionCall, snap map[string
 
 // verifyFunctionApprovalAskInbox checks that sessionID is still the receiving
 // execution session bound to inboxID (never the publisher's AskMainSession),
-// returning the session owner if resolved from the mailbox.
-func verifyFunctionApprovalAskInbox(ctx context.Context, inboxID, sessionID string) (owner string, ok bool, reason string) {
+// matches the original asker, and still passes live conversation admission.
+func (api *StreamingAPI) verifyFunctionApprovalAskInbox(ctx context.Context, inboxID, sessionID, requestedBy string) (owner string, ok bool, reason string) {
 	inboxID = strings.TrimSpace(inboxID)
 	sessionID = strings.TrimSpace(sessionID)
+	requestedBy = strings.TrimSpace(requestedBy)
 	if inboxID == "" || sessionID == "" {
 		return "", false, "missing_inbox_or_session"
 	}
@@ -461,15 +462,58 @@ func verifyFunctionApprovalAskInbox(ctx context.Context, inboxID, sessionID stri
 		if c.ID != inboxID {
 			continue
 		}
-		for _, e := range c.Endpoints {
+		for idx, e := range c.Endpoints {
 			if e.ReplyInbox != inboxID {
 				continue
 			}
 			if e.Session != sessionID {
 				return "", false, "inbox_session_mismatch"
 			}
-			if boundAskThread(e) && e.AskMainSession != "" && e.Session == e.AskMainSession {
+			if e.AskRollback {
+				return "", false, "ask_rollback_refused"
+			}
+			if e.AskMainSession != "" && (sessionID == e.AskMainSession || e.Session == e.AskMainSession) {
 				return "", false, "ask_main_session_refused"
+			}
+			otherIdx := 1 - idx
+			other := c.Endpoints[otherIdx]
+			if requestedBy != "" {
+				if e.PublishedAsker != "" && sanitizeUserIDForPath(e.PublishedAsker) != sanitizeUserIDForPath(requestedBy) {
+					return "", false, "inbox_caller_mismatch"
+				}
+				if pa := publishedAsker(other); pa != "" && sanitizeUserIDForPath(pa) != sanitizeUserIDForPath(requestedBy) {
+					return "", false, "inbox_caller_mismatch"
+				}
+				if userAccessForClaims(&UserClaims{UserID: requestedBy}).Disabled {
+					return "", false, "caller_disabled"
+				}
+			}
+			if e.UserID != "" && userAccessForClaims(&UserClaims{UserID: e.UserID}).Disabled {
+				return "", false, "owner_disabled"
+			}
+			if api != nil && api.agentMessageSessionClosed(sessionID) {
+				return "", false, "session_closed"
+			}
+			var lastAsk agentMessage
+			hasLastAsk := false
+			for i := len(c.Messages) - 1; i >= 0; i-- {
+				if c.Messages[i].From == otherIdx {
+					lastAsk = c.Messages[i]
+					hasLastAsk = true
+					break
+				}
+			}
+			if api != nil && hasLastAsk {
+				if err := api.recheckAgentMessageAdmission(ctx, c, lastAsk); err != nil {
+					return "", false, "admission_refused"
+				}
+			} else {
+				if err := validateMessageDestination(ctx, e); err != nil {
+					return "", false, "admission_refused"
+				}
+				if err := recheckAgentConversationContact(ctx, c); err != nil {
+					return "", false, "admission_refused"
+				}
 			}
 			return strings.TrimSpace(e.UserID), true, ""
 		}
@@ -480,8 +524,9 @@ func verifyFunctionApprovalAskInbox(ctx context.Context, inboxID, sessionID stri
 
 // buildFunctionApprovalResumeRequest constructs the queued continuation turn
 // for call.CallerSessionID. Ask-origin calls strictly preserve CrewAskReadOnly,
-// PinRunMode, guest/asker attribution, and the trusted ReplyInbox, and fail
-// closed if the receiving inbox no longer binds call.CallerSessionID.
+// PinRunMode, guest/asker attribution, and the trusted ReplyInbox, recheck live
+// admission, and fail closed if the receiving inbox no longer binds
+// call.CallerSessionID or would fall back to Main.
 func (api *StreamingAPI) buildFunctionApprovalResumeRequest(ctx context.Context, call *crewFunctionCall, summary string) (sessionID, owner string, req QueryRequest, failReason string) {
 	call.mu.Lock()
 	sessionID = strings.TrimSpace(call.CallerSessionID)
@@ -498,9 +543,16 @@ func (api *StreamingAPI) buildFunctionApprovalResumeRequest(ctx context.Context,
 	inboxOwner := ""
 	if inboxID != "" {
 		var ok bool
-		inboxOwner, ok, failReason = verifyFunctionApprovalAskInbox(ctx, inboxID, sessionID)
+		inboxOwner, ok, failReason = api.verifyFunctionApprovalAskInbox(ctx, inboxID, sessionID, requestedBy)
 		if !ok {
 			return sessionID, "", QueryRequest{}, failReason
+		}
+	} else {
+		if api != nil && api.agentMessageSessionClosed(sessionID) {
+			return sessionID, "", QueryRequest{}, "session_closed"
+		}
+		if requestedBy != "" && userAccessForClaims(&UserClaims{UserID: requestedBy}).Disabled {
+			return sessionID, "", QueryRequest{}, "caller_disabled"
 		}
 	}
 	if api != nil {
@@ -511,6 +563,9 @@ func (api *StreamingAPI) buildFunctionApprovalResumeRequest(ctx context.Context,
 	}
 	if owner == "" {
 		return sessionID, "", QueryRequest{}, "no_owner"
+	}
+	if userAccessForClaims(&UserClaims{UserID: owner}).Disabled {
+		return sessionID, "", QueryRequest{}, "owner_disabled"
 	}
 	req = QueryRequest{
 		Query:          summary,

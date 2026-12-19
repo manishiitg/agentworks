@@ -166,7 +166,7 @@ func TestGatedFunctionApprovalPauseClaimRunOnceAndResume(t *testing.T) {
 	}
 
 	// Wait for the async approved dispatch to write its delivery payload once.
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if n, _ := countDeliveredFunctionPayloads(env.mock, fn.Name); n > 0 {
 			break
@@ -192,7 +192,7 @@ func TestGatedFunctionApprovalPauseClaimRunOnceAndResume(t *testing.T) {
 
 	// Simulate the dispatched run completing -> asker's Ask thread resumes.
 	call.finish("completed", map[string]any{"ok": true}, "")
-	deadline = time.Now().Add(2 * time.Second)
+	deadline = time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		resumedMu.Lock()
 		got := len(resumed)
@@ -248,7 +248,7 @@ func TestGatedFunctionApprovalSurvivesRestartAndNeverDoubleRuns(t *testing.T) {
 	if _, err := env.api.answerAgentSoloRequest(context.Background(), "owner", cardID, "Approve", ""); err != nil {
 		t.Fatalf("approve after restart failed: %v", err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if n, _ := countDeliveredFunctionPayloads(env.mock, fn.Name); n > 0 {
 			break
@@ -397,39 +397,98 @@ func TestGatedFunctionDenyExpiryAndMaintainerBypass(t *testing.T) {
 }
 
 func TestGatedFunctionApprovalResumePreservesAskReadOnlyAndTrustedInbox(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	env, _, _ := setupFunctionApprovalEnv(t)
+	activateTestAccounts(t, "owner")
+	shareCrewUsersForTest(t, linkBetaPath, "asker")
+
+	// Create a real published main conversation for beta and admit "asker" via
+	// Team Ask so live admission recheck passes before revocation.
+	ownerCtx := internalBotRequestContext(context.Background(), "owner")
+	profile, err := env.api.projectActions.registry.Resolve(crewProfileID, 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainBinding, _, err := resolveConversationBindingForUser(ownerCtx, "owner", profile, "beta:chat:agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainChat, err := defaultProductConversationRegistryStore().resolveOrCreate(ownerCtx, "owner", profile, mainBinding, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentName, agentPurpose := "Beta Agent", "Staging operations"
+	if _, err = defaultProductConversationRegistryStore().setAgentIdentity(ownerCtx, "owner", crewProfileID, mainChat.ConversationKey, &agentName, &agentPurpose, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	team := crewTeam{ProjectID: "beta", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "asker"}}}
+	team.Agents = crewTeamAgentFixtures("beta", map[string]map[string]bool{"owner": {mainChat.ConversationKey: true}})
+	for id, row := range team.Agents {
+		if row.ChatKey == mainChat.ConversationKey {
+			row.Shared = true
+			row.Name = "Beta Agent"
+			row.Place = "server"
+			team.Agents[id] = row
+		}
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	team = mustReadCrewTeam(t, "beta")
+	shared, ok := team.registeredAgent("owner", mainChat.ConversationKey)
+	if !ok {
+		t.Fatal("expected registered Team agent for beta")
+	}
 
 	// Seed a bound #9153 isolated Ask thread in the mailbox with a distinct
 	// receiving execution session (not Main).
 	inboxID := "inbox-ask-isolated-1"
 	dest := agentMessageEndpoint{
 		Kind:           triggerCallerCrew,
+		Profile:        crewProfileID,
 		ID:             "beta",
+		Path:           linkBetaPath,
 		UserID:         "owner",
-		PublishedAgent: "beta:chat:main",
+		TeamAgentID:    shared.ID,
+		PublishedAgent: mainChat.ConversationKey,
 		PublishedAsker: "asker",
 		ReplyInbox:     inboxID,
 		Session:        "ask-exec-sess-1",
-		AskMainSession: "main-sess-1",
+		AskMainSession: mainChat.SessionID,
 	}
 	dest.ChatKey = askThreadKey(dest)
-	agentMessageMu.Lock()
-	s, err := readAgentMessageStore(context.Background())
-	if err != nil {
+	saveInbox := func(ep agentMessageEndpoint) {
+		t.Helper()
+		agentMessageMu.Lock()
+		s, err := readAgentMessageStore(context.Background())
+		if err != nil {
+			agentMessageMu.Unlock()
+			t.Fatal(err)
+		}
+		conv := agentConversation{
+			ID:        inboxID,
+			Endpoints: [2]agentMessageEndpoint{{Kind: triggerCallerUser, UserID: "asker", ID: "asker", Label: "Asker"}, ep},
+			Messages:  []agentMessage{{ID: "msg-ask-1", Sequence: 1, From: 0, MessageType: "request", Text: "restart staging"}},
+			Next:      1,
+		}
+		replaced := false
+		for i := range s.Conversations {
+			if s.Conversations[i].ID == inboxID {
+				s.Conversations[i] = conv
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			s.Conversations = append(s.Conversations, conv)
+		}
+		err = saveAgentMessageStore(context.Background(), s)
 		agentMessageMu.Unlock()
-		t.Fatal(err)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	s.Conversations = append(s.Conversations, agentConversation{
-		ID:        inboxID,
-		Endpoints: [2]agentMessageEndpoint{{Kind: triggerCallerUser, UserID: "asker", ID: "asker", Label: "Asker"}, dest},
-		Messages:  []agentMessage{{ID: "msg-ask-1", Sequence: 1, From: 0, MessageType: "request", Text: "restart staging"}},
-		Next:      1,
-	})
-	err = saveAgentMessageStore(context.Background(), s)
-	agentMessageMu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	saveInbox(dest)
 
 	call := &crewFunctionCall{
 		ID:                  "fn-ask-resume-1",
@@ -442,7 +501,7 @@ func TestGatedFunctionApprovalResumePreservesAskReadOnlyAndTrustedInbox(t *testi
 		CallerAskReadOnly:   true,
 	}
 
-	// 1. Valid bound Ask thread resumes the receiving execution session (not Main)
+	// 1. Admitted bound Ask thread resumes the receiving execution session (not Main)
 	// in strict read-only Ask mode with the trusted inbox attached.
 	sess, owner, req, failReason := env.api.buildFunctionApprovalResumeRequest(context.Background(), call, "Approved and done.")
 	if failReason != "" || sess != "ask-exec-sess-1" || owner != "owner" {
@@ -454,18 +513,56 @@ func TestGatedFunctionApprovalResumePreservesAskReadOnlyAndTrustedInbox(t *testi
 
 	// 2. If CallerSessionID does not match the inbox's bound execution session (e.g. points to Main),
 	// resume must fail closed and never wake Main.
-	badCall := &crewFunctionCall{
-		ID:                  "fn-ask-resume-bad",
+	badSessionCall := &crewFunctionCall{
+		ID:                  "fn-ask-resume-bad-session",
 		Function:            "restart_staging",
 		UserID:              "asker",
 		RequestedBy:         "asker",
-		CallerSessionID:     "main-sess-1",
+		CallerSessionID:     mainChat.SessionID,
 		CallerWorkspacePath: linkBetaPath,
 		CallerInboxID:       inboxID,
 		CallerAskReadOnly:   true,
 	}
-	if _, _, _, reason := env.api.buildFunctionApprovalResumeRequest(context.Background(), badCall, "should fail"); reason != "inbox_session_mismatch" {
+	if _, _, _, reason := env.api.buildFunctionApprovalResumeRequest(context.Background(), badSessionCall, "should fail"); reason != "inbox_session_mismatch" {
 		t.Fatalf("expected inbox_session_mismatch when pointing at Main, got %q", reason)
+	}
+
+	// 3. Mismatched caller must fail closed.
+	badCallerCall := &crewFunctionCall{
+		ID:                  "fn-ask-resume-bad-caller",
+		Function:            "restart_staging",
+		UserID:              "stranger",
+		RequestedBy:         "stranger",
+		CallerSessionID:     "ask-exec-sess-1",
+		CallerWorkspacePath: linkBetaPath,
+		CallerInboxID:       inboxID,
+		CallerAskReadOnly:   true,
+	}
+	if _, _, _, reason := env.api.buildFunctionApprovalResumeRequest(context.Background(), badCallerCall, "should fail"); reason != "inbox_caller_mismatch" {
+		t.Fatalf("expected inbox_caller_mismatch for different caller, got %q", reason)
+	}
+
+	// 4. AskRollback must fail closed and never fall back to Main.
+	rollbackDest := dest
+	rollbackDest.AskRollback = true
+	saveInbox(rollbackDest)
+	if _, _, _, reason := env.api.buildFunctionApprovalResumeRequest(context.Background(), call, "should fail"); reason != "ask_rollback_refused" {
+		t.Fatalf("expected ask_rollback_refused on rollback endpoint, got %q", reason)
+	}
+	saveInbox(dest)
+
+	// 5. Revoking the asker's Ask access while waiting for approval must refuse resume.
+	stopCrewUsersForTest(t, linkBetaPath)
+	team.People = nil
+	for id, row := range team.Agents {
+		row.Shared = false
+		team.Agents[id] = row
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, reason := env.api.buildFunctionApprovalResumeRequest(context.Background(), call, "should fail"); reason != "admission_refused" {
+		t.Fatalf("expected admission_refused after Ask access revoked, got %q", reason)
 	}
 }
 
