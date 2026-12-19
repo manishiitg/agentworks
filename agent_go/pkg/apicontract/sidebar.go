@@ -193,6 +193,8 @@ type SidebarWorkFileSet struct {
 // SidebarAgent is one open side tab of a Code or Crew project as returned by
 // GET/POST /api/agent-profiles/{id}/side-chats.
 type SidebarAgent struct {
+	// Icon is an online agent's own icon: one emoji or a small data: picture (#9057).
+	Icon             string `json:"icon,omitempty"`
 	ContinuedFromMac string `json:"continued_from_mac,omitempty"`
 	// ContinuedOnline names the online agent this Mac chat continued as: siblings, not a worker (#8053).
 	ContinuedOnline string `json:"continued_online,omitempty"`

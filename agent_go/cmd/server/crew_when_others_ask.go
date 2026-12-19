@@ -29,6 +29,8 @@ type crewTeamAgentRule struct {
 	Features         string `json:"features,omitempty"`
 	Responsibilities string `json:"responsibilities,omitempty"`
 	WhenOthersAsk    string `json:"when_others_ask,omitempty"`
+	// Icon is one emoji or a small picture (crew_agent_icon.go).
+	Icon string `json:"icon,omitempty"`
 	// WhenAsks are per-person lines ("When <person> asks: …") by user ID, added to that person's asks only (#8197).
 	WhenAsks map[string]string `json:"when_asks,omitempty"`
 	// QuestionsOnly: others may send only a listed question (its examples); its person and pairs are unaffected.
@@ -80,7 +82,14 @@ var errWhenOthersAskTooLong = fmt.Errorf("keep the rule under %d characters", wh
 
 // saveCrewAgentRule saves the person's own card and limits for one of their agents (nil leaves a part as it is). Only
 // the agent's own person may (crewTeamOwnAgent).
-func saveCrewAgentRule(ctx context.Context, project, person, key string, text, features, responsibilities *string) (crewTeamAgentRule, error) {
+func saveCrewAgentRule(ctx context.Context, project, person, key string, text, features, responsibilities, icon *string) (crewTeamAgentRule, error) {
+	if icon != nil {
+		clean, err := cleanAgentIcon(*icon)
+		if err != nil {
+			return crewTeamAgentRule{}, err
+		}
+		icon = &clean
+	}
 	if text != nil {
 		trimmed := strings.TrimSpace(*text)
 		if len([]rune(trimmed)) > whenOthersAskMaxRunes {
@@ -112,10 +121,13 @@ func saveCrewAgentRule(ctx context.Context, project, person, key string, text, f
 	if text != nil {
 		rule.WhenOthersAsk = *text
 	}
+	if icon != nil {
+		rule.Icon = *icon
+	}
 	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.Rule = rule }); err != nil {
 		return crewTeamAgentRule{}, err
 	}
-	log.Printf("[CREW_TEAM] project=%s event=agent_rule user=%s agent=%s has_features=%t has_responsibilities=%t has_rule=%t revision=%d", project, logUsernameForUserID(person), stored, rule.Features != "", rule.Responsibilities != "", rule.WhenOthersAsk != "", t.Revision)
+	log.Printf("[CREW_TEAM] project=%s event=agent_rule user=%s agent=%s has_features=%t has_responsibilities=%t has_rule=%t icon=%s revision=%d", project, logUsernameForUserID(person), stored, rule.Features != "", rule.Responsibilities != "", rule.WhenOthersAsk != "", agentIconKind(rule.Icon), t.Revision)
 	if !reflect.DeepEqual(rule, before) {
 		noteCrewTeamAgentChanged(project, person, stored)
 	}
@@ -135,6 +147,7 @@ type crewTeamAgentRuleChange struct {
 	Features         *string                             `json:"features,omitempty"`
 	Responsibilities *string                             `json:"responsibilities,omitempty"`
 	WhenOthersAsk    *string                             `json:"when_others_ask,omitempty"`
+	Icon             *string                             `json:"icon,omitempty"`
 	PairAccess       *crewPairAccess                     `json:"pair_access,omitempty"`
 	Pair             *string                             `json:"pair,omitempty"`
 	PairTimer        *string                             `json:"pair_timer,omitempty"`
@@ -154,12 +167,12 @@ func (c crewTeamAgentRuleChange) hasRawSharing() bool {
 }
 
 func (c crewTeamAgentRuleChange) empty() bool {
-	return c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && len(c.AccessChanges) == 0 && c.AskPeople == nil && c.Pair == nil && c.PairTimer == nil && c.Share == nil && c.OrgShared == nil && c.OrgAskTeams == nil && c.OrgAskPeople == nil && c.Purpose == nil && c.WhenAsks == nil && c.QuestionsOnly == nil
+	return c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.Icon == nil && len(c.AccessChanges) == 0 && c.AskPeople == nil && c.Pair == nil && c.PairTimer == nil && c.Share == nil && c.OrgShared == nil && c.OrgAskTeams == nil && c.OrgAskPeople == nil && c.Purpose == nil && c.WhenAsks == nil && c.QuestionsOnly == nil
 }
 
 // sharingOnly reports whether a change is only its Pair, Share, Ask, or Org Ask settings.
 func (c crewTeamAgentRuleChange) sharingOnly() bool {
-	return !c.empty() && c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.Purpose == nil && c.WhenAsks == nil && c.QuestionsOnly == nil
+	return !c.empty() && c.Features == nil && c.Responsibilities == nil && c.WhenOthersAsk == nil && c.Icon == nil && c.Purpose == nil && c.WhenAsks == nil && c.QuestionsOnly == nil
 }
 
 // errCrewShareUnknown refuses a pair other than the three choices.
@@ -177,6 +190,11 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 	}
 	if in.WhenOthersAsk != nil && len([]rune(strings.TrimSpace(*in.WhenOthersAsk))) > whenOthersAskMaxRunes {
 		return errWhenOthersAskTooLong
+	}
+	if in.Icon != nil {
+		if _, err := cleanAgentIcon(*in.Icon); err != nil {
+			return err
+		}
 	}
 	project, person, in.Key = crewTeamProjectRecordTarget(ctx, project, person, in.Key)
 	if len(in.AccessChanges) > 0 && in.hasRawSharing() {
@@ -236,8 +254,8 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 			return err
 		}
 	}
-	if in.Features != nil || in.Responsibilities != nil || in.WhenOthersAsk != nil {
-		if _, err := saveCrewAgentRule(ctx, project, person, in.Key, in.WhenOthersAsk, in.Features, in.Responsibilities); err != nil {
+	if in.Features != nil || in.Responsibilities != nil || in.WhenOthersAsk != nil || in.Icon != nil {
+		if _, err := saveCrewAgentRule(ctx, project, person, in.Key, in.WhenOthersAsk, in.Features, in.Responsibilities, in.Icon); err != nil {
 			return err
 		}
 	}

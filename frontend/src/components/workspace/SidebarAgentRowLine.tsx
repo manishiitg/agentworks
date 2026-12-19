@@ -1,6 +1,7 @@
 import { ArrowLeftRight, Eye, GripVertical } from 'lucide-react'
 import { useEffect, useState, type ComponentProps } from 'react'
 import { Avatar, type AvatarFields } from '../ui/Avatar'
+import { AgentFace } from '../../products/work/AgentFace'
 import { AgentInTeamMark, type AgentTeamShare } from '../chat/AgentInTeamMark'
 import { formatRemainingMinutes } from '../../products/work/sharedAgentPins'
 import { AgentMark, AgentPlaceMark, AgentSetupMark, enabledAgentAutomations, shortAgo } from '../chat/AgentIcon'
@@ -50,10 +51,12 @@ export const agentRowThemeProps = (state: AgentMenuState, active: boolean) =>
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, name, continuedFromMac, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, personAvatar, unifiedShare = false, pairExpiresAt, teamShare, setup, place, placeLabel, space, source, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
+export function AgentRowLine({ agentId, projectId, name, icon, continuedFromMac, title, workerFor, forwardAt, pendingDraftCount = 0, pendingDraftLabel, nextPick = false, person, personAvatar, unifiedShare = false, pairExpiresAt, teamShare, setup, place, placeLabel, space, source, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick, onPrefetch }: {
   agentId?: string
   projectId?: string
   name: string
+  /** The agent's own icon (#9057). */
+  icon?: string
   continuedFromMac?: string
   /** This Mac chat's online sibling (#8053): it runs on its own and either can message the other. */
   title?: string
@@ -147,7 +150,7 @@ export function AgentRowLine({ agentId, projectId, name, continuedFromMac, title
   return <button type="button" role="listitem" data-testid={TID.SIDEBAR_AGENT} data-id={agentId} data-project-id={projectId} data-status={state || 'idle'} data-selected={active ? 'true' : undefined} data-contains-active={!active && containsActive ? 'true' : undefined} data-nested={nested ? 'true' : undefined} title={rowTitle} aria-current={active ? 'page' : undefined} onClick={onClick} onPointerEnter={!active ? onPrefetch : undefined} onPointerDown={!active ? onPrefetch : undefined}
     className={`group ${nested ? sidebarNestedAgentRowClass : sidebarAgentRowClass} gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pr-11 ${rowTone}`}>
     {grip && <GripVertical aria-hidden="true" className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground" />}
-    {unifiedShare && person && <Avatar name={person} {...personAvatar} className="h-4 w-4 shrink-0 rounded-full text-[8px]" />}
+    <AgentFace icon={icon} className="h-4 w-4 text-xs">{unifiedShare && person && <Avatar name={person} {...personAvatar} className="h-4 w-4 shrink-0 rounded-full text-[8px]" />}</AgentFace>
     {/* Every row keeps one clean left text spine (#6103): status, pair and worker marks live in the right-hand column. */}
     <span className="block min-w-0 truncate">{name}</span>
     {/* Where it runs (owner, 15 Nov); external From Claude Code sessions keep an always-visible Claude mark (#8241). */}

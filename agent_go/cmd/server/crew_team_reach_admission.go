@@ -286,6 +286,9 @@ func crewTeamBridgeDirectoryItemsWithLoader(reaches, own []crewTeamReachableAgen
 			if rule.WhenOthersAsk != "" {
 				item["when_others_ask"] = rule.WhenOthersAsk
 			}
+			if rule.Icon != "" {
+				item["icon"] = rule.Icon
+			}
 		}
 		if row.ChatReadable {
 			item["can_read_chat"] = true

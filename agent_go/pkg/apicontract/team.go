@@ -730,6 +730,8 @@ type TeamPanelRuntime struct {
 
 // TeamReachableAgent is one agent the viewer may discover and message as a Team member.
 type TeamReachableAgent struct {
+	// Icon is one emoji or a small data: picture (#9057).
+	Icon     string   `json:"icon,omitempty"`
 	Purpose  string   `json:"purpose,omitempty"`
 	Examples []string `json:"examples,omitempty"`
 	UserAvatarFields
@@ -901,6 +903,7 @@ type TeamTabAgent struct {
 	Features         string                 `json:"features,omitempty"`
 	Responsibilities string                 `json:"responsibilities,omitempty"`
 	WhenOthersAsk    string                 `json:"when_others_ask"`
+	Icon             string                 `json:"icon,omitempty"`
 	// WhenAsks are its person's per-person lines (shown to its person only); QuestionsOnly: others may send only a
 	// listed question (#8197).
 	WhenAsks        []TeamWhenAsk `json:"when_asks,omitempty"`
@@ -1289,6 +1292,7 @@ type TeamAgentRulePatch struct {
 	Features         *string                 `json:"features,omitempty"`
 	Responsibilities *string                 `json:"responsibilities,omitempty"`
 	WhenOthersAsk    *string                 `json:"when_others_ask,omitempty"`
+	Icon             *string                 `json:"icon,omitempty"`
 	PairAccess       *TeamPairAccess         `json:"pair_access,omitempty"`
 	Pair             *string                 `json:"pair,omitempty"`
 	PairTimer        *string                 `json:"pair_timer,omitempty"`
@@ -1377,6 +1381,7 @@ type OrgSharedBot struct {
 	Examples      []string                `json:"examples"`
 	QuestionsOnly bool                    `json:"questions_only"`
 	WhenOthersAsk string                  `json:"when_others_ask,omitempty"`
+	Icon          string                  `json:"icon,omitempty"`
 	Functions     []OrgBotFunctionSummary `json:"functions"`
 	ConnectionID  string                  `json:"connection_id,omitempty"`
 	ServerName    string                  `json:"server_name,omitempty"`

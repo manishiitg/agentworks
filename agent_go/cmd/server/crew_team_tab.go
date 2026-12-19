@@ -270,7 +270,7 @@ func (api *StreamingAPI) handleCrewTeamTab(w http.ResponseWriter, r *http.Reques
 
 // Both project and Team tabs render the same card. Only the owner sees per-person guidance.
 func applyTeamCardRule(row *crewTeamTabAgent, t crewTeam, rule crewTeamAgentRule, ownerName string) {
-	row.Features, row.Responsibilities = rule.Features, rule.Responsibilities
+	row.Features, row.Responsibilities, row.Icon = rule.Features, rule.Responsibilities, rule.Icon
 	row.WhenOthersAsk, row.HasRule, row.CanEditRule = rule.WhenOthersAsk, rule.WhenOthersAsk != "", row.Mine
 	row.WhenOthersLine = crewTeamWhenOthersLine(rule, ownerName, row.Mine)
 	row.QuestionsOnly = rule.QuestionsOnly
@@ -779,7 +779,7 @@ func crewTeamSoloAgents(ctx context.Context, t crewTeam, setups crewTabSetupSour
 	for _, a := range agents {
 		rule := t.agentRule(t.OwnerID, crewTeamRuleKey(ctx, t, t.OwnerID, a.ChatKey))
 		row := crewTeamTabAgent{UserAvatarFields: avatarFieldsFor(t.OwnerID, t.ProjectID), ID: a.ID, Kind: t.Agents[a.ID].Kind, Key: a.ID, WatchKey: a.ChatKey, Name: a.Name, Fixed: "Only you", OwnerID: t.OwnerID, OwnerName: name, Mine: true, Place: apicontract.SidebarProjectLocation(a.Place), Tab: a.Tab,
-			Uses: []crewTeamAgentUse{}, Features: rule.Features, Responsibilities: rule.Responsibilities, WhenOthersAsk: rule.WhenOthersAsk, HasRule: rule.WhenOthersAsk != "", CanEditRule: true,
+			Uses: []crewTeamAgentUse{}, Features: rule.Features, Responsibilities: rule.Responsibilities, Icon: rule.Icon, WhenOthersAsk: rule.WhenOthersAsk, HasRule: rule.WhenOthersAsk != "", CanEditRule: true,
 			WhenOthersLine: crewTeamWhenOthersLine(rule, name, true), Purpose: a.Purpose, Examples: a.Examples, CanSetPurpose: true,
 			WhenAsks: crewTeamWhenAsksView(t, rule), QuestionsOnly: rule.QuestionsOnly}
 		row.Setup = setups.setup(t, a, t.OwnerID, t.OwnerID, false)

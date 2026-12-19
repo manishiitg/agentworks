@@ -95,7 +95,8 @@ function ShareTag({ row }: { row: TeamPanelAgent }) {
 
 /** All rows and live lines are already admitted/filtered by the server. */
 export type TeamPanelAgent = AvatarFields & {
- purpose?: string; features?: string; responsibilities?: string; examples?: string[]; when_others_ask?: string; questions_only?: boolean; pair_expires_at?: string
+ /** One emoji or a small data: picture. */
+ icon?: string; purpose?: string; features?: string; responsibilities?: string; examples?: string[]; when_others_ask?: string; questions_only?: boolean; pair_expires_at?: string
  projectTab?: string; connection?: string; id: string; watch_key?: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
  address?: string; in_team?: boolean; audience?: 'only_me' | 'chosen' | 'whole_team'; people?: { user_id: string; name: string }[]; shared?: boolean; org_shared?: boolean; access?: string; can_message?: boolean; chat_private_line?: string; chat_invited?: boolean; co_owner_read?: boolean; terminal?: boolean; can_fork?: boolean; pair_active?: boolean; pair_joined?: boolean; in_chat?: boolean
  machine_name?: string; machine_kind?: string

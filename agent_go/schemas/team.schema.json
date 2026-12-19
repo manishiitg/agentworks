@@ -929,6 +929,9 @@
           },
           "type": "array"
         },
+        "icon": {
+          "type": "string"
+        },
         "id": {
           "type": "string"
         },
@@ -1324,6 +1327,9 @@
         },
         "from_chat": {
           "type": "boolean"
+        },
+        "icon": {
+          "type": "string"
         },
         "org_ask_people": {
           "items": {
@@ -2692,6 +2698,9 @@
           },
           "type": "array"
         },
+        "icon": {
+          "type": "string"
+        },
         "kind": {
           "type": "string"
         },
@@ -2973,6 +2982,9 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "icon": {
+          "type": "string"
         },
         "kind": {
           "type": "string"
@@ -3311,6 +3323,9 @@
         },
         "has_rule": {
           "type": "boolean"
+        },
+        "icon": {
+          "type": "string"
         },
         "id": {
           "type": "string"

@@ -567,6 +567,7 @@ function ExpandableCrew({ account, projectId, connectionId, macCopy, selected, i
     tabId: chat.conversation_key,
     key: chat.conversation_key,
     name: chat.name || 'Agent',
+    icon: chat.icon,
     isDefault: !!chat.is_default_agent,
     forkedFrom: chat.forked_from, continuedFromMac: chat.continued_from_mac, continuedOnline: chat.continued_online,
     worker: chat.worker,

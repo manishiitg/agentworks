@@ -18,6 +18,7 @@ import { fetchSiblingSshMachines, type SiblingSshMachine } from '../products/wor
 import { useTeamTab, type TeamTabPerson } from '../products/work/teamApi'
 import type { TeamPanelAgent } from '../products/work/TeamPanel'
 import { AgentCardOnHover } from '../products/work/AgentCardPreview'
+import { AgentFace } from '../products/work/AgentFace'
 import { AgentPlaceIcon } from '../products/work/AgentPlaceIcon'
 import {
   parseUnifiedNodeFromWorkspacePath,
@@ -81,6 +82,7 @@ export interface MentionPickerItem {
   machine_name?: string
   place?: string
   machine_kind?: string
+  icon?: string
   chat_id?: string
   agent_id?: string
   online?: boolean
@@ -172,7 +174,7 @@ export function buildGroupsFromMentionPicker(
       online: item.online,
       ...(item.kind === 'team_agent' || item.kind === 'org_agent' || item.kind === 'own_agent' && item.place ? { listed: {
         id: item.id, name: item.name, purpose: item.purpose, person: item.owner || '', person_id: item.owner_id, mine: item.kind === 'own_agent',
-        address: item.target, can_message: true, online: item.online === true, place: item.place || '', machine_kind: item.machine_kind, machine_name: item.machine_name,
+        address: item.target, can_message: true, online: item.online === true, place: item.place || '', icon: item.icon, machine_kind: item.machine_kind, machine_name: item.machine_name,
       } } : {}),
       badge,
       secondaryLabel,
@@ -2081,7 +2083,7 @@ export function CrewReferencePicker({
                         {item.section === 'team' ? (
                           <Users className="h-3.5 w-3.5" />
                         ) : (
-                          <Bot className="h-3.5 w-3.5" />
+                          <AgentFace icon={item.listed?.icon} className="h-4 w-4 text-sm"><Bot className="h-3.5 w-3.5" /></AgentFace>
                         )}
                         {item.online && (
                           <span className="absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-[hsl(var(--success))] ring-1 ring-popover" />

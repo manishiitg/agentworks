@@ -351,11 +351,11 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 				UserAvatarFields: avatar, ID: card.ID, Key: card.ID, Name: name, OwnerID: card.OwnerID, OwnerName: owner,
 				Place: apicontract.SidebarProjectLocationServer, Online: true, InTeam: true, Shared: card.Shared, CanMessage: true,
 				ChatPrivateLine: crewChatPrivateLine(card.OwnerID), Address: address, Purpose: card.Purpose,
-				Examples: card.Examples, QuestionsOnly: card.Rule.QuestionsOnly, Uses: []crewTeamAgentUse{},
+				Examples: card.Examples, Icon: card.Rule.Icon, WhenOthersAsk: card.Rule.WhenOthersAsk, QuestionsOnly: card.Rule.QuestionsOnly, Uses: []crewTeamAgentUse{},
 			})
 			out.Reachable = append(out.Reachable, crewTeamPanelReach{TeamReachableAgent: crewTeamReachableAgent{
 				UserAvatarFields: avatar, Team: t.ProjectID, ID: card.ID, Kind: "agent", Name: name, PersonID: card.OwnerID,
-				Person: owner, Place: "server", Online: true, Address: address, Purpose: card.Purpose, Examples: card.Examples,
+				Person: owner, Place: "server", Online: true, Address: address, Purpose: card.Purpose, Examples: card.Examples, Icon: card.Rule.Icon,
 			}})
 			logOnChange("server_ask_card|"+t.ProjectID+"|"+viewer+"|"+card.ID, "[CREW_TEAM] event=server_ask_card project=%s viewer=%s agent=%s chat_readable=false", t.ProjectID, viewer, card.ID)
 		}
@@ -400,6 +400,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Address:          address,
 			Uses:             []crewTeamAgentUse{},
 			WhenOthersAsk:    reg.Rule.WhenOthersAsk,
+			Icon:             reg.Rule.Icon,
 			HasRule:          reg.Rule.WhenOthersAsk != "",
 			WhenOthersLine:   crewTeamWhenOthersLine(reg.Rule, ownerName, false),
 			Purpose:          reg.Purpose,
@@ -423,6 +424,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 				PersonID: binding.StorageUser, Person: ownerName,
 				Place: "server", Online: true, Audience: reg.audienceAt(pairNow),
 				Address:      address,
+				Icon:         reg.Rule.Icon,
 				ChatReadable: reg.canReadAt(viewer, pairNow),
 			},
 		})
@@ -548,6 +550,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Address:          address,
 			Uses:             []crewTeamAgentUse{},
 			WhenOthersAsk:    rule.WhenOthersAsk,
+			Icon:             reg.Rule.Icon,
 			HasRule:          rule.WhenOthersAsk != "",
 			WhenOthersLine:   crewTeamWhenOthersLine(rule, ownerName, false),
 			Purpose:          tab.Identity.Purpose,
@@ -579,6 +582,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 				Activity:         activity,
 				Audience:         reg.audience(),
 				Address:          address,
+				Icon:             reg.Rule.Icon,
 				ChatReadable:     true,
 			},
 		})

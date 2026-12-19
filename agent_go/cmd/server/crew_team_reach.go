@@ -179,6 +179,7 @@ func crewTeamReachableFrom(ctx context.Context, t crewTeam, viewer string, peopl
 				Online: online, OfflineSince: since, Activity: a.Activity, Audience: crewTeamRowAudience(t, registered), Address: address, TaskState: crewAgentRequestState(ctx, registered)}
 			row.ChatReadable = crewTeamChatReadable(t, registered, viewer)
 			row.Terminal = registered.Kind == "terminal"
+			row.Icon = registered.Rule.Icon
 			if project, isProject := crewTeamMemberProjectID(p.UserID); isProject {
 				row.OnlineProject, row.Person = project, crewTeamProjectAgentPerson(p.Name, p.UserID)
 			}
@@ -321,6 +322,7 @@ func crewTeamOwnSourceRows(ctx context.Context, t crewTeam, viewer string) []cre
 			Online: online, OfflineSince: since, Activity: a.Activity, Audience: crewTeamRowAudience(t, registered), Address: address, TaskState: crewAgentRequestState(ctx, registered)}
 		row.ChatReadable = crewTeamChatReadable(t, registered, viewer)
 		row.Terminal = registered.Kind == "terminal"
+		row.Icon = registered.Rule.Icon
 		if project, isProject := crewTeamMemberProjectID(registered.OwnerID); isProject {
 			// An online project's agent runs on the server around the clock, as its project identity.
 			row.Online, row.OfflineSince, row.PersonID, row.OnlineProject = true, time.Time{}, registered.OwnerID, project

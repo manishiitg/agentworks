@@ -201,6 +201,11 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 	// agent (owner, 25 Nov, #4046: a project has no description). The left menu's person headings tell two people's
 	// Mains apart.
 	joinDefault := crewTeamJoinAgentDefaults(userID, projectID, slot.binding.WorkspacePath)
+	// An online agent's icon is on the project's Team record, next to its limits.
+	var team crewTeam
+	if !IsLocalMode() && crewLivesOnServer(projectID) {
+		team, _ = readCrewTeam(projectID)
+	}
 	for _, tab := range owned {
 		record := tab.Record
 		// /btw and /review copies are not tabs of the strip.
@@ -218,6 +223,9 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 			Purpose: tab.Identity.Purpose, Examples: tab.Identity.Examples,
 			Pinned: !tab.Identity.Unpinned, Position: tab.Identity.Position,
 			HasInstructions: tab.OwnerID == userID && strings.TrimSpace(tab.Identity.Instructions) != "",
+		}
+		if agent, ok := team.registeredAgent(tab.OwnerID, record.ConversationKey); ok {
+			row.Icon = agent.Rule.Icon
 		}
 		if ownMain && main == nil && r.URL.Query().Get("with_default") == "1" {
 			main = &row

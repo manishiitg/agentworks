@@ -9,6 +9,7 @@ import type { TeamTarget } from './teamApi'
 import type { TeamSharedAgent } from '../../generated/team'
 import { orgAgentsApi, type OrgSharedBot } from '../../api/orgAgents'
 import { useChatStore } from '../../stores/useChatStore'
+import { AgentFace } from './AgentFace'
 import { agentPlace, AgentPlaceIcon } from './AgentPlaceIcon'
 import { onlineAgentRow, onlineAskTarget, sameAgent, useOnlineAgents } from './onlineAgents'
 import { openListedOwnAgent } from './openOwnOnlineAgent'
@@ -280,8 +281,8 @@ export function TeamRoutes({
             <button type="button" aria-label={'View profile for ' + row.name} aria-description={owner}
               aria-expanded={visible} onClick={toggle} title={owner}
               className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring ${place?.off ? 'opacity-50' : ''}`}>
-              <Avatar name={row.person || owner} avatar_url={row.avatar_url} avatar_color={row.avatar_color}
-                avatar_icon={row.avatar_icon} connection={row.connection ?? target.connection} className="size-5 text-[10px]" />
+              <AgentFace icon={row.icon} className="size-5 text-sm"><Avatar name={row.person || owner} avatar_url={row.avatar_url} avatar_color={row.avatar_color}
+                avatar_icon={row.avatar_icon} connection={row.connection ?? target.connection} className="size-5 text-[10px]" /></AgentFace>
             </button>
             <button type="button" className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${place?.off ? 'opacity-60' : ''}`}
               aria-expanded={!team || row.mine || unifiedShare ? undefined : question === row.id} aria-label={`${actionLabel} ${row.name}`}

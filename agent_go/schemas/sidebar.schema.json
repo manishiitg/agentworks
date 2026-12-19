@@ -246,6 +246,9 @@
         "has_instructions": {
           "type": "boolean"
         },
+        "icon": {
+          "type": "string"
+        },
         "is_default_agent": {
           "type": "boolean"
         },

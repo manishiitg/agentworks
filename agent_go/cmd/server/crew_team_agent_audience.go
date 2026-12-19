@@ -172,7 +172,7 @@ func (t crewTeam) withSharingModel(pairs map[string]crewTeamOldPair) crewTeam {
 
 // empty: no choice was made on this agent (every part at its default).
 func (r crewTeamAgentRule) empty() bool {
-	return r.Features == "" && r.Responsibilities == "" && r.WhenOthersAsk == "" && len(r.WhenAsks) == 0 && !r.QuestionsOnly
+	return r.Features == "" && r.Responsibilities == "" && r.WhenOthersAsk == "" && r.Icon == "" && len(r.WhenAsks) == 0 && !r.QuestionsOnly
 }
 
 // withoutChosenAudience is the one-off migration (owner, 12 Dec; delete with the Audience/People fields once every

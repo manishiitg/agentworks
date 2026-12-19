@@ -588,6 +588,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 				"name":           bot.Name,
 				"purpose":        bot.Purpose,
 				"examples":       bot.Examples,
+				"icon":           bot.Icon,
 				"questions_only": bot.QuestionsOnly,
 				"yours":          false,
 				"online":         true,
@@ -654,7 +655,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 				"id": bot.Address, "target": bot.Address, "agent_id": bot.ID,
 				"owner_id": bot.MakerID, "owner": bot.MakerName,
 				"chat_id": bot.ChatKey, "crew_id": bot.ProjectID, "crew_name": bot.ProjectName,
-				"name": bot.Name, "purpose": bot.Purpose, "examples": bot.Examples,
+				"name": bot.Name, "purpose": bot.Purpose, "examples": bot.Examples, "icon": bot.Icon,
 				"online": true, "can_message": true, "presence": "Online 24/7", "delivery_mode": "on_request",
 				"reach": "messages action=send(target=<id>); it answers in the returned inbox_id",
 			})

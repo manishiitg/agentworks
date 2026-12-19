@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  Bot,
   Building2,
   Check,
   ChevronDown,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react'
 import { orgAgentsApi, type OrgAgentTargetsResponse } from '../../api/orgAgents'
 import { Avatar } from '../../components/ui/Avatar'
+import { AgentFace } from './AgentFace'
 import { runsOnMac } from './PairAccessControls'
 import {
   buildShareAccessState,
@@ -61,9 +63,11 @@ export interface SharePeoplePanelProps {
   /** Connected places where this agent answers people, by name. */
   placeNames?: string[]
   onOpenApps?: () => void
-  /** What it may do when others ask, shown for an online agent: it answers with nobody watching. */
-  rule?: string
-  onOpenPermissions?: () => void
+  /** The first share of an online agent introduces it first: takes over the change and returns true. */
+  onIntroduce?: (name: string, changes: ShareAccessChange[], addedCollaboratorNames?: string[]) => boolean
+  /** What others see of an online agent, and opening it to edit. */
+  shownCard?: { icon?: string; purpose?: string }
+  onEditCard?: () => void
 }
 
 // What each level means, on every row (owner, 19 Dec: "its not clear where and how this agent is shared").
@@ -172,8 +176,9 @@ export function SharePeoplePanel({
   outsidersCanPair = false,
   placeNames = [],
   onOpenApps,
-  rule = '',
-  onOpenPermissions,
+  onIntroduce,
+  shownCard,
+  onEditCard,
 }: SharePeoplePanelProps) {
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState('')
@@ -325,10 +330,10 @@ export function SharePeoplePanel({
 
   const handleAdd = async (recipient: ShareRecipient, level: GrantLevel) => {
     if (locked) return
-    const ok = await onApplyChanges(
-      buildShareChangesForRecipients([recipient], level),
-      level === 'collaborate' && recipient.target === 'person' ? [recipient.name] : undefined,
-    )
+    const changes = buildShareChangesForRecipients([recipient], level)
+    const addedNames = level === 'collaborate' && recipient.target === 'person' ? [recipient.name] : undefined
+    if (onIntroduce?.(recipient.name, changes, addedNames)) return
+    const ok = await onApplyChanges(changes, addedNames)
     if (!ok) return
     setQuery('')
     setNotice(`${recipient.name} · ${SHARE_LEVEL_META[level].label}`)
@@ -670,15 +675,16 @@ export function SharePeoplePanel({
         <p data-testid="share-mac-note" className="mt-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
           This agent runs on your Mac. It answers only while your Mac is on.
         </p>
-      ) : onOpenPermissions && (
-        <div data-testid="share-rule-row" className="mt-4 flex items-start gap-2.5 border-t border-border pt-3.5">
+      ) : onEditCard && (
+        <div data-testid="share-card-row" className="mt-4 flex items-center gap-2.5 border-t border-border pt-3.5">
+          <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+            <AgentFace icon={shownCard?.icon} className="size-6 text-lg"><Bot className="size-4" /></AgentFace>
+          </span>
           <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-semibold">What it may do when asked</h3>
-            <p className="line-clamp-2 text-[11px] text-muted-foreground">{rule.trim() || 'No limits set. It answers even when you are away.'}</p>
+            <h3 className="text-sm font-semibold">What others see</h3>
+            <p className="line-clamp-2 text-[11px] text-muted-foreground">{shownCard?.purpose?.trim() || 'Only its name so far.'}</p>
           </div>
-          <button type="button" onClick={onOpenPermissions} className="shrink-0 rounded-lg px-2 py-1.5 text-xs font-medium text-primary hover:bg-muted">
-            {rule.trim() || !canChange ? 'Open Permissions' : 'Set permissions'}
-          </button>
+          {canChange && <button type="button" disabled={locked} onClick={onEditCard} className="shrink-0 rounded-lg px-2 py-1.5 text-xs font-medium text-primary hover:bg-muted disabled:opacity-50">Edit</button>}
         </div>
       )}
 

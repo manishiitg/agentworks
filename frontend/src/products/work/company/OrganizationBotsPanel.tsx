@@ -18,6 +18,7 @@ import {
 } from '../sharedAgentPins'
 import { Avatar } from '../../../components/ui/Avatar'
 import { AgentCardOnHover } from '../AgentCardPreview'
+import { AgentFace } from '../AgentFace'
 import { AgentPlaceIcon } from '../AgentPlaceIcon'
 import { onlineAgentRow, onlineAskTarget } from '../onlineAgents'
 import { openListedOwnAgent } from '../openOwnOnlineAgent'
@@ -318,7 +319,7 @@ export function OrganizationAgentsPanel({
           onClick={() => handleAsk(bot)}
           className="flex w-full min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Avatar name={bot.maker_name || bot.name} connection={bot.connection_id} className="h-8 w-8 shrink-0 rounded-full text-xs" />
+          <AgentFace icon={bot.icon} className="h-8 w-8 text-xl"><Avatar name={bot.maker_name || bot.name} connection={bot.connection_id} className="h-8 w-8 shrink-0 rounded-full text-xs" /></AgentFace>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium text-foreground">{bot.name}</span>
             <span className="block truncate text-xs text-muted-foreground">

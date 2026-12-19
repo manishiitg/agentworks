@@ -701,6 +701,7 @@ func listOrgSharedBotsWithTeamSet(ctx context.Context, viewer string, teamSet *c
 				Examples:      examples,
 				QuestionsOnly: a.Rule.QuestionsOnly,
 				WhenOthersAsk: strings.TrimSpace(a.Rule.WhenOthersAsk),
+				Icon:          a.Rule.Icon,
 				Functions:     orgBotFunctionsFromOffered(fnTarget, loadProjectOffered(), a, isDefault),
 				CanMaintain:   canManage || maintains,
 				Pinned:        pinned[agentPin{ProjectID: rec.ProjectID, ChatKey: a.ChatKey}],
