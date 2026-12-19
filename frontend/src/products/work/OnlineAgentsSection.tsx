@@ -25,9 +25,7 @@ const NO_AGENTS: TeamPanelAgent[] = []
 /** The right panel's AI Teammates where there is no Team on screen. */
 export function OnlineAgentsSection() {
   const projectId = useProductSurfaceStore(store => store?.selectedWorkProjectId) || ''
-  return <div className="min-w-0 text-xs">
-    <TeamRoutes agents={NO_AGENTS} target={{ project: projectId }} scope={'online:' + projectId} unifiedShare projectId={projectId} />
-  </div>
+  return <TeamRoutes className="min-w-0 text-xs" agents={NO_AGENTS} target={{ project: projectId }} scope={'online:' + projectId} unifiedShare projectId={projectId} />
 }
 
 const OWN_FIRST_ROWS = 8

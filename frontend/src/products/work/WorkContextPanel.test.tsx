@@ -131,7 +131,7 @@ it('hides the bottom footer and ⋯ button, placing project tools inside ← Con
   expect(host.querySelector('[data-testid="context-connections"]')).toBeTruthy()
 })
 
-it('renders 3 icons (Connections, Automations, Artifacts) on own Mac projects and keeps Settings under Connections (#5754, #7423, #7507)', async () => {
+it('renders 4 icons (Connections, Automations, Artifacts, Brain) on own Mac projects and keeps Settings under Connections (#5754, #7423, #7507, #9031)', async () => {
   const runtimeWindow = window as Window & { __APP_RUNTIME_CONFIG__?: { deploymentMode?: string } }
   const previous = runtimeWindow.__APP_RUNTIME_CONFIG__
   runtimeWindow.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'local' }
@@ -154,10 +154,12 @@ it('renders 3 icons (Connections, Automations, Artifacts) on own Mac projects an
     ))
     const strip = host.querySelector('[data-testid="context-tools-strip"]')!
     expect(strip).toBeTruthy()
-    expect(strip.querySelectorAll('button').length).toBe(3)
+    expect(strip.querySelectorAll('button').length).toBe(4)
     const conn = strip.querySelector<HTMLButtonElement>('[data-testid="context-connections"]')!
     const auto = strip.querySelector<HTMLButtonElement>('[data-testid="context-automations"]')!
     const art = strip.querySelector<HTMLButtonElement>('[data-testid="context-artifacts"]')!
+    const brain = strip.querySelector<HTMLButtonElement>('[data-testid="context-brain"]')!
+    expect(brain).toBeTruthy()
     expect(strip.querySelector('[data-testid="context-remote"]')).toBeNull()
     expect(strip.querySelector('[data-testid="context-settings"]')).toBeNull()
     expect(conn.textContent).toBe('1')
