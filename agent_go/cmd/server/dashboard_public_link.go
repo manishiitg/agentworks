@@ -379,13 +379,18 @@ func (api *StreamingAPI) saveDashboardPublicCopy(ctx context.Context, claims *Us
 		return dashboardPublicFailure(422, "export_failed", "The dashboard could not be frozen into a public page.")
 	}
 	files["index.html"] = strings.ReplaceAll(files["index.html"], relative, `<script src="/p/`+record.Code+`/report-preview.js"></script>`)
-	if got, e := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: target.Root, Action: "get", ID: id}); e == nil && got.Snapshot != nil && got.Snapshot.Image != "" {
-		if cover, coverType, e := dashboards.ImageOf(*got.Snapshot); e == nil {
-			if data, kind := previewImage(ctx, claims, target.Root, target.ID, id, cover, coverType); data != nil {
-				files["image"], record.ImageType = string(data), kind
-				files["index.html"] = withPreviewImage(files["index.html"], publicImageURL(record.Code))
-			}
+	if got, e := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: target.Root, Action: "get", ID: id}); e == nil && got.Snapshot != nil {
+		var data []byte
+		if cover, kind, e := dashboards.ImageOf(*got.Snapshot); e == nil {
+			data, record.ImageType = previewImage(ctx, claims, target.Root, target.ID, id, cover, kind)
+		} else {
+			log.Printf("[DASHBOARD_IMAGE] event=card_used project=%s dashboard=%s reason=%q", target.ID, id, dashboardFailureReason(e))
 		}
+		if data == nil {
+			data, record.ImageType = pageCard(got.Snapshot.Title, got.Snapshot.Description), "image/png"
+		}
+		files["image"] = string(data)
+		files["index.html"] = withPreviewImage(files["index.html"], publicImageURL(record.Code, record.Revision))
 	}
 	if err := saveDashboardPublicPage(record, files); err != nil {
 		log.Printf("[DASHBOARD_PUBLIC] save failed project=%s dashboard=%s: %v", target.ID, id, err)
