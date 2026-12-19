@@ -221,8 +221,12 @@ func (api *StreamingAPI) botProfileTurn(ctx context.Context, userID string, msg 
 		return nil, "", false, err
 	}
 	if askThreadsEnabled() && !IsLocalMode() && profile.ID == crewProfileID && msg.Platform == "slack" && msg.PresetProfile != nil && !msg.DirectMessage && msg.UserID != "" && msg.MessageTS != "" && threadID.ChannelID != "" && threadID.ThreadTS != "" && conversationKey == slackThreadConversationKey(msg.PresetProfile.ConversationKey, threadID) {
-		if caller, known := slackDMUserForEmail(msg.UserEmail); known && caller != workspaceUserID {
-			in := slackAskInput{msg, threadID, profile, binding, workspaceUserID, caller}
+		caller, known := slackDMUserForEmail(msg.UserEmail)
+		if !known {
+			caller = slackOnlySender(msg)
+		}
+		if caller != workspaceUserID {
+			in := slackAskInput{msg: msg, thread: threadID, profile: profile, binding: binding, owner: workspaceUserID, caller: caller, connectorOnly: !known}
 			dest := agentMessageEndpoint{UserID: workspaceUserID, PublishedAgent: msg.PresetProfile.ConversationKey}
 			result, _, err := api.resolveAskThread(context.WithValue(ctx, slackAskContextKey{}, in), dest, "slack", conversationKey, caller, msg.MessageTS)
 			if err != nil {
