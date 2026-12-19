@@ -71,8 +71,8 @@ func TestMoveAgainReusesRepositories(t *testing.T) {
 	defer os.RemoveAll(repos[0].Root)
 
 	plan := &continueOnlinePlan{Repos: []continueOnlineRepo{{Name: "new", create: true}, {Name: "app", Origin: before, Head: "abc", Unpushed: 1}}, loose: []string{loose}}
-	plan.skipNewRepos("no private GitHub repository")
-	if len(plan.Repos) != 1 || plan.Repos[0].Name != "app" || len(plan.loose) != 0 || len(plan.Skipped) != 2 {
+	plan.uploadDirectly("github_repo_failed", nil)
+	if len(plan.Repos) != 1 || plan.Repos[0].Name != "app" || len(plan.loose) != 0 || len(plan.Files) != 1 || len(plan.Skipped) != 1 {
 		t.Fatalf("after a failed repository step repos=%+v loose=%v skipped=%v", plan.Repos, plan.loose, plan.Skipped)
 	}
 }

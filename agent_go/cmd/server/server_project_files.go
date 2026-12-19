@@ -273,6 +273,11 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 			}
 			if action == "continue_online_status" {
 				state := stringToolArg(args, "setup_state")
+				if state == "ready" {
+					if gaps := api.onlineSetupGaps(ctx, userID, sessionID, stringToolArg(args, "project"), stringToolArg(args, "chat_id")); len(gaps) > 0 {
+						return "", fmt.Errorf("not ready yet: %s. Ask the online agent to fix this with action=continue_online_answer, then report ready again. If it can't be fixed there, report setup_state=missing and tell the person exactly what to do", strings.Join(gaps, "; "))
+					}
+				}
 				if err := recordContinueSetup(userID, sessionID, roots.ID, stringToolArg(args, "project"), stringToolArg(args, "chat_id"), state); err != nil {
 					return "", err
 				}

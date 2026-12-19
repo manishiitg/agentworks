@@ -7,18 +7,21 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
-// Online Agents v1 §8 (#9057): work files move only through GitHub. A folder the chat worked in that has no remote,
-// and the files it wrote outside any Git folder, get new private repositories in the person's GitHub account when the
-// move runs. Without GitHub only the work files stay behind; everything else still moves.
+// Online Agents v1 §8 (#9057): work files move through GitHub. A folder the chat worked in that has no remote, and the
+// files it wrote outside any Git folder, get new private repositories in the person's GitHub account when the move
+// runs. Without GitHub they are uploaded to the online project as copies (owner, 19 Dec).
 
-const noGitHubNotice = "Connect GitHub to bring files. Everything else still moves."
+const onlineDirectMaxFiles = 300
 
 func (p *continueOnlinePlan) needsNewRepo() bool {
 	if len(p.loose) > 0 {
@@ -58,51 +61,127 @@ func looseFileStays(path string) string {
 	return ""
 }
 
-// skipNewRepos is a failed "Making a private GitHub repository" step: the folders that needed one and the loose files
-// stay on the Mac and everything else still moves (§8: only work files stay behind).
-func (p *continueOnlinePlan) skipNewRepos(reason string) {
-	kept := p.Repos[:0]
+// uploadDirectly is how work files move without a GitHub repository for them: folders with no remote go to
+// code/<name>/ and loose files under from-mac/, as copies. Files that may hold keys, or that the server keeps private,
+// stay on the Mac and are named in Skipped. only limits it to folders with no commit yet, which GitHub cannot take.
+func (p *continueOnlinePlan) uploadDirectly(reason string, only func(continueOnlineRepo) bool) {
+	before, kept := len(p.Files), p.Repos[:0:0]
 	for _, r := range p.Repos {
-		if r.create && !r.Dropped {
-			p.Skipped = append(p.Skipped, r.Name+" stays on this Mac ("+reason+")")
+		if !r.create || r.Dropped || (only != nil && !only(r)) {
+			kept = append(kept, r)
 			continue
 		}
-		kept = append(kept, r)
+		p.uploadFolder(r)
 	}
 	p.Repos = kept
-	if len(p.loose) > 0 {
-		p.Skipped = append(p.Skipped, continueOnlineCount(len(p.loose), "file")+" outside a Git folder stay on this Mac ("+reason+")")
+	if only == nil {
+		used, total := p.uploadsSoFar()
+		for _, path := range p.loose {
+			file, why := continueOnlineFileFor(path, crewroot.Roots{Files: p.files}, used, &total, 0)
+			if why == "" && len(p.Files) >= onlineDirectMaxFiles {
+				why = "over the copy limit"
+			}
+			if why != "" {
+				if why != "-" {
+					p.Skipped = append(p.Skipped, filepath.Base(path)+" ("+why+")")
+				}
+				continue
+			}
+			p.Files = append(p.Files, file)
+		}
 		p.loose = nil
 	}
-	p.FilesVia = "none"
-	for _, r := range p.Repos {
-		if r.sends() {
-			p.FilesVia = "github"
+	logOnlineAgent("files", "project", p.macProject, "agent", p.sourceKey, "via", "direct", "reason", reason, "files", len(p.Files)-before)
+	p.settleFilesVia()
+}
+
+func (p *continueOnlinePlan) uploadsSoFar() (map[string]bool, int64) {
+	used, total := map[string]bool{}, int64(0)
+	for _, f := range append(append([]continueOnlineFile{}, p.Files...), p.Setup...) {
+		used[f.To], total = true, total+f.Size
+	}
+	return used, total
+}
+
+// uploadFolder adds one folder: everything in Git plus the chat's own changes, or only those changes when the whole
+// folder is too large.
+func (p *continueOnlinePlan) uploadFolder(r continueOnlineRepo) {
+	changed, held := []string{}, map[string]bool{}
+	for _, f := range r.Files {
+		switch {
+		case f.Dropped:
+			held[f.Path] = true
+		case !strings.Contains(f.Status, "D"):
+			changed = append(changed, f.Path)
 		}
+	}
+	all := slices.Clone(changed)
+	if r.Root != "" {
+		tracked, _ := continueOnlineGitRaw(r.Root, 20*time.Second, nil, "ls-files", "-z")
+		for _, path := range strings.Split(tracked, "\x00") {
+			if path != "" && !held[path] && !slices.Contains(changed, path) {
+				all = append(all, path)
+			}
+		}
+	}
+	_, total := p.uploadsSoFar()
+	pick := func(paths []string) (files []continueOnlineFile, left int, fits bool) {
+		size := total
+		for _, path := range paths {
+			source, to := filepath.Join(r.Root, path), "code/"+r.Name+"/"+path
+			info, err := os.Lstat(source)
+			if err != nil {
+				continue // deleted on the Mac
+			}
+			if !info.Mode().IsRegular() || info.Size() > continueOnlineFileLimit || looseFileStays("/"+path) != "" || wf.ProtectedWrite(to) {
+				left++
+				continue
+			}
+			size += info.Size()
+			files = append(files, continueOnlineFile{Source: source, Path: r.Name + "/" + path, To: to, Size: info.Size()})
+		}
+		return files, left, len(p.Files)+len(files) <= onlineDirectMaxFiles && size <= continueOnlineTotalLimit
+	}
+	files, left, fits := pick(all)
+	if !fits {
+		files, left, fits = pick(changed)
+		p.Skipped = append(p.Skipped, "the rest of "+r.Name+" (too large to upload; connect GitHub to bring all of it)")
+		if !fits {
+			files = nil
+		}
+	}
+	if len(files) == 0 {
+		p.Skipped = append(p.Skipped, r.Name+" stays on this Mac (no files to upload)")
+	}
+	if left > 0 {
+		p.Skipped = append(p.Skipped, continueOnlineCount(left, "file")+" of "+r.Name+" (may hold keys, hidden or private on the server)")
+	}
+	if len(held) > 0 {
+		p.Skipped = append(p.Skipped, continueOnlineCount(len(held), "other changed file")+" in "+r.Name+" (not written by this chat)")
+	}
+	p.Files = append(p.Files, files...)
+}
+
+func (p *continueOnlinePlan) settleFilesVia() {
+	p.FilesVia = "none"
+	if len(p.Files) > 0 {
+		p.FilesVia = "direct"
+	}
+	if len(p.loose) > 0 || slices.ContainsFunc(p.Repos, func(r continueOnlineRepo) bool { return r.sends() || r.create }) {
+		p.FilesVia = "github"
 	}
 }
 
 // settleFiles decides how work files move once the GitHub account is known (nil: none could be found).
 func (p *continueOnlinePlan) settleFiles(gh *githubAccountRecord) {
-	if gh == nil && p.needsNewRepo() {
-		kept := p.Repos[:0]
-		for _, r := range p.Repos {
-			if r.create {
-				p.Skipped = append(p.Skipped, r.Name+" stays on this Mac (no GitHub)")
-				continue
-			}
-			kept = append(kept, r)
-		}
-		p.Repos = kept
-		if len(p.loose) > 0 {
-			p.Skipped = append(p.Skipped, continueOnlineCount(len(p.loose), "file")+" outside a Git folder stay on this Mac (no GitHub)")
-			p.loose = nil
-		}
-		p.Notices = append(p.Notices, noGitHubNotice)
-	}
-	p.FilesVia = "none"
-	if len(p.Repos) > 0 || len(p.loose) > 0 {
-		p.FilesVia = "github"
+	unborn := func(r continueOnlineRepo) bool { return r.unborn }
+	switch {
+	case gh == nil && p.needsNewRepo():
+		p.uploadDirectly("no_github", nil)
+	case slices.ContainsFunc(p.Repos, unborn):
+		p.uploadDirectly("no_commits", unborn)
+	default:
+		p.settleFilesVia()
 	}
 }
 

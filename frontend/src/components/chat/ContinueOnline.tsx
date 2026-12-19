@@ -280,7 +280,8 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
             })}
             {(plan.files.length > 0 || plan.setup.length > 0) && <p className={section}>Files</p>}
             <ul className="pl-1">
-              {plan.files.map(line => lineRow(line.path, <>{line.path} → {line.to}</>, line))}
+              {(open['files'] ? plan.files : plan.files.slice(0, 12)).map(line => lineRow(line.path, <>{line.path} → {line.to}</>, line))}
+              {!open['files'] && plan.files.length > 12 && <li><button type="button" className="text-[11px] text-primary" onClick={() => setOpen(current => ({ ...current, files: true }))}>{count(plan.files.length - 12, 'more file')} · show</button></li>}
               {setupRows.map(line => lineRow(line.path, setupLabel(line), line))}
             </ul>
             {plan.skipped.length > 0 && <><p className={section}>Stays here</p><ul className="pl-1 text-muted-foreground">{plan.skipped.map(item => <li key={item}>{item}</li>)}</ul></>}
