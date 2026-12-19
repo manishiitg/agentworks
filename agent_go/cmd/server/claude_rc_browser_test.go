@@ -155,3 +155,109 @@ func TestRCBrowserDeliveryUpdatesAndPermissionLifecycle(t *testing.T) {
 		t.Fatalf("expected processed final Done!, got %+v", updates)
 	}
 }
+
+func TestRCBrowserSeedDescendingPagesOrdersChronologicallyAndStopsAtCursor(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "false")
+
+	credsDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(credsDir, ".credentials.json"), []byte(`{"claudeAiOauth":{"accessToken":"secret-oauth-token"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", credsDir)
+
+	var phase int
+	var reqCount int
+	var seenLimit string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqCount++
+		seenLimit = r.URL.Query().Get("limit")
+		cursor := r.URL.Query().Get("cursor")
+		// Real Anthropic /v1/code/sessions/{id}/events returns descending sequence_num
+		// (newest first) and ignores from_sequence_num.
+		if phase == 0 {
+			switch cursor {
+			case "":
+				_, _ = w.Write([]byte(`{"data":[
+					{"event_id":"ev-104","sequence_num":104,"created_at":"2026-12-19T03:00:04Z","payload":{"type":"result","is_error":false,"result":"Latest answer"}},
+					{"event_id":"ev-103","sequence_num":103,"created_at":"2026-12-19T03:00:03Z","payload":{"type":"assistant","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"Latest answer"}]}}},
+					{"event_id":"ev-102","sequence_num":102,"created_at":"2026-12-19T03:00:02Z","payload":{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu-1","content":"ok"}]}}},
+					{"event_id":"ev-101","sequence_num":101,"created_at":"2026-12-19T03:00:01Z","payload":{"type":"assistant","message":{"model":"claude-opus-5-5","content":[{"type":"tool_use","id":"tu-1","name":"Bash","input":{"command":"ls"}}]}}}
+				],"next_cursor":"101"}`))
+			case "101":
+				_, _ = w.Write([]byte(`{"data":[
+					{"event_id":"ev-100","sequence_num":100,"created_at":"2026-12-19T03:00:00Z","payload":{"type":"user","message":{"role":"user","content":"Oldest prompt"}}}
+				],"next_cursor":""}`))
+			default:
+				t.Errorf("unexpected cursor %q", cursor)
+			}
+			return
+		}
+		// Phase 1: incremental catch-up with one new event (seq 105) ahead of 104,103.
+		if cursor != "" {
+			t.Errorf("incremental re-seed should stop on page 0 once crossing afterSeq, got cursor=%q", cursor)
+		}
+		_, _ = w.Write([]byte(`{"data":[
+			{"event_id":"ev-105","sequence_num":105,"created_at":"2026-12-19T03:00:05Z","payload":{"type":"user","message":{"role":"user","content":"Newest follow-up"}}},
+			{"event_id":"ev-104","sequence_num":104,"created_at":"2026-12-19T03:00:04Z","payload":{"type":"result","is_error":false,"result":"Latest answer"}},
+			{"event_id":"ev-103","sequence_num":103,"created_at":"2026-12-19T03:00:03Z","payload":{"type":"assistant","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"Latest answer"}]}}}
+		],"next_cursor":"103"}`))
+	}))
+	defer srv.Close()
+	origBase := claudeAILinkBaseURL
+	claudeAILinkBaseURL = srv.URL
+	defer func() { claudeAILinkBaseURL = origBase }()
+
+	store := storeevents.NewEventStore(200)
+	api := &StreamingAPI{eventStore: store}
+	sess := newRCBrowserSession(api, "default", "global:claude-code", "cse_desc_long", "aw-rc-desc")
+
+	if err := sess.seedFromREST(context.Background()); err != nil {
+		t.Fatalf("seedFromREST: %v", err)
+	}
+	if seenLimit != "200" {
+		t.Fatalf("expected limit=200, got %q", seenLimit)
+	}
+	evs := store.GetAllEventsRaw("aw-rc-desc")
+	wantTypes := []string{"user_message", "tool_call_start", "tool_call_end", "streaming_chunk", "unified_completion"}
+	if len(evs) != len(wantTypes) {
+		t.Fatalf("expected %d events, got %d", len(wantTypes), len(evs))
+	}
+	for i, want := range wantTypes {
+		if evs[i].Type != want {
+			t.Fatalf("event[%d].Type = %q, want %q (events not projected oldest->newest)", i, evs[i].Type, want)
+		}
+	}
+	if sess.lastSeq != 104 {
+		t.Fatalf("lastSeq = %d, want 104", sess.lastSeq)
+	}
+
+	// Incremental re-seed: must stop after 1 request and append only seq 105 at the bottom.
+	phase = 1
+	reqCount = 0
+	if err := sess.seedFromREST(context.Background()); err != nil {
+		t.Fatalf("incremental seedFromREST: %v", err)
+	}
+	if reqCount != 1 {
+		t.Fatalf("expected 1 REST page on incremental catch-up, got %d", reqCount)
+	}
+	evs = store.GetAllEventsRaw("aw-rc-desc")
+	if len(evs) != 6 || evs[5].ID != "rc-user:ev-105" {
+		t.Fatalf("expected newest event ev-105 at bottom, got len=%d last=%q", len(evs), evs[len(evs)-1].ID)
+	}
+
+	// Tight EventStore retention cap: oldest events drop, newest survive at the bottom.
+	phase = 0
+	tightStore := storeevents.NewEventStore(2)
+	tightAPI := &StreamingAPI{eventStore: tightStore}
+	tightSess := newRCBrowserSession(tightAPI, "default", "global:claude-code", "cse_desc_long", "aw-rc-tight")
+	if err := tightSess.seedFromREST(context.Background()); err != nil {
+		t.Fatalf("tight seedFromREST (empty EventStore with persisted cursor): %v", err)
+	}
+	tightEvs := tightStore.GetAllEventsRaw("aw-rc-tight")
+	if len(tightEvs) != 2 || tightEvs[0].Type != "streaming_chunk" || tightEvs[1].Type != "unified_completion" {
+		t.Fatalf("expected newest 2 events retained when EventStore caps retention, got %+v", tightEvs)
+	}
+}
