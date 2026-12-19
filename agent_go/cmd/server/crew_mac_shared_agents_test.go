@@ -337,8 +337,12 @@ func TestResolveSharedMessageAgentLocalOwnAddress(t *testing.T) {
 func TestMacSharedAgentAttributionLinksCanonicalMessageIDAndReply(t *testing.T) {
 	store := openClientIdentityTestStore(t, "mac-ask-attr")
 	session := "mac-ask-session"
-	attr, idempotency := macSharedAgentAttribution("p:chat:mac-main", "ben's Agent", "AgentBridge", "ben", "hello", "msg-ask-42", false)
+	attr, idempotency := macSharedAgentAttribution("p:chat:mac-main", "ben · Agent", "ben's Agent", "AgentBridge", agentMessageOriginTeamAgent, "ben", "hello", "msg-ask-42", false)
 	if attr["message_id"] != "msg-ask-42" || attr["shared_message_id"] != "msg-ask-42" || idempotency == "" {
+		t.Fatalf("unexpected attribution=%+v idempotency=%q", attr, idempotency)
+	}
+	// #9103: the card named the channel ("AgentBridge · Agent") instead of the sending agent.
+	if attr["sender_label"] != "ben · Agent" || attr["sender_origin"] != agentMessageOriginTeamAgent {
 		t.Fatalf("unexpected attribution=%+v idempotency=%q", attr, idempotency)
 	}
 	clear := store.ExpectAgentMessageSender(session, "wrapped ask", attr)

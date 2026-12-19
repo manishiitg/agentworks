@@ -946,7 +946,18 @@ func (api *StreamingAPI) desktopMacSharedAgent(ctx context.Context, claims *User
 			}
 		}
 		senderChannel := firstNonEmptyTrimmed(args.SenderChannel, "shared agent")
-		attribution, idempotency := macSharedAgentAttribution(key, senderAgent, senderChannel, args.SenderID, message, call.SubmissionID, args.QueuedRequest)
+		// The chat reads sender_label as "Person · Agent" (#8907): the photo stands for the person and only the agent
+		// part is written out. "Agent · AgentBridge" showed the channel as the sender's name (#9103).
+		person := firstNonEmptyTrimmed(call.SenderName, strings.SplitN(strings.TrimSpace(call.Caller), "@", 2)[0])
+		label := firstNonEmptyTrimmed(strings.TrimSpace(args.SenderAgent), person)
+		if named := strings.TrimSpace(args.SenderAgent); named != "" && person != "" && !strings.EqualFold(person, named) {
+			label = person + " · " + named
+		}
+		origin := agentMessageOriginTeamAgent
+		if args.OwnAgentMessage {
+			origin = agentMessageOriginOwnAgent
+		}
+		attribution, idempotency := macSharedAgentAttribution(key, label, senderAgent, senderChannel, origin, args.SenderID, message, call.SubmissionID, args.QueuedRequest)
 		askCtx := context.WithValue(ctx, deliveredAgentMessageKey{}, attribution)
 		ask := &crewMacSharedAsk{Sender: args.SenderID, SenderName: call.Caller, WhenOthersAsk: args.WhenOthersAsk, Owner: conversation}
 		text := crewMacSharedAgentText(*agent, call.Caller, message)
@@ -1202,10 +1213,13 @@ func senderTurnEvents(userID, sessionID, workspace string, after int, turns map[
 // Mac/SSH agent_ask turn. It preserves shared_message_id for Mac/SSH answer-cursor
 // consumers while stamping canonical message_id (matching the server ask's m.ID) so
 // EventStore.stampAgentReply links replies uniformly across Online, Mac and SSH (#8541).
-func macSharedAgentAttribution(key, senderAgent, senderChannel, senderID, message, submissionID string, queuedRequest bool) (map[string]interface{}, string) {
+// label is "Person · Agent" and origin the server's sender_origin (team_agent or own_agent), so the card names the
+// sending agent and shows the teammate's photo like any other Team message (#9103).
+func macSharedAgentAttribution(key, label, senderAgent, senderChannel, origin, senderID, message, submissionID string, queuedRequest bool) (map[string]interface{}, string) {
 	attribution := map[string]interface{}{
 		"source":            "agent_message",
-		"sender_label":      senderAgent + " · " + senderChannel,
+		"sender_label":      label,
+		"sender_origin":     origin,
 		"sender_agent":      senderAgent,
 		"sender_channel":    senderChannel,
 		"sender_user_id":    senderID,
