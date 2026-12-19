@@ -26,9 +26,10 @@ type projectFunctionDefinition struct {
 	Inputs         []string                    `json:"inputs,omitempty"`
 	InputSchema    map[string]interface{}      `json:"input_schema,omitempty"`
 	ResultSchema   map[string]interface{}      `json:"result_schema,omitempty"`
-	InputMapping   *projectWebhookInputMapping `json:"input_mapping,omitempty"`
-	AllowedCallers []triggerCaller             `json:"allowed_callers,omitempty"`
-	CreatedBy      string                      `json:"created_by,omitempty"`
+	InputMapping    *projectWebhookInputMapping `json:"input_mapping,omitempty"`
+	AllowedCallers  []triggerCaller             `json:"allowed_callers,omitempty"`
+	RequireApproval bool                        `json:"require_approval,omitempty"`
+	CreatedBy       string                      `json:"created_by,omitempty"`
 	CreatedAt      time.Time                   `json:"created_at,omitempty"`
 	UpdatedAt      time.Time                   `json:"updated_at,omitempty"`
 }
@@ -136,7 +137,7 @@ func workflowFunctionDefinition(schedule WorkflowSchedule) (projectFunctionDefin
 	if schedule.Webhook != nil {
 		step = schedule.Webhook.StepID
 	}
-	return projectFunctionDefinition{ID: schedule.ID, Name: schedule.Function.Name, Description: firstNonEmptyTrimmed(schedule.Function.Description, schedule.Name), Enabled: schedule.Enabled, Action: projectactions.Action{Type: "run", Step: step, Tab: schedule.ChatID}, Input: input, Inputs: schedule.Function.Inputs, ResultSchema: workflowFunctionResultSchema(), AllowedCallers: schedule.Function.AllowedCallers}, nil
+	return projectFunctionDefinition{ID: schedule.ID, Name: schedule.Function.Name, Description: firstNonEmptyTrimmed(schedule.Function.Description, schedule.Name), Enabled: schedule.Enabled, Action: projectactions.Action{Type: "run", Step: step, Tab: schedule.ChatID}, Input: input, Inputs: schedule.Function.Inputs, ResultSchema: workflowFunctionResultSchema(), AllowedCallers: schedule.Function.AllowedCallers, RequireApproval: schedule.Function.RequireApproval}, nil
 }
 
 func workflowFunctionExecutionView(ctx context.Context, root string, fn projectFunctionDefinition) (WorkflowSchedule, error) {
@@ -147,7 +148,7 @@ func workflowFunctionExecutionView(ctx context.Context, root string, fn projectF
 	if input.Groups != nil {
 		return WorkflowSchedule{}, fmt.Errorf("function groups are retired; save input_preset and inputs instead")
 	}
-	spec := &WorkflowFunctionSpec{Name: fn.Name, Description: fn.Description, AllowedCallers: fn.AllowedCallers, Inputs: fn.Inputs}
+	spec := &WorkflowFunctionSpec{Name: fn.Name, Description: fn.Description, AllowedCallers: fn.AllowedCallers, Inputs: fn.Inputs, RequireApproval: fn.RequireApproval}
 	if fn.InputMapping == nil {
 		if fn.InputSchema != nil {
 			return WorkflowSchedule{}, fmt.Errorf("function %q has a copied schema; convert it to workflow input names first", fn.Name)
@@ -178,7 +179,7 @@ func crewFunctionDefinition(root string, fn crewFunction) (projectFunctionDefini
 	if fn.tabName() == "" {
 		action.Conversation = runDestinationNew
 	}
-	return projectFunctionDefinition{ID: id, Name: fn.Name, Description: fn.Description, Enabled: true, Action: action, Input: input, InputSchema: fn.InputSchema, ResultSchema: fn.ResultSchema, CreatedBy: fn.CreatedBy, CreatedAt: fn.CreatedAt, UpdatedAt: fn.UpdatedAt}, nil
+	return projectFunctionDefinition{ID: id, Name: fn.Name, Description: fn.Description, Enabled: true, Action: action, Input: input, InputSchema: fn.InputSchema, ResultSchema: fn.ResultSchema, RequireApproval: fn.RequireApproval, CreatedBy: fn.CreatedBy, CreatedAt: fn.CreatedAt, UpdatedAt: fn.UpdatedAt}, nil
 }
 
 func crewFunctionExecutionView(record projectFunctionDefinition) (crewFunction, error) {
@@ -190,7 +191,7 @@ func crewFunctionExecutionView(record projectFunctionDefinition) (crewFunction, 
 	if record.Action.Conversation == runDestinationNew {
 		execution = runDestinationNew
 	}
-	return crewFunction{Name: record.Name, Description: record.Description, Instructions: strings.Join(input.Messages, "\n\n"), InputSchema: record.InputSchema, ResultSchema: record.ResultSchema, Execution: execution, Agent: record.Action.Tab, TriggerID: record.ID, CreatedBy: record.CreatedBy, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt}, nil
+	return crewFunction{Name: record.Name, Description: record.Description, Instructions: strings.Join(input.Messages, "\n\n"), InputSchema: record.InputSchema, ResultSchema: record.ResultSchema, Execution: execution, Agent: record.Action.Tab, RequireApproval: record.RequireApproval, TriggerID: record.ID, CreatedBy: record.CreatedBy, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt}, nil
 }
 
 func webhookExecutionConfig(record projectWebhookDefinition) *WorkflowWebhookConfig {

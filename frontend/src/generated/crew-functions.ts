@@ -51,6 +51,7 @@ export interface CrewFunction {
   };
   instructions?: string;
   name: string;
+  require_approval?: boolean;
   result_schema?: {
     [k: string]: unknown;
   };

@@ -87,6 +87,8 @@ type crewFunction struct {
 	Execution string `json:"execution,omitempty"`
 	// Agent names the tab for "tab" execution; empty uses the function's name. Functions naming one agent share it.
 	Agent string `json:"agent,omitempty"`
+	// RequireApproval pauses calls from non-maintainers and asks maintainers via Needs you before running.
+	RequireApproval bool `json:"require_approval,omitempty"`
 }
 
 // crewFunctionExecutionHelp and crewFunctionAgentHelp describe where a Crew function runs, for every authoring tool.
@@ -276,8 +278,9 @@ type crewFunctionSpec struct {
 	Instructions string                 `json:"instructions"`
 	InputSchema  map[string]interface{} `json:"input_schema,omitempty"`
 	ResultSchema map[string]interface{} `json:"result_schema,omitempty"`
-	Execution    string                 `json:"execution,omitempty"`
-	Agent        string                 `json:"agent,omitempty"`
+	Execution       string                 `json:"execution,omitempty"`
+	Agent           string                 `json:"agent,omitempty"`
+	RequireApproval bool                   `json:"require_approval,omitempty"`
 }
 
 func (spec crewFunctionSpec) normalized() crewFunctionSpec {
@@ -318,11 +321,11 @@ func upsertCrewFunction(functions []crewFunction, spec crewFunctionSpec, creator
 		if functions[i].Name == spec.Name {
 			functions[i].Description, functions[i].Instructions = spec.Description, spec.Instructions
 			functions[i].InputSchema, functions[i].ResultSchema, functions[i].UpdatedAt = spec.InputSchema, spec.ResultSchema, now
-			functions[i].Execution, functions[i].Agent = spec.Execution, spec.Agent
+			functions[i].Execution, functions[i].Agent, functions[i].RequireApproval = spec.Execution, spec.Agent, spec.RequireApproval
 			return functions, true
 		}
 	}
-	return append(functions, crewFunction{Name: spec.Name, Description: spec.Description, Instructions: spec.Instructions, InputSchema: spec.InputSchema, ResultSchema: spec.ResultSchema, Execution: spec.Execution, Agent: spec.Agent, CreatedBy: creator, CreatedAt: now, UpdatedAt: now}), false
+	return append(functions, crewFunction{Name: spec.Name, Description: spec.Description, Instructions: spec.Instructions, InputSchema: spec.InputSchema, ResultSchema: spec.ResultSchema, Execution: spec.Execution, Agent: spec.Agent, RequireApproval: spec.RequireApproval, CreatedBy: creator, CreatedAt: now, UpdatedAt: now}), false
 }
 
 // crewFunctionAskName is the implicit function every Crew
@@ -1695,7 +1698,11 @@ func (api *StreamingAPI) registerCrewFunctionToolSet(registrar definitionToolReg
 		}
 		listed := make([]map[string]interface{}, 0, len(functions))
 		for _, fn := range functions {
-			listed = append(listed, map[string]interface{}{"name": fn.Name, "description": fn.Description, "input_schema": fn.InputSchema, "result_schema": fn.ResultSchema, "created_by": fn.CreatedBy})
+			entry := map[string]interface{}{"name": fn.Name, "description": fn.Description, "input_schema": fn.InputSchema, "result_schema": fn.ResultSchema, "created_by": fn.CreatedBy}
+			if fn.RequireApproval {
+				entry["require_approval"] = true
+			}
+			listed = append(listed, entry)
 		}
 		return jsonOut(map[string]interface{}{"target": target.describe(), "functions": listed, "call_with": "functions action=call(project, function, input)"})
 	}); err != nil {

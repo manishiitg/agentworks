@@ -61,10 +61,11 @@ type WorkflowTriggerCaller struct {
 
 // WorkflowFunctionSpec is the callable contract of a workflow function trigger.
 type WorkflowFunctionSpec struct {
-	Name           string                  `json:"name"`
-	Description    string                  `json:"description,omitempty"`
-	Inputs         []string                `json:"inputs,omitempty"`
-	AllowedCallers []WorkflowTriggerCaller `json:"allowed_callers,omitempty"`
+	Name            string                  `json:"name"`
+	Description     string                  `json:"description,omitempty"`
+	Inputs          []string                `json:"inputs,omitempty"`
+	AllowedCallers  []WorkflowTriggerCaller `json:"allowed_callers,omitempty"`
+	RequireApproval bool                    `json:"require_approval,omitempty"`
 }
 
 // WorkflowFunctionInputProperty describes one declared input inside a function trigger's JSON schema.

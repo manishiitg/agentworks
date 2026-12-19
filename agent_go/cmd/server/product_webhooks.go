@@ -235,6 +235,7 @@ func ProductWebhookRoutes(router *mux.Router, svc *ProjectActionDispatcher) {
 	router.HandleFunc("/product-webhooks/{id}/runs", svc.listProductWebhookRuns).Methods("GET")
 	router.HandleFunc("/product-webhooks/{id}/runs/{run}/payload", svc.getProductWebhookPayload).Methods("GET")
 	router.HandleFunc("/crew-functions", svc.listCrewFunctionsHTTP).Methods("GET")
+	router.HandleFunc("/crew-functions/{name}", svc.updateCrewFunctionHTTP).Methods("PATCH")
 	router.HandleFunc("/crew-functions/{name}", svc.deleteCrewFunctionHTTP).Methods("DELETE")
 }
 

@@ -513,3 +513,109 @@ func TestDeclaredFunctionCannotBeFiredThroughTheRawTriggerEndpoint(t *testing.T)
 	}
 
 }
+
+func TestCrewFunctionRequireApprovalSettingToolAndHTTP(t *testing.T) {
+	env := newCrewFunctionEnv(t)
+	ownerCtx := internalBotRequestContext(context.Background(), "owner")
+	target := triggerTarget{Kind: triggerCallerCrew, Path: "Crew/owner-tabs", CrewID: "beta", CrewProfile: "work", CrewOwner: "owner"}
+
+	// 1. Publishing via manageProjectFunction defaults require_approval to false.
+	out, err := manageProjectFunction(ownerCtx, &UserClaims{UserID: "owner"}, target, map[string]interface{}{
+		"definition": map[string]interface{}{
+			"name":        "restart_staging",
+			"description": "Restart staging services",
+			"action":      map[string]interface{}{"type": "message"},
+			"input":       map[string]interface{}{"messages": []string{"Restart staging safely."}},
+		},
+	}, false)
+	if err != nil {
+		t.Fatalf("manageProjectFunction default create: %v", err)
+	}
+	if got, _ := out["require_approval"].(bool); got {
+		t.Fatalf("default require_approval = true, want false")
+	}
+
+	// 2. Agent tool can turn require_approval on through the same define path.
+	out, err = manageProjectFunction(ownerCtx, &UserClaims{UserID: "owner"}, target, map[string]interface{}{
+		"definition": map[string]interface{}{
+			"name":             "restart_staging",
+			"description":      "Restart staging services",
+			"action":           map[string]interface{}{"type": "message"},
+			"input":            map[string]interface{}{"messages": []string{"Restart staging safely."}},
+			"require_approval": true,
+		},
+	}, false)
+	if err != nil {
+		t.Fatalf("manageProjectFunction set require_approval=true: %v", err)
+	}
+	if got, _ := out["require_approval"].(bool); !got {
+		t.Fatalf("updated require_approval = false, want true")
+	}
+
+	router := muxRouterForCrewFunctions(env.svc)
+	patch := func(user, name, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPatch, "/api/crew-functions/"+name+"?profile_id=work&project_id=beta", strings.NewReader(body))
+		req = req.WithContext(internalBotRequestContext(req.Context(), user))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 3. Non-owner is refused 403 and setting stays true.
+	if rec := patch("other", "restart_staging", `{"require_approval":false}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-owner PATCH = %d %q, want 403", rec.Code, rec.Body.String())
+	}
+
+	// 4. Empty patch is 400; missing function is 404.
+	if rec := patch("owner", "restart_staging", `{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty PATCH = %d, want 400", rec.Code)
+	}
+	if rec := patch("owner", "unknown_fn", `{"require_approval":true}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown function PATCH = %d, want 404", rec.Code)
+	}
+
+	// 5. Owner toggles off via PATCH and GET /api/crew-functions reflects it.
+	rec := patch("owner", "restart_staging", `{"require_approval":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("owner PATCH false = %d %q", rec.Code, rec.Body.String())
+	}
+	var updated apicontract.CrewFunction
+	if err := json.NewDecoder(rec.Body).Decode(&updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.RequireApproval {
+		t.Fatalf("PATCH response require_approval = true, want false")
+	}
+
+	// 6. Owner toggles back on via PATCH and GET lists require_approval=true.
+	rec = patch("owner", "restart_staging", `{"require_approval":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("owner PATCH true = %d %q", rec.Code, rec.Body.String())
+	}
+	listReq := httptest.NewRequest(http.MethodGet, "/api/crew-functions?profile_id=work&project_id=beta", nil)
+	listReq = listReq.WithContext(internalBotRequestContext(listReq.Context(), "owner"))
+	listRec := httptest.NewRecorder()
+	router.ServeHTTP(listRec, listReq)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("GET crew-functions = %d %q", listRec.Code, listRec.Body.String())
+	}
+	var listed apicontract.CrewFunctionsResponse
+	dec := json.NewDecoder(listRec.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&listed); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, fn := range listed.Functions {
+		if fn.Name == "restart_staging" {
+			found = true
+			if !fn.RequireApproval {
+				t.Fatalf("listed restart_staging require_approval = false, want true")
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("restart_staging missing from listed functions: %+v", listed.Functions)
+	}
+}
+

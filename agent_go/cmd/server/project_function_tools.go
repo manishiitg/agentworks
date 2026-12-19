@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -33,8 +34,9 @@ func projectFunctionAuthoringSchema() map[string]interface{} {
 		"input_mapping":   scriptEntryInputMappingSchema(),
 		"input_schema":    map[string]interface{}{"type": "object", "description": "Only for project message functions. Workflow functions use inputs names instead."},
 		"result_schema":   map[string]interface{}{"type": "object", "description": "Project result JSON Schema; Goals return their run outcome."},
-		"allowed_callers": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "object"}},
-		"enabled":         map[string]interface{}{"type": "boolean"},
+		"allowed_callers":  map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "object"}},
+		"require_approval": map[string]interface{}{"type": "boolean", "description": "Ask a maintainer to approve via Needs you before running when called by someone else (default false)."},
+		"enabled":          map[string]interface{}{"type": "boolean"},
 	}}
 	delete(definition["properties"].(map[string]interface{}), "project")
 	return map[string]interface{}{"type": "object", "required": []interface{}{"definition"}, "properties": map[string]interface{}{"project": externalString("Project ID or name; omit in its Builder chat."), "definition": definition}}
@@ -66,8 +68,8 @@ func manageProjectFunction(ctx context.Context, claims *UserClaims, target trigg
 			return nil, fmt.Errorf("only a project Builder can change its functions")
 		}
 		target.Manifest = manifest
-	} else if !crewProjectOwnedByCaller(claims.UserID, target.Path) {
-		return nil, fmt.Errorf("only a project Builder can change its functions")
+	} else if !crewProjectOwnedByCaller(claims.UserID, target.Path) || crewSetupLocked(target.Path, claims.UserID) {
+		return nil, fmt.Errorf("only a project owner or co-owner can change its functions")
 	}
 	name, _ := args["name"].(string)
 	name = strings.TrimSpace(name)
@@ -145,6 +147,9 @@ func manageProjectFunction(ctx context.Context, claims *UserClaims, target trigg
 		}
 		if enabled, ok := args["enabled"].(bool); ok {
 			record.Enabled = enabled
+		}
+		if reqApproval, ok := args["require_approval"].(bool); ok {
+			record.RequireApproval = reqApproval
 		}
 		raw, err := json.Marshal(args["action"])
 		if err != nil {
@@ -225,7 +230,7 @@ func manageProjectFunction(ctx context.Context, claims *UserClaims, target trigg
 			if err != nil {
 				return nil, err
 			}
-			spec := crewFunctionSpec{Name: fn.Name, Description: fn.Description, Instructions: fn.Instructions, InputSchema: fn.InputSchema, ResultSchema: fn.ResultSchema, Execution: fn.Execution, Agent: fn.Agent}.normalized()
+			spec := crewFunctionSpec{Name: fn.Name, Description: fn.Description, Instructions: fn.Instructions, InputSchema: fn.InputSchema, ResultSchema: fn.ResultSchema, Execution: fn.Execution, Agent: fn.Agent, RequireApproval: fn.RequireApproval}.normalized()
 			if err = spec.validate(); err != nil {
 				return nil, err
 			}
@@ -245,11 +250,21 @@ func manageProjectFunction(ctx context.Context, claims *UserClaims, target trigg
 		} else {
 			records = append(records, record)
 		}
+		log.Printf("[CREW_FUNCTION] event=setting_changed project=%s function=%q require_approval=%t by=%s source=tool", target.stampID(), name, record.RequireApproval, logUsernameForUserID(claims.UserID))
 	}
 	if err = writeProjectFunctionDefinitions(ctx, root, records); err != nil {
 		return nil, err
 	}
-	return map[string]interface{}{"project": target.describe(), "function": name, "removed": remove}, nil
+	out := map[string]interface{}{"project": target.describe(), "function": name, "removed": remove}
+	if !remove {
+		for _, r := range records {
+			if r.Name == name {
+				out["require_approval"] = r.RequireApproval
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 // The target comes from the requested project, or the durable call for status

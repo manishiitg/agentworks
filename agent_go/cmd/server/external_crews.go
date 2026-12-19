@@ -179,10 +179,14 @@ func externalCrewFunctionSummaries(ctx context.Context, crew crewProjectBinding,
 	}
 	out := []map[string]interface{}{}
 	for _, fn := range offeredCrewFunctions(ctx, target, functions) {
-		out = append(out, map[string]interface{}{
+		item := map[string]interface{}{
 			"name": fn.Name, "description": fn.Description, "instructions": fn.Instructions,
 			"input_schema": fn.InputSchema, "result_schema": fn.ResultSchema,
-		})
+		}
+		if fn.RequireApproval {
+			item["require_approval"] = true
+		}
+		out = append(out, item)
 	}
 	return out
 }
