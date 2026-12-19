@@ -22,6 +22,7 @@ describe('mobileCompanion utilities', () => {
     expect(mobileCompanionTabFromSearch('?mobile_tab=needs')).toBe('needs')
     expect(mobileCompanionTabFromSearch('?mobile_tab=chat')).toBe('chat')
     expect(mobileCompanionTabFromSearch('?mobile_tab=active')).toBe('needs')
+    expect(mobileCompanionTabFromSearch('?mobile_tab=chats')).toBe('needs')
     expect(mobileCompanionTabFromSearch('?agent=main&mobile_tab=changes')).toBe('chat')
     expect(mobileCompanionTabFromSearch('?mobile_tab=unknown')).toBeNull()
     expect(mobileCompanionTabFromSearch('')).toBeNull()

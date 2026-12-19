@@ -15,7 +15,8 @@ import { finishedAtMs, finishedStatusKind } from './processMonitorFormat'
 import { runtimeNeedsUserInput, sessionRuntimeStatus } from './runtimeActivity'
 import { isInternalChildSession } from './workflowSessionKinds'
 
-export type MobileCompanionTab = 'needs' | 'chats' | 'chat'
+/** The phone has one home, the Inbox ('needs': what waits on you, what is running, then every chat), and the open chat. */
+export type MobileCompanionTab = 'needs' | 'chat'
 export type MobileProjectScope = 'all' | 'current'
 
 export const MOBILE_RECENTLY_FINISHED_WINDOW_MS = 24 * 60 * 60_000
@@ -154,13 +155,13 @@ export function formatRelativeTimeShort(timestampMs: number, now = Date.now()): 
   return `${days}d ago`
 }
 
-const VALID_TABS: ReadonlySet<string> = new Set(['needs', 'chats', 'chat'])
+const VALID_TABS: ReadonlySet<string> = new Set(['needs', 'chat'])
 
 export function mobileCompanionTabFromSearch(search: string): MobileCompanionTab | null {
   if (!search) return null
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
   const raw = (params.get('mobile_tab') || '').trim().toLowerCase()
-  if (raw === 'active') return 'needs'
+  if (raw === 'active' || raw === 'chats') return 'needs'
   if (raw === 'changes') return 'chat'
   return VALID_TABS.has(raw) ? (raw as MobileCompanionTab) : null
 }

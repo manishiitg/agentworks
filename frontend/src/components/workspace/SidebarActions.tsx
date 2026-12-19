@@ -49,7 +49,7 @@ export function SidebarActions() {
         }}
       >
         <ShieldQuestion aria-hidden="true" className="h-[18px] w-[18px] shrink-0 text-primary" />
-        <span className="flex-1">Needs you</span>
+        <span className="flex-1">Inbox</span>
       </button>
       <button
         data-testid={TID.SIDEBAR_SEARCH}

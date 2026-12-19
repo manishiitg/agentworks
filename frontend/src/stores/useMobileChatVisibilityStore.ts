@@ -4,7 +4,7 @@ import type { MobileCompanionTab } from '../utils/mobileCompanion'
 interface MobileChatVisibilityState {
   /** True while MobileCompanion owns the mobile screen layout. */
   mounted: boolean
-  /** Current MobileCompanion tab ('needs' | 'chats' | 'chat') when mounted. */
+  /** Current MobileCompanion tab ('needs' = the Inbox, or 'chat') when mounted. */
   tab: MobileCompanionTab | null
   setMobileCompanionTab: (tab: MobileCompanionTab) => void
   clearMobileCompanion: () => void
