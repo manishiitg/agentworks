@@ -261,7 +261,7 @@ export const ChatModeMenu = memo(function ChatModeMenu({ sessionId, projectId, p
     try { await changeChatContext(sessionId, { access_mode: id as ChatAccessMode }) } finally { setSaving(false) }
   }
 
-  const saveReplies = async (change: { reply_style?: ChatReplyStyle; next_steps?: boolean; unrelated_task?: ChatUnrelatedTask; goal_plan?: boolean; track_steps?: boolean }) => {
+  const saveReplies = async (change: { reply_style?: ChatReplyStyle; next_steps?: boolean; unrelated_task?: ChatUnrelatedTask; goal_plan?: boolean; suggest_learning?: boolean; track_steps?: boolean }) => {
     if (!sessionId) return
     setSaving(true)
     try { await changeChatContext(sessionId, change) } finally { setSaving(false) }
@@ -548,6 +548,20 @@ export const ChatModeMenu = memo(function ChatModeMenu({ sessionId, projectId, p
                 <span className="block text-[11.5px] leading-snug text-muted-foreground">{replies.next_steps ? 'For big work, options can start a goal or plan.' : 'Turn on Summary and next steps first.'}</span>
               </span>
               <span className="pt-0.5"><SwitchPill on={replies.goal_plan && replies.next_steps} /></span>
+            </button>}
+
+            {replies.suggest_learning !== undefined && <button type="button" role="switch"
+              aria-checked={replies.suggest_learning && replies.next_steps}
+              disabled={saving || !replies.next_steps} data-disabled={saving || !replies.next_steps ? '' : undefined}
+              data-testid="chat-suggest-learning"
+              title={replies.next_steps ? undefined : 'Turn on Summary and next steps first: learning suggestions appear on that card.'}
+              onClick={() => void saveReplies({ suggest_learning: !replies.suggest_learning })}
+              className="ml-3 flex w-[calc(100%-0.75rem)] items-start gap-2.5 border-l-2 border-border py-1 pl-2.5 pr-1 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45">
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs font-medium">Suggest learning</span>
+                <span className="block text-[11.5px] leading-snug text-muted-foreground">{replies.next_steps ? 'Offer to save durable lessons on the card; /learn always works.' : 'Turn on Summary and next steps first.'}</span>
+              </span>
+              <span className="pt-0.5"><SwitchPill on={replies.suggest_learning && replies.next_steps} /></span>
             </button>}
 
             {developerMode && replies.track_steps !== undefined && <button type="button" role="switch" aria-checked={replies.track_steps} disabled={saving} data-disabled={saving ? '' : undefined}

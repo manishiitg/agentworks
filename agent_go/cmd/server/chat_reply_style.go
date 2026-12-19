@@ -31,15 +31,33 @@ var chatReplyStyleNotes = map[string]string{
 	"proactive":   "Be proactive: after the asked work, name the next useful steps and do the safe, clearly related ones without waiting to be asked.",
 }
 
-// chatNextStepsNote asks for the card's block; chatNextStepsModes is its goal/plan part, left out when the person
-// turned Suggest Goal or Plan first off. The block's format is read by the screen (nextSteps.ts); keep them in step.
-const chatNextStepsNote = chatNextStepsBlock + chatNextStepsModes + chatNextStepsEnd
-
+// chatNextStepsBlock/Modes/Learn/End build the card's prompt rule; chatNextStepsModes is left out when Suggest
+// Goal or Plan first is off, and chatNextStepsLearn is left out when Suggest learning (or the card itself) is off.
+// The block's format is read by the screen (nextSteps.ts) and backend (next_card_waiting.go); keep them in step.
 const chatNextStepsBlock = "When a reply has a clear next step or waits on a choice, end with a block: a line ```next, then one line of JSON {\"summary\":\"1-2 sentences on status\",\"question\":\"short question\",\"options\":[\"most likely answer\",\"other answer\"]} (2-3 short user-phrased answers), then a line ```."
 
 const chatNextStepsModes = " For multi-step work only, an option may be {\"goal\":\"clear done check\",\"label\":\"plain answer\"} (Start as goal) or {\"plan\":\"what to plan\",\"label\":\"...\"} (Plan first)."
 
+// chatNextStepsLearn is the short 5-trigger learning-pill instruction gated by Replies > Suggest learning (#9152).
+// Populated once the next card's optional "learn" field and pill ship after mockup approval; when Suggest learning
+// or Summary and next steps is off, this text is omitted completely.
+const chatNextStepsLearn = ""
+
 const chatNextStepsEnd = " Omit on quick answers with no clear follow-up; never mention the block."
+
+func chatNextStepsPrompt(identity ProductAgentIdentity, learnNote string) string {
+	if !chatNextStepsOn(identity) {
+		return ""
+	}
+	note := chatNextStepsBlock
+	if !identity.GoalPlanOff {
+		note += chatNextStepsModes
+	}
+	if chatSuggestLearningActive(identity) && learnNote != "" {
+		note += learnNote
+	}
+	return note + chatNextStepsEnd
+}
 
 var chatUnrelatedTaskChoices = []string{"ask", "new_tab", "here"}
 
@@ -86,6 +104,8 @@ type chatRepliesView struct {
 	UnrelatedTasks []string `json:"unrelated_tasks"`
 	// GoalPlan lets the card suggest Start as goal and Plan first for big work.
 	GoalPlan bool `json:"goal_plan"`
+	// SuggestLearning lets the card suggest a non-blocking learn pill when a durable lesson turns up (#9152).
+	SuggestLearning bool `json:"suggest_learning"`
 	// TrackSteps asks the agent to keep a to-do list for longer work, shown above the message box.
 	TrackSteps bool `json:"track_steps"`
 }
@@ -99,7 +119,7 @@ func chatRepliesViewFor(identity ProductAgentIdentity) *chatRepliesView {
 	if unrelated == "" {
 		unrelated = "ask"
 	}
-	return &chatRepliesView{Style: style, Styles: chatReplyStyles, NextSteps: chatNextStepsOn(identity), UnrelatedTask: unrelated, UnrelatedTasks: chatUnrelatedTaskChoices, GoalPlan: !identity.GoalPlanOff, TrackSteps: !identity.TrackStepsOff}
+	return &chatRepliesView{Style: style, Styles: chatReplyStyles, NextSteps: chatNextStepsOn(identity), UnrelatedTask: unrelated, UnrelatedTasks: chatUnrelatedTaskChoices, GoalPlan: !identity.GoalPlanOff, SuggestLearning: !identity.SuggestLearningOff, TrackSteps: !identity.TrackStepsOff}
 }
 
 // setChatReplies saves a Replies change as the person's own setting for all their chats and answers with the chat
@@ -123,6 +143,13 @@ func setChatReplies(ctx context.Context, owner string, tab chatContextTab, chang
 		return tab, fmt.Errorf("could not save your Replies setting, try again")
 	}
 	log.Printf("[CHAT_REPLIES] owner=%s session=%s saved for all chats", owner, tab.Record.SessionID)
+	if change.SuggestLearning != nil {
+		reason := "suggest_learning_off"
+		if *change.SuggestLearning {
+			reason = "suggest_learning_on"
+		}
+		logLearnDecision("setting", "none", "saved", reason, tab.Record.SessionID, owner, crewResourceProjectID(tab.Record.ConversationKey))
+	}
 	tab.Identity = chatRepliesFor(ctx, owner, tab.Identity)
 	return tab, nil
 }
@@ -149,11 +176,7 @@ func chatReplyStylePrompt(identity ProductAgentIdentity) string {
 	}
 	cardOn := chatNextStepsOn(identity)
 	if cardOn {
-		note := chatNextStepsNote
-		if identity.GoalPlanOff {
-			note = chatNextStepsBlock + chatNextStepsEnd
-		}
-		out += "\n\nSummary and next steps card (the person's choice): " + note
+		out += "\n\nSummary and next steps card (the person's choice): " + chatNextStepsPrompt(identity, chatNextStepsLearn)
 	}
 	if scope := chatRulesOnlyPersonTurnsLine(askOn, cardOn); scope != "" {
 		out += scope
@@ -249,4 +272,10 @@ func chatPersonAppTurn(ctx context.Context, req *QueryRequest, sessionID string)
 // chatNextStepsOn: the card is on by default (owner, 29 Nov). Only chats explicitly turned off ("off") omit it.
 func chatNextStepsOn(identity ProductAgentIdentity) bool {
 	return strings.ToLower(strings.TrimSpace(identity.NextSteps)) != "off"
+}
+
+// chatSuggestLearningActive reports whether the next card may include learning suggestions (#9152):
+// on by default, and disabled whenever either Summary and next steps or Suggest learning is off.
+func chatSuggestLearningActive(identity ProductAgentIdentity) bool {
+	return chatNextStepsOn(identity) && !identity.SuggestLearningOff
 }

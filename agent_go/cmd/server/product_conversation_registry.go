@@ -189,6 +189,8 @@ type ProductAgentIdentity struct {
 	// GoalPlanOff is the person's Suggest Goal or Plan first switch, filled from their Replies settings
 	// (chat_replies_preferences.go); never saved on the chat.
 	GoalPlanOff bool `json:"-"`
+	// SuggestLearningOff is the person's Suggest learning switch (#9152), filled like GoalPlanOff.
+	SuggestLearningOff bool `json:"-"`
 	// TrackStepsOff is the person's Track steps switch (chat_reply_style.go), filled like GoalPlanOff.
 	TrackStepsOff bool `json:"-"`
 	// ForkedFrom is the conversation key of the agent this one was forked from (#3288), so the left menu draws it under

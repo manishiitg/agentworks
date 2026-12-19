@@ -131,7 +131,7 @@ func TestChatContextWireContractsMatch(t *testing.T) {
 		CanCompact:      true,
 		CanNewChat:      true,
 		Access:          &chatAccessView{Mode: "project", Effective: "project", Options: []chatAccessOption{{Mode: "project", Available: true}}},
-		Replies:         &chatRepliesView{Style: "default", Styles: []string{"default"}, NextSteps: true, UnrelatedTask: "ask", UnrelatedTasks: []string{"ask"}, GoalPlan: true, TrackSteps: true},
+		Replies:         &chatRepliesView{Style: "default", Styles: []string{"default"}, NextSteps: true, UnrelatedTask: "ask", UnrelatedTasks: []string{"ask"}, GoalPlan: true, SuggestLearning: true, TrackSteps: true},
 		Worker:          &chatWorkerView{On: true, Parent: "Lead"},
 		Cost: &costledger.SessionCost{
 			TotalUSD: 1.25,
