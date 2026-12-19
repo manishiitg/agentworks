@@ -35,6 +35,8 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
   const [places, setPlaces] = useState<Place[]>()
   const [choice, choose] = useState<Place>()
   const [accessSupported, setAccessSupported] = useState(false)
+  // Several companies' servers could take this private chat: the person picks one, then the move starts (#9057).
+  const [chooseServer, setChooseServer] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [attempt, retry] = useState(0)
@@ -49,12 +51,13 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
     setBusy(false)
     setPlaces(undefined)
     choose(undefined)
-    teamRequest<{ places: Place[]; access_supported?: boolean; one_click?: boolean }>({ project }, route, 'GET', undefined, false, request.signal)
+    teamRequest<{ places: Place[]; access_supported?: boolean; one_click?: boolean; choose_server?: boolean }>({ project }, route, 'GET', undefined, false, request.signal)
       .then(data => {
         if (request.signal.aborted) return
         // One-click Run online (#9057): the server decides where this chat goes and starts the move; the plan card
         // above the message box shows it. Nothing to choose here.
-        if (data.one_click && !app) {
+        setChooseServer(data.choose_server === true && !app)
+        if (data.one_click && !data.choose_server && !app) {
           setBusy(true)
           console.info('[CONTINUE_ONLINE] event=one_click')
           teamRequest<{ status: string }>({ project }, '/continue-online/run', 'POST', { key: chatKey }, false, request.signal)
@@ -97,6 +100,12 @@ export function ContinueDestinationDialog({ project, chatKey, tabId, app, close,
     setError('')
     onStep?.(`confirm,place=${place.kind}-${place.space || 'none'}`)
     try {
+      if (chooseServer && isPersonal(place)) {
+        await teamRequest<{ status: string }>({ project }, '/continue-online/run', 'POST', { key: chatKey, place }, false, signal)
+        window.dispatchEvent(new CustomEvent('agentworks:continue-preparing', { detail: { tabId } }))
+        close()
+        return
+      }
       const chat = resolveChat ? await withLimit(resolveChat(), 15000, 'find_chat') : { tabId, chatKey }
       console.info(`[CONTINUE_ONLINE] event=send_to_chat app=${app ? 'yes' : 'no'} found=${!!chat}`)
       if (!chat) {

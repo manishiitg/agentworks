@@ -295,6 +295,20 @@ it('runs online with one click when the server decides the place (#9057)', async
   window.removeEventListener('agentworks:continue-preparing', preparing)
 })
 
+it('asks which server once when several could take the chat, then starts the move (#9057)', async () => {
+  const first = { ...mine, name: 'Studio', team: '', connection: 'studio' }
+  const second = { ...mine, name: 'Design', team: '', connection: 'design' }
+  request.mockReset().mockImplementation(async (_target, path, method) =>
+    method === 'GET' ? { places: [first, second], one_click: true, choose_server: true } : path === '/continue-online/run' ? { status: 'moving' } : { ref: 'unused' })
+  await open()
+  expect(request).toHaveBeenCalledTimes(1)
+  await click('Company cloud · Design')
+  await click('Run online')
+  expect(request.mock.calls[1].slice(1, 4)).toEqual(['/continue-online/run', 'POST', { key: source.chatKey, place: second }])
+  expect(send).not.toHaveBeenCalled()
+  expect(document.querySelector('dialog')).toBeNull()
+})
+
 it('says why one click could not start and offers no destination picker (#9057)', async () => {
   request.mockReset().mockImplementation(async (_target, path, method) => {
     if (method === 'GET') return { places: [mine, team], one_click: true }

@@ -202,8 +202,11 @@ func (api *StreamingAPI) handleContinueDestinations(w http.ResponseWriter, r *ht
 	}
 	if !selecting {
 		supported := claims.AccessToken == nil && claims.Scope == "" && supportsContinuedAccess(ctx, user, server, groups[0])
-		log.Printf("[AGENT_DESTINATION] event=places project=%s user=%s rows=%d access_supported=%t", project, user, len(rows), supported)
-		externalJSON(w, map[string]any{"places": rows, "access_supported": supported, "one_click": featureflags.On("online_agents_v1")})
+		oneClick := featureflags.On("online_agents_v1")
+		_, choose := privatePlace(groups[0])
+		choose = oneClick && choose
+		log.Printf("[AGENT_DESTINATION] event=places project=%s user=%s rows=%d access_supported=%t one_click=%t choose_server=%t", project, user, len(rows), supported, oneClick, choose)
+		externalJSON(w, map[string]any{"places": rows, "access_supported": supported, "one_click": oneClick, "choose_server": choose})
 		return
 	}
 	for _, row := range rows {

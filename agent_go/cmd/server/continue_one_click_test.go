@@ -55,6 +55,12 @@ func TestRunOnlinePlacesByChatStatus(t *testing.T) {
 			}
 		})
 	}
+	if got, reason, problem := chosenPlace([]continuePlace{serverA, serverB}, serverB); problem != "" || got.Connection != "b" || reason != "person_choice" {
+		t.Fatalf("chosen server = %q %q %q", got.Connection, reason, problem)
+	}
+	if _, _, problem := chosenPlace([]continuePlace{offline, serverB}, serverA); problem == "" {
+		t.Fatal("an offline server was accepted as the person's choice")
+	}
 	tabs := continueTeamView{}
 	tabs.Agents = []continueTeamAgent{{Tab: "a", Mine: true, InTeam: true}, {Tab: "b", Mine: true, Audience: "only_me"}, {Tab: "c", Mine: true, Audience: "chosen"}, {Tab: "d", Mine: false, InTeam: true}}
 	for tab, want := range map[string]bool{"a": true, "b": false, "c": true, "d": false, "missing": false} {
