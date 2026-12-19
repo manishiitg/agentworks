@@ -2,7 +2,7 @@
 name: panel-dashboard
 description: "Build and share Apps, Artifacts, callable functions, publishing, and backups."
 metadata:
-  version: 2.3.4
+  version: 2.3.5
   panel-tools:
     work:
     - functions
@@ -76,7 +76,7 @@ When the project has a Team, `dashboard action=link` returns the Team server's l
 
 Where people find them: live Apps and motion pages are in the left menu, in the project's Apps group, and open full width in place of the chat. Artifacts (plain HTML, no data) are on the project's Artifacts page in the right menu and open beside the chat. Apps have no chat; people ask in the project chat. On an Artifact people can also leave comments on parts of the page: read and answer them with `dashboard` action=comments and action=answer_comment (see `references/dashboard/SKILL.md`).
 
-Claude artifacts: in Claude (desktop, web, Cowork, or a Claude Code chat on the person's own Claude login, which has Claude's Artifact tool) the person may ask for a Claude artifact instead. Use Claude's Artifact tool only when they ask for a Claude artifact; otherwise make ours. Make it in Claude as asked; it lives in their own Claude account, so after it offer once to save a copy to the project so the Team can open it. When you make one of ours from Claude, reply with its link (`dashboard action=link`). To save a Claude artifact to the project (“save this to the project”), create an Artifact from its code: an HTML artifact goes in as `index.html` unchanged; a React artifact is rewritten as one `index.html` with plain inline JavaScript and CSS (no imports or outside script, font or style links: they don't load). Then validate, publish and reply with the link as for any Artifact. A Claude artifact can't appear on the Artifacts page while it stays in Claude; only a saved copy can.
+Claude artifacts: in Claude (desktop, web, Cowork, or a Claude Code chat on the person's own Claude login, which has Claude's Artifact tool) the person may ask for a Claude artifact instead. Use Claude's Artifact tool only when they name claude.ai or a Claude artifact; a plain "Artifact", "page" or "report" means ours. Make it in Claude as asked; it lives in their own Claude account, so after it offer once to save a copy to the project so the Team can open it. When you make one of ours from Claude, reply with its link (`dashboard action=link`). To save a Claude artifact to the project (“save this to the project”), create an Artifact from its code: an HTML artifact goes in as `index.html` unchanged; a React artifact is rewritten as one `index.html` with plain inline JavaScript and CSS (no imports or outside script, font or style links: they don't load). Then validate, publish and reply with the link as for any Artifact. A Claude artifact can't appear on the Artifacts page while it stays in Claude; only a saved copy can.
 
 For a live app, check `share action=get` online first. Team, selected people and company access cover **all project pages**, not just one app. Never widen access to satisfy a request for a link. People with page access alone see pages and data, not project files, chats, agents or function buttons.
 
