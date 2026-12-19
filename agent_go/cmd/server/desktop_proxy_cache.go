@@ -455,7 +455,8 @@ func fetchDesktopProxyGET(ctx context.Context, owner string, c desktopConnection
 	u.Path = path
 	u.RawPath = ""
 	u.RawQuery = rawQuery
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	traceCtx, steps := traceDesktopProxy(ctx)
+	req, err := http.NewRequestWithContext(traceCtx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return desktopProxyFetchResult{err: err}
 	}
@@ -486,9 +487,11 @@ func fetchDesktopProxyGET(ctx context.Context, owner string, c desktopConnection
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		steps.logIfSlow(c.ID, path, 0, err)
 		return desktopProxyFetchResult{err: err}
 	}
 	defer resp.Body.Close()
+	steps.logIfSlow(c.ID, path, resp.StatusCode, nil)
 
 	clearDesktopProxyUnreachable(c.ID)
 	if e := saveRenewedDesktopToken(owner, c, resp.Header.Get("X-Renewed-Token")); e != nil {

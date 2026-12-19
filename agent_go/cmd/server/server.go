@@ -1909,12 +1909,14 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	api.appendSourceNotice(r.Context(), &req, sessionID)
 
 	var qPreAcceptMS, qAdmitMS, qAccountMS, qGoalMS, qAcceptMS, qIdleMS, qRetainedMS, qRetainedPrepWallMS, qRetainedPolicyMS, qRetainedSecretsMS, qLiveDeliverMS, qLaneMS int64
+	// The parts of pre_accept that were not timed (team health 19 Dec: about 210 ms median, 650 ms p95 blind).
+	var qBeforeAdmitMS, qAttachMS, qConnMS, qScopeMS, qChecksMS int64
 	rCtx, journalWait := events.WithJournalWaitTracker(r.Context())
 	r = r.WithContext(rCtx)
 	defer func() {
 		if totalMS := time.Since(startTime).Milliseconds(); totalMS >= 300 {
-			log.Printf("[QUERY_HANDLE_SLOW] session=%s total_ms=%d pre_accept_ms=%d admit_ms=%d account_ms=%d goal_ms=%d journal_wait_ms=%d accept_ms=%d idle_ms=%d retained_ms=%d retained_prep_wall_ms=%d retained_policy_ms=%d retained_secrets_ms=%d live_deliver_ms=%d lane_ms=%d",
-				sessionID, totalMS, qPreAcceptMS, qAdmitMS, qAccountMS, qGoalMS, journalWait.WaitMS(), qAcceptMS, qIdleMS, qRetainedMS, qRetainedPrepWallMS, qRetainedPolicyMS, qRetainedSecretsMS, qLiveDeliverMS, qLaneMS)
+			log.Printf("[QUERY_HANDLE_SLOW] session=%s total_ms=%d pre_accept_ms=%d before_admit_ms=%d admit_ms=%d attach_ms=%d connection_ms=%d scope_ms=%d checks_ms=%d account_ms=%d goal_ms=%d journal_wait_ms=%d accept_ms=%d idle_ms=%d retained_ms=%d retained_prep_wall_ms=%d retained_policy_ms=%d retained_secrets_ms=%d live_deliver_ms=%d lane_ms=%d",
+				sessionID, totalMS, qPreAcceptMS, qBeforeAdmitMS, qAdmitMS, qAttachMS, qConnMS, qScopeMS, qChecksMS, qAccountMS, qGoalMS, journalWait.WaitMS(), qAcceptMS, qIdleMS, qRetainedMS, qRetainedPrepWallMS, qRetainedPolicyMS, qRetainedSecretsMS, qLiveDeliverMS, qLaneMS)
 		}
 	}()
 
@@ -1946,8 +1948,10 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	currentUserIsReadOnly := workflowAccessForClaims(GetUserFromContext(r.Context())) == WorkflowAccessRead
 
 	admitStart := time.Now()
+	qBeforeAdmitMS = admitStart.Sub(startTime).Milliseconds()
 	resolvedProfile, access, admitErr := api.admitQueryTarget(r.Context(), &req, currentUserID, sessionID)
-	qAdmitMS = time.Since(admitStart).Milliseconds()
+	admitDone := time.Now()
+	qAdmitMS = admitDone.Sub(admitStart).Milliseconds()
 	if admitErr != nil {
 		if writeWorkspaceAdmissionUnavailable(w, admitErr) {
 			return
@@ -1983,8 +1987,11 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := api.validatePendingChatAttachments(currentUserID, sessionID, req); err != nil {
-		writeAgentProfileError(w, http.StatusBadRequest, err.Error())
+	attachStart := time.Now()
+	attachErr := api.validatePendingChatAttachments(currentUserID, sessionID, req)
+	qAttachMS = time.Since(attachStart).Milliseconds()
+	if attachErr != nil {
+		writeAgentProfileError(w, http.StatusBadRequest, attachErr.Error())
 		return
 	}
 	// Only a message the person typed in the app reaches the coding program as human input; Claude's auto mode
@@ -2002,7 +2009,9 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	// A Slack channel turn runs as the bot identity; its shared-account
 	// tokens count toward, and are limited by, the target's owner.
 	botTokenOwner := botRouteTokenOwner(r.Context(), currentUserID, accountScope.WorkspacePath)
+	connStart := time.Now()
 	turnProvider, turnConnectionID := api.finalQueryTurnConnection(r.Context(), req, sessionID)
+	qConnMS = time.Since(connStart).Milliseconds()
 	projectOwned := projectAgentSession(req.AgentProfileConversationKey, sessionID)
 	if projectOwned && !isServerAccountConnection(turnConnectionID) {
 		log.Printf("[PROJECT_AGENT] event=refused session=%q reason=project_account_required", sessionID)
@@ -2044,7 +2053,9 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		botTokenOwner = sender
 		log.Printf("[PROJECT_AGENT] event=turn project=%q user=%q session=%q run_mode=false", project, sender, sessionID)
 	} else {
+		scopeStart := time.Now()
 		_, accountScopeErr := crewChatUsesPersonalAccountScope(r.Context(), currentUserID, sessionID, req, resolvedProfile, turnProvider, turnConnectionID)
+		qScopeMS = time.Since(scopeStart).Milliseconds()
 		if accountScopeErr != nil {
 			http.Error(w, accountScopeErr.Error(), http.StatusConflict)
 			return
@@ -2121,6 +2132,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	var goalHandled bool
 	goalStart := time.Now()
+	qChecksMS = goalStart.Sub(admitDone).Milliseconds() - qAttachMS - qConnMS - qScopeMS - qAccountMS
 	r, goalHandled = api.prepareNativeGoalQuery(w, r, &req, sessionID, turnProvider, !otherRoleTurn, !currentUserIsReadOnly && !crewAskOnly)
 	qGoalMS = time.Since(goalStart).Milliseconds()
 	if goalHandled {
