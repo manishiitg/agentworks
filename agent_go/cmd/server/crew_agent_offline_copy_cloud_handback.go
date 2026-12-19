@@ -3,10 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	"github.com/manishiitg/coding-agent-loop/workspace/chatlog"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
@@ -50,23 +53,21 @@ func crewOfflineCloudHandback(ctx context.Context, user string, record ProductCo
 	if err != nil {
 		return "", err
 	}
-	raw, err := ReadChatHistoryConversation(user, record.SessionID, record.WorkspacePath)
+	readStarted := time.Now()
+	accepted, read, err := crewOfflineCloudSourceAccepted(user, record, crewOfflineAppReturnsText(cached.Records), crewOfflineAppReturnsReceipt(cached.Records))
 	if err != nil {
 		return "", err
 	}
-	var saved struct {
-		UserID  string                    `json:"user_id"`
-		Session string                    `json:"session_id"`
-		History []llmtypes.MessageContent `json:"conversation_history"`
-	}
-	if json.Unmarshal(raw, &saved) != nil || saved.UserID != user || saved.Session != record.SessionID {
-		return "", fmt.Errorf("source saved history changed")
+	// Before #9123 every sync read and decoded the whole chat (read=full); now only its header unless returns wait.
+	if took := time.Since(readStarted); read == "full" || took >= 50*time.Millisecond {
+		logAtMostEvery("offline_handback_read|"+record.SessionID, 10*time.Minute, "[AGENT_OFFLINE_COPY] project=%s session=%s event=handback_source_read read=%s returns=%d ms=%d",
+			project, record.SessionID, read, len(cached.Records), took.Milliseconds())
 	}
 	dir, err := crewOfflineDirectory(project, a.ID)
 	if err != nil {
 		return "", err
 	}
-	if crewOfflineAppReturnsAccepted(saved.History, crewOfflineAppReturnsText(cached.Records)) {
+	if accepted {
 		ids := make([]string, 0, len(cached.Records))
 		for _, r := range cached.Records {
 			ids = append(ids, r.ID)
@@ -93,4 +94,58 @@ func crewOfflineCloudHandback(ctx context.Context, user string, record ProductCo
 	}
 	log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s session=%s event=handback_cached count=%d place=server", project, a.ID, record.SessionID, len(cached.Records))
 	return path, nil
+}
+
+// crewOfflineCloudSourceAccepted checks that the source chat is still this person's session and whether a saved HUMAN
+// message already carries the cached returns (text). It reads the chat's header, and its history lines only when
+// returns wait, filtered by the receipt before decoding (#9123). read says what was read: header, header+log, or full
+// when the chat is not on this server's disk and the whole record came back.
+func crewOfflineCloudSourceAccepted(user string, record ProductConversationRecord, text, receipt string) (accepted bool, read string, err error) {
+	checked := false
+	raw, err := readChatHistoryConversation(user, record.SessionID, record.WorkspacePath, func(fullPath string) ([]byte, error) {
+		var e error
+		if accepted, read, e = crewOfflineSourceFileAccepted(fullPath, user, record.SessionID, text, receipt); e != nil {
+			return nil, e
+		}
+		checked = true
+		return []byte("{}"), nil
+	})
+	if err != nil {
+		return false, read, err
+	}
+	if checked {
+		return accepted, read, nil
+	}
+	var saved struct {
+		UserID  string                    `json:"user_id"`
+		Session string                    `json:"session_id"`
+		History []llmtypes.MessageContent `json:"conversation_history"`
+	}
+	if json.Unmarshal(raw, &saved) != nil || saved.UserID != user || saved.Session != record.SessionID {
+		return false, "full", errCrewOfflineSourceChanged
+	}
+	return crewOfflineAppReturnsAccepted(saved.History, text), "full", nil
+}
+
+var errCrewOfflineSourceChanged = errors.New("source saved history changed")
+
+// crewOfflineSourceFileAccepted is crewOfflineCloudSourceAccepted for a chat file on this server's disk: the header for
+// the owner check, the history lines only when text (cached returns) is set.
+func crewOfflineSourceFileAccepted(fullPath, user, sessionID, text, receipt string) (accepted bool, read string, err error) {
+	header, err := chatlog.LoadHeader(fullPath)
+	if err != nil {
+		return false, "", err
+	}
+	var id struct {
+		UserID  string `json:"user_id"`
+		Session string `json:"session_id"`
+	}
+	if json.Unmarshal(header, &id) != nil || id.UserID != user || id.Session != sessionID {
+		return false, "header", errCrewOfflineSourceChanged
+	}
+	if text == "" {
+		return false, "header", nil
+	}
+	accepted, err = crewOfflineAppReturnsAcceptedInFile(fullPath, user, sessionID, text, receipt)
+	return accepted, "header+log", err
 }
