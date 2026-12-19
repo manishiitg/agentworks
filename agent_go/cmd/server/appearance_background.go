@@ -21,6 +21,7 @@ type appearanceShader struct {
 }
 type appearanceDecoration struct {
 	ID       string                 `json:"id"`
+	Target   string                 `json:"target,omitempty"`
 	Children []appearanceDecoration `json:"children,omitempty"`
 }
 
@@ -82,6 +83,14 @@ func validAppearanceBackground(t appearanceTheme) error {
 			count++
 			if count > 64 || !appearanceDecorationID.MatchString(n.ID) || ids[n.ID] {
 				return errors.New("Use up to 64 decorations with unique short lowercase IDs (letters, numbers, hyphens or underscores).")
+			}
+			if n.Target != "" {
+				if depth > 1 {
+					return errors.New("Set decoration target only on top-level nodes (app, sidebar or chat).")
+				}
+				if n.Target != "app" && n.Target != "sidebar" && n.Target != "chat" {
+					return errors.New("Decoration target must be app, sidebar or chat.")
+				}
 			}
 			ids[n.ID] = true
 			if err := visit(n.Children, depth+1); err != nil {

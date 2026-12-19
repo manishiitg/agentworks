@@ -209,7 +209,7 @@ export function NextStepsCard({ steps, onPick, onDismiss, onTurnOff, onTurnOn, s
     {onTurnOn && <button type="button" onClick={() => { setOff(false); onTurnOn() }} data-testid="next-steps-undo-off"
       className="rounded px-1 text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Undo</button>}
   </p>
-  return <section aria-label="Summary and next steps" data-testid={TID.NEXT_STEPS_CARD}
+  return <section aria-label="Summary and next steps" data-testid={TID.NEXT_STEPS_CARD} data-theme-surface="next-card"
     className="my-3 rounded-xl border border-border bg-background px-3.5 py-3 text-sm shadow-sm">
     <div className="flex items-start gap-2">
       <div className="min-w-0 flex-1 space-y-2">

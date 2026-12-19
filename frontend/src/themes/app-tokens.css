@@ -76,6 +76,29 @@
     --appearance-code: hsl(var(--foreground) / 0.85);
     --appearance-code-background: hsl(var(--foreground) / 0.055);
     --appearance-selection: hsl(var(--primary) / .2);
+    /* Themeable component slots: override these in custom CSS without !important battles (#9111). */
+    --aw-sidebar-font: inherit;
+    --aw-sidebar-heading-font: inherit;
+    --aw-row-radius: 0.375rem;
+    --aw-row-active-bg: hsl(var(--card));
+    --aw-row-active-ring: inset 0 0 0 1px hsl(var(--border) / 0.75), 0 1px 2px hsl(var(--shadow-color) / 0.08);
+    --aw-row-hover-bg: hsl(var(--muted));
+    --aw-row-accent-bar: transparent;
+    --aw-heading-font: inherit;
+    --aw-inline-code-fg: var(--appearance-code);
+    --aw-inline-code-bg: var(--appearance-code-background);
+    --aw-inline-code-radius: 0.25rem;
+    --aw-code-block-bg: hsl(var(--card));
+    --aw-code-block-border: hsl(var(--border));
+    --aw-blockquote-border: hsl(var(--border));
+    --aw-prose-line-height: 1.75rem;
+    --aw-composer-radius: 0.75rem;
+    --aw-composer-shadow: 0 1px 2px hsl(var(--shadow-color) / 0.06);
+    --aw-send-radius: 0.5rem;
+  }
+  .dark:not(.force-light) {
+    --aw-inline-code-fg: hsl(var(--foreground) / 0.76);
+    --aw-inline-code-bg: rgb(255 255 255 / 0.045);
   }
   /* Material affects backgrounds only. Never set opacity on a whole panel. */
   :root, .force-light, [data-report-theme] {

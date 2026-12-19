@@ -176,13 +176,16 @@ func TestAppearanceIsPersonalAndUsesOneValidatedDocument(t *testing.T) {
 	// #2768: the same caller-owned screen/tool document carries typed chat/layout;
 	// import/export roundtrips them, false/zero survive, and invalid CSS cannot enter numbers.
 	layoutSave := f.call(t, "owner", "settings", map[string]any{"action": "appearance", "operation": "save", "theme": map[string]any{
-		"name": "Compact chat", "chat": map[string]any{"user_style": "bubble", "assistant_style": "plain", "spacing_px": 0, "reading_width_px": 760},
-		"layout": map[string]any{"density": "compact", "sidebar_width_px": 280, "right_panel_open": false},
+		"name": "Compact chat", "chat": map[string]any{"user_style": "bubble", "assistant_style": "plain", "spacing_px": 0, "reading_width_px": 760, "layout": "editorial", "turn_divider": "hairline"},
+		"layout":   map[string]any{"density": "compact", "sidebar_width_px": 280, "right_panel_open": false},
+		"sidebar":  map[string]any{"selected_style": "bar", "running_indicator": "ring"},
+		"composer": map[string]any{"variant": "docked", "send_style": "pill"},
+		"decorations": []map[string]any{{"id": "rail-glow", "target": "sidebar"}, {"id": "chat-grain", "target": "chat"}},
 		"colors": map[string]any{"dark": map[string]any{"user_background": "#123456", "assistant_foreground": "#abcdef"}},
 	}})
 	layoutRead := invoke("owner", `{"operation":"read"}`)
-	if layoutSave.Code != 200 || json.Unmarshal(layoutRead.Body.Bytes(), &doc) != nil || doc.Current.Chat == nil || doc.Current.Chat.SpacingPX == nil || *doc.Current.Chat.SpacingPX != 0 || doc.Current.Layout == nil || doc.Current.Layout.RightPanelOpen == nil || *doc.Current.Layout.RightPanelOpen || *doc.Current.Layout.SidebarWidthPX != 280 {
-		t.Fatalf("chat/layout not persisted: %s / %s", layoutSave.Body.String(), layoutRead.Body.String())
+	if layoutSave.Code != 200 || json.Unmarshal(layoutRead.Body.Bytes(), &doc) != nil || doc.Current.Chat == nil || doc.Current.Chat.SpacingPX == nil || *doc.Current.Chat.SpacingPX != 0 || doc.Current.Chat.Layout != "editorial" || doc.Current.Chat.TurnDivider != "hairline" || doc.Current.Layout == nil || doc.Current.Layout.RightPanelOpen == nil || *doc.Current.Layout.RightPanelOpen || *doc.Current.Layout.SidebarWidthPX != 280 || doc.Current.Sidebar == nil || doc.Current.Sidebar.SelectedStyle != "bar" || doc.Current.Sidebar.RunningIndicator != "ring" || doc.Current.Composer == nil || doc.Current.Composer.Variant != "docked" || doc.Current.Composer.SendStyle != "pill" || len(doc.Current.Decorations) != 2 || doc.Current.Decorations[0].Target != "sidebar" {
+		t.Fatalf("chat/layout/sidebar/composer not persisted: %s / %s", layoutSave.Body.String(), layoutRead.Body.String())
 	}
 	layoutExport := f.call(t, "owner", "settings", map[string]any{"action": "appearance", "operation": "export", "name": "Compact chat"})
 	var roundtrip struct {
@@ -196,11 +199,13 @@ func TestAppearanceIsPersonalAndUsesOneValidatedDocument(t *testing.T) {
 		t.Fatalf("layout import refused: %s", layoutImported.Body.String())
 	}
 	foreignLayout := invoke("other", `{"operation":"read"}`)
-	if json.Unmarshal(foreignLayout.Body.Bytes(), &foreign) != nil || foreign.Current.Chat != nil || foreign.Current.Layout != nil {
+	if json.Unmarshal(foreignLayout.Body.Bytes(), &foreign) != nil || foreign.Current.Chat != nil || foreign.Current.Layout != nil || foreign.Current.Sidebar != nil || foreign.Current.Composer != nil {
 		t.Fatal("layout crossed people")
 	}
 	for _, body := range []string{
 		`{"operation":"apply","theme":{"chat":{"user_style":"url(example)"}}}`,
+		`{"operation":"apply","theme":{"chat":{"layout":"centered"}}}`,
+		`{"operation":"apply","theme":{"chat":{"turn_divider":"thick"}}}`,
 		`{"operation":"apply","theme":{"chat":{"spacing_px":-1}}}`,
 		`{"operation":"apply","theme":{"chat":{"spacing_px":33}}}`,
 		`{"operation":"apply","theme":{"chat":{"reading_width_px":479}}}`,
@@ -210,16 +215,22 @@ func TestAppearanceIsPersonalAndUsesOneValidatedDocument(t *testing.T) {
 		`{"operation":"apply","theme":{"layout":{"sidebar_width_px":361}}}`,
 		`{"operation":"apply","theme":{"layout":{"right_panel_open":"false"}}}`,
 		`{"operation":"apply","theme":{"layout":{"selector":"body"}}}`,
+		`{"operation":"apply","theme":{"sidebar":{"selected_style":"boxed"}}}`,
+		`{"operation":"apply","theme":{"sidebar":{"running_indicator":"spinner"}}}`,
+		`{"operation":"apply","theme":{"composer":{"variant":"popup"}}}`,
+		`{"operation":"apply","theme":{"composer":{"send_style":"triangle"}}}`,
+		`{"operation":"apply","theme":{"decorations":[{"id":"bad-target","target":"modal"}]}}`,
+		`{"operation":"apply","theme":{"decorations":[{"id":"parent","target":"sidebar","children":[{"id":"child","target":"chat"}]}]}}`,
 	} {
 		if got := invoke("owner", body); got.Code != 400 {
 			t.Fatalf("invalid layout accepted: %s: %d", body, got.Code)
 		}
 	}
-	clearedLayout := invoke("owner", `{"operation":"apply","theme":{"chat":null,"layout":null}}`)
+	clearedLayout := invoke("owner", `{"operation":"apply","theme":{"chat":null,"layout":null,"sidebar":null,"composer":null,"decorations":null}}`)
 	// Reset the decode destination: omitted optional fields must not look retained.
-	doc.Current.Chat, doc.Current.Layout = nil, nil
-	if clearedLayout.Code != 200 || json.Unmarshal(clearedLayout.Body.Bytes(), &doc) != nil || doc.Current.Chat != nil || doc.Current.Layout != nil || strings.Contains(clearedLayout.Body.String(), `"chat":null`) {
-		t.Fatal("chat/layout did not clear canonically")
+	doc.Current.Chat, doc.Current.Layout, doc.Current.Sidebar, doc.Current.Composer, doc.Current.Decorations = nil, nil, nil, nil, nil
+	if clearedLayout.Code != 200 || json.Unmarshal(clearedLayout.Body.Bytes(), &doc) != nil || doc.Current.Chat != nil || doc.Current.Layout != nil || doc.Current.Sidebar != nil || doc.Current.Composer != nil || len(doc.Current.Decorations) != 0 || strings.Contains(clearedLayout.Body.String(), `"chat":null`) {
+		t.Fatal("chat/layout/sidebar/composer did not clear canonically")
 	}
 	for _, name := range []string{"Compact chat", "Copied chat"} {
 		if got := invoke("owner", `{"operation":"delete","name":"`+name+`"}`); got.Code != 200 {

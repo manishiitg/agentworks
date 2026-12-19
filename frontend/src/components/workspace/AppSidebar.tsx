@@ -5,6 +5,7 @@ import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { usePersistentTab } from '../../hooks/usePersistentTab'
 import { useWorkspaceReturnStore } from '../../stores/useWorkspaceReturnStore'
 import { CompactProductNavigationContext } from './productNavigationContexts'
+import { AppearanceSurfaceDecorations } from '../appearance/AppearanceDecorations'
 import { useAppearanceStore } from '../../stores/useAppearanceStore'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
@@ -153,11 +154,13 @@ export function AppSidebar() {
         {isMobile ? mobileOpen && <div className="fixed inset-x-0 top-[var(--app-viewport-top,0px)] z-40 h-[var(--app-viewport-height,100dvh)]">
           <button type="button" aria-label="Close sidebar backdrop" onClick={() => setMobileOpen(false)} className="absolute inset-0 bg-overlay/60 backdrop-blur-[2px]" />
           <div ref={drawer} role="dialog" aria-modal="true" aria-label="Your work" data-theme-surface="sidebar" className="relative h-full w-[min(320px,calc(100vw-3rem))] border-r border-border bg-surface-sidebar text-foreground shadow-xl">
-          <aside aria-label="Chat navigation" className="flex h-full w-full pb-[env(safe-area-inset-bottom)]">
+          <AppearanceSurfaceDecorations target="sidebar" />
+          <aside aria-label="Chat navigation" className="relative z-[1] flex h-full w-full pb-[env(safe-area-inset-bottom)]">
             <Suspense fallback={<div className="w-full border-r border-border">{toggle}</div>}><WorkspaceChatsSidebar toggle={toggle} footer={<div ref={registerSidebarSettings} data-sidebar-setup-slot />} /></Suspense>
           </aside>
         </div></div> : <aside ref={peekPanel} aria-label="Chat navigation" data-theme-surface="sidebar" onMouseEnter={peeking ? peekIn : undefined} onMouseLeave={peeking ? peekOut : undefined}
           className={`${shown ? 'flex' : 'hidden'} absolute inset-y-0 left-0 w-[var(--chat-sidebar-width)] bg-surface-sidebar ${peeking ? 'z-50 h-full border-r border-border shadow-2xl' : 'md:relative md:h-full'}`}>
+          <AppearanceSurfaceDecorations target="sidebar" />
           <Suspense fallback={<div className="w-full border-r border-border">{toggle}</div>}><WorkspaceChatsSidebar toggle={toggle} footer={<div ref={registerSidebarSettings} data-sidebar-setup-slot />} /></Suspense>
         </aside>}
         {/* The left edge opens the menu while it is closed (no rail). */}

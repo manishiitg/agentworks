@@ -3856,6 +3856,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       <ChatComposerArea product={isProductSurface} className={inputPadX}>
         <ChatComposerForm
           product={isProductSurface}
+          composerState={isDraggingFiles ? 'dragging' : micActive ? 'recording' : isTurnInFlight ? 'working' : inputText.length > 0 ? 'typing' : 'idle'}
           onSubmit={handleSubmit}
           cardProps={{
             onDragEnter: handleComposerDragEnter,
@@ -4453,8 +4454,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                   onGoalToggle={toggleGoalMode} onGoalCommand={onGoalCommand}
                   onReviewWith={handleReviewWith} />}
                 {developerMode && agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
-                {agentProfileId === 'work' && chatSlackWorkspace && <span data-testid="chat-slack-chip" className="inline-flex max-w-40 items-center rounded px-1 py-0.5 text-[11px] text-muted-foreground" title={`This chat uses your ${chatSlackWorkspace} Slack instead of the project's. Change it in the project's Slack settings.`}><span className="truncate">Slack: {chatSlackWorkspace}</span></span>}
-                {agentProfileId === 'work' && chatGoogleAccount && <span data-testid="chat-google-chip" className="inline-flex max-w-48 items-center rounded px-1 py-0.5 text-[11px] text-muted-foreground" title={`This chat uses your ${chatGoogleAccount} Google account instead of the project's. Change it in the project's Google apps settings.`}><span className="truncate">Google: {chatGoogleAccount}</span></span>}
+                {agentProfileId === 'work' && chatSlackWorkspace && <span data-testid="chat-slack-chip" data-theme-composer-chip="" className="inline-flex max-w-40 items-center rounded px-1 py-0.5 text-[11px] text-muted-foreground" title={`This chat uses your ${chatSlackWorkspace} Slack instead of the project's. Change it in the project's Slack settings.`}><span className="truncate">Slack: {chatSlackWorkspace}</span></span>}
+                {agentProfileId === 'work' && chatGoogleAccount && <span data-testid="chat-google-chip" data-theme-composer-chip="" className="inline-flex max-w-48 items-center rounded px-1 py-0.5 text-[11px] text-muted-foreground" title={`This chat uses your ${chatGoogleAccount} Google account instead of the project's. Change it in the project's Google apps settings.`}><span className="truncate">Google: {chatGoogleAccount}</span></span>}
                 {agentProfileId === 'work' && !phone && <CodeChatConnectionStatus sessionId={activeTab?.sessionId || ''} />}
                 {/* A Code/Crew tab names its account: global:<provider> (or empty: the selected provider's server account) is a shared account with its own limit; anything else is the person's own. */}
                 <SharedTokenUsageChip accountProvider={sharedAccountProvider(activeTab?.metadata?.agentProfileConnectionID

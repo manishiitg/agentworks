@@ -49,7 +49,7 @@ export function PinnedGoalBar({ events, onCommand }: { events: PollingEvent[] | 
   const characters = Array.from(objective)
   const preview = characters.slice(0, 120).join('') + (characters.length > 120 ? '…' : '')
   const stats = [seconds === undefined ? '' : formatGoalDuration(seconds), tokens ? `${tokens} tokens` : ''].filter(Boolean).join(' · ')
-  return <section aria-label="Agent goal" className="shrink-0 border-b border-border bg-background px-3 py-1.5 text-xs">
+  return <section aria-label="Agent goal" data-theme-surface="goal-bar" className="shrink-0 border-b border-border bg-background px-3 py-1.5 text-xs">
     <div className="flex min-w-0 items-center gap-2">
       <span className="shrink-0 font-medium">Goal</span>
       <span role="status" className={`shrink-0 rounded-full px-2 py-0.5 ${tone(goal.status)}`}>{stalled ? 'Paused: Codex did not continue' : agy && goal.status === 'paused' ? 'Stopped' : agy && goal.status === 'active' ? 'Working' : STATUS[goal.status]}</span>

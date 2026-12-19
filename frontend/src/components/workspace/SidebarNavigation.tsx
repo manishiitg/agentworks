@@ -93,10 +93,13 @@ export function SidebarNavigation({
     <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3" data-sidebar-project-scroll onPointerDownCapture={() => markSidebarInteraction()}>
       {top}
       {!isMobile && sidebarMode === 'threads' ? (
-        <SidebarThreadsView projects={threadProjects} scope={historyScope} switchControl={switchToProjects} />
+        <div data-theme-sidebar-section="threads" className="contents">
+          <SidebarThreadsView projects={threadProjects} scope={historyScope} switchControl={switchToProjects} />
+        </div>
       ) : <>
         {pinnedRows.length > 0 && <section
           aria-label="Pinned projects"
+          data-theme-sidebar-section="pinned"
           onDragOver={event => {
             if (!hasDraggedProject(event)) return
             event.preventDefault()
@@ -122,7 +125,7 @@ export function SidebarNavigation({
           </div>
         </section>}
 
-        {shortcuts.length > 0 && <section aria-label={model.starterRows.length ? 'Projects' : 'Recent projects'} className="mb-2.5 shrink-0 space-y-1">
+        {shortcuts.length > 0 && <section aria-label={model.starterRows.length ? 'Projects' : 'Recent projects'} data-theme-sidebar-section="projects" className="mb-2.5 shrink-0 space-y-1">
           <div className="flex items-center justify-between px-2 pb-1 pt-2">
             <h2 className="text-xs font-medium text-muted-foreground">{model.starterRows.length ? 'Projects' : 'Recent'}</h2>
             {pinnedRows.length === 0 && headerControls}

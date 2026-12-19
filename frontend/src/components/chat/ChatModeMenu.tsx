@@ -593,7 +593,7 @@ export const ChatModeMenu = memo(function ChatModeMenu({ sessionId, projectId, p
   }
 
   return <span className="inline-flex items-center gap-0.5"><Menu.Root modal={false} open={open} onOpenChange={handleOpenChange}>
-    <Menu.Trigger type="button" data-testid={TID.COMPOSER_MODE_CHIP} data-mode={current} aria-pressed={plan?.on} aria-label={triggerLabel} title={triggerTitle} className={triggerClass}>
+    <Menu.Trigger type="button" data-testid={TID.COMPOSER_MODE_CHIP} data-theme-composer-chip="" data-mode={current} aria-pressed={plan?.on} aria-label={triggerLabel} title={triggerTitle} className={triggerClass}>
       {triggerInner}
     </Menu.Trigger>
     <Menu.Portal>

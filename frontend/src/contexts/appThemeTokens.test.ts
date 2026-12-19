@@ -215,3 +215,24 @@ it('reserves the shell stack for app UI and excludes floating controls from tran
   }
   expect(excluded).toContain('[data-radix-popper-content-wrapper] *')
 })
+
+// #9111: typed sidebar, chat layout/divider, and composer variants emit scoped rules without breaking virtualizer geometry.
+it('emits scoped sidebar, editorial chat, and composer variant rules', () => {
+  const theme = defaultAppearance()
+  theme.sidebar = { selected_style: 'bar', running_indicator: 'ring' }
+  theme.chat = { layout: 'editorial', turn_divider: 'hairline' }
+  theme.composer = { variant: 'docked', send_style: 'pill' }
+  const css = appearanceControlCSS(theme, 'dark')
+  const sheet = new CSSStyleSheet()
+  sheet.replaceSync(css)
+  const rules = [...sheet.cssRules].filter((r): r is CSSStyleRule => 'selectorText' in r)
+  expect(css).not.toMatch(/data-virtuoso|overflow:|position:|display:none/)
+  for (const r of rules) expect(r.selectorText).toContain('[data-report-theme]')
+  expect(css).toContain('--aw-row-accent-bar:hsl(var(--primary))')
+  expect(css).toContain('--aw-row-active-ring:none')
+  expect(css).toContain('[data-theme-agent-dot][data-theme-agent-state="running"]')
+  expect(css).toContain('animation:aw-dot-spin')
+  expect(css).toContain('margin-left:0;margin-right:auto')
+  expect(css).toContain('[data-theme-composer-dock]')
+  expect(css).toContain('--aw-send-radius:9999px')
+})

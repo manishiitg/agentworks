@@ -20,19 +20,23 @@ export function ChatComposerBand({ product = false, className, ...props }: HTMLA
   />
 }
 
+export type ChatComposerState = 'idle' | 'typing' | 'working' | 'recording' | 'dragging'
+
 export function ChatComposerArea({ product = false, className, ...props }: HTMLAttributes<HTMLDivElement> & { product?: boolean }) {
   return <div
     data-tour="chat-input-area"
     data-testid="tour-chat-input-area"
+    data-theme-composer-dock=""
     className={cn('min-w-0 px-2 sm:pl-3 sm:pr-2 pb-[env(safe-area-inset-bottom)]', product ? 'py-1.5' : 'pt-1 pb-2', 'max-md:px-2.5 max-md:pt-2 max-md:pb-[max(0.625rem,env(safe-area-inset-bottom))]', className)}
     {...props}
   />
 }
 
-export function ChatComposerCard({ product = false, className, ...props }: HTMLAttributes<HTMLDivElement> & { product?: boolean }) {
+export function ChatComposerCard({ product = false, composerState = 'idle', className, ...props }: HTMLAttributes<HTMLDivElement> & { product?: boolean; composerState?: ChatComposerState }) {
   return <div
     data-theme-surface="composer"
     data-chat-composer-card
+    data-theme-composer-state={composerState}
     className={cn(product
       ? PRODUCT_COMPOSER_CARD_CLASS
       : 'relative space-y-1 rounded-xl border border-border bg-surface-composer p-1.5 shadow-sm transition focus-within:border-ring', className)}
@@ -74,7 +78,7 @@ export const ChatComposerSendButton = forwardRef<HTMLButtonElement, ButtonProps 
 ChatComposerSendButton.displayName = 'ChatComposerSendButton'
 
 export function ChatComposerControls({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div data-theme-composer-controls="" className={cn('flex min-w-0 max-md:flex-nowrap md:flex-wrap justify-between items-center gap-x-1 gap-y-1 max-md:gap-x-1.5 max-md:pt-0.5 md:[&_button]:min-h-7 md:[&_button]:min-w-7 md:[&_button>svg]:!h-3 md:[&_button>svg]:!w-3 max-md:[&_button]:min-h-10 max-md:[&_button]:min-w-10 max-md:[&_button>svg]:!h-5 max-md:[&_button>svg]:!w-5', className)} {...props} />
+  return <div data-theme-composer-controls="" data-theme-composer-toolbar="" className={cn('flex min-w-0 max-md:flex-nowrap md:flex-wrap justify-between items-center gap-x-1 gap-y-1 max-md:gap-x-1.5 max-md:pt-0.5 md:[&_button]:min-h-7 md:[&_button]:min-w-7 md:[&_button>svg]:!h-3 md:[&_button>svg]:!w-3 max-md:[&_button]:min-h-10 max-md:[&_button]:min-w-10 max-md:[&_button>svg]:!h-5 max-md:[&_button>svg]:!w-5', className)} {...props} />
 }
 
 /** Conservative fast-path check for single-line typing: when the textarea is
@@ -148,8 +152,9 @@ export function resizeChatComposerTextarea(
 }
 
 /** One form/card/textarea layout shared by the full ChatInput and API adapters. */
-export function ChatComposerForm({ product = false, className, onSubmit, aboveCard, cardProps, children }: {
+export function ChatComposerForm({ product = false, composerState, className, onSubmit, aboveCard, cardProps, children }: {
   product?: boolean
+  composerState?: ChatComposerState
   className?: string
   onSubmit: FormEventHandler<HTMLFormElement>
   aboveCard?: ReactNode
@@ -158,7 +163,7 @@ export function ChatComposerForm({ product = false, className, onSubmit, aboveCa
 }) {
   return <form onSubmit={onSubmit} autoComplete="off" className={cn(product ? 'relative' : 'relative space-y-1', className)}>
     {aboveCard}
-    <ChatComposerCard product={product} {...cardProps}>{children}</ChatComposerCard>
+    <ChatComposerCard product={product} composerState={composerState} {...cardProps}>{children}</ChatComposerCard>
   </form>
 }
 
@@ -183,7 +188,7 @@ export function ChatComposerAttachmentTiles({ files, onRemove, dim = false }: { 
     setPreviews(urls)
     return () => { urls.forEach(url => { if (url) URL.revokeObjectURL(url) }) }
   }, [files])
-  return <div className="flex gap-2 overflow-x-auto pt-1">
+  return <div data-theme-composer-attachments="" className="flex gap-2 overflow-x-auto pt-1">
     {files.map((file, index) => <div key={`${file.name}-${index}`} title={file.name}
       className="relative flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted">
       {previews[index] ? <img src={previews[index]} alt={file.name} className={cn('h-full w-full object-cover', dim && 'opacity-60')} /> : <FileText aria-hidden="true" className="h-6 w-6 text-muted-foreground" />}

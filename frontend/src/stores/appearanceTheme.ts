@@ -20,10 +20,13 @@ export type ColourRole = typeof COLOUR_ROLES[number]
 export type AppearanceProfile = 'light' | 'dark'
 export type AppearanceBorderSurface = 'panel' | 'card' | 'composer' | 'input' | 'selected_agent' | 'running_agent'
 export interface AppearanceBorder { width_px?: number; radius_px?: number; style?: 'solid' | 'dashed' | 'dotted' }
-export interface AppearanceChat { user_style?: 'bubble' | 'plain' | 'card'; assistant_style?: 'bubble' | 'plain' | 'card'; spacing_px?: number; reading_width_px?: number }
+export interface AppearanceChat { user_style?: 'bubble' | 'plain' | 'card'; assistant_style?: 'bubble' | 'plain' | 'card'; spacing_px?: number; reading_width_px?: number; layout?: 'split' | 'editorial'; turn_divider?: 'none' | 'hairline' }
 export interface AppearanceLayout { density?: 'compact' | 'normal' | 'roomy'; sidebar_width_px?: number; right_panel_open?: boolean }
+export interface AppearanceSidebar { selected_style?: 'card' | 'tint' | 'bar' | 'underline'; running_indicator?: 'pulse' | 'ring' | 'bar' | 'sparkle' }
+export interface AppearanceComposer { variant?: 'floating' | 'docked' | 'minimal' | 'terminal'; send_style?: 'circle' | 'pill' | 'square' }
 export type AppearanceBackgroundMode = 'dark' | 'light' | 'both'
-export interface AppearanceDecoration { id: string; children?: AppearanceDecoration[] }
+export type AppearanceDecorationTarget = 'app' | 'sidebar' | 'chat'
+export interface AppearanceDecoration { id: string; target?: AppearanceDecorationTarget; children?: AppearanceDecoration[] }
 export interface AppearanceScript { code: string; fps: number; mode?: AppearanceBackgroundMode }
 export interface AppearanceShader { code: string; speed: number; intensity: number; mode?: AppearanceBackgroundMode }
 export const backgroundActiveInMode = (mode: AppearanceBackgroundMode | undefined, profile: AppearanceProfile) => !mode || mode === 'both' || mode === profile
@@ -40,6 +43,8 @@ export interface AppearanceTheme {
   colors: Partial<Record<AppearanceProfile, Partial<Record<ColourRole, string>>>>
   chat?: AppearanceChat | null
   layout?: AppearanceLayout | null
+  sidebar?: AppearanceSidebar | null
+  composer?: AppearanceComposer | null
   background_script?: AppearanceScript | null
   background_shader?: AppearanceShader | null
   decorations?: AppearanceDecoration[] | null
