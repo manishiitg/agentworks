@@ -434,6 +434,17 @@ func testLinkedAskReply(t *testing.T, f *externalToolsFixture, ctx, otherCtx con
 			t.Fatalf("missing isolated binding: %v", err)
 		}
 		replyKey = saved.Endpoints[1].ChatKey
+		// Verify the approval continuation addresses this real published
+		// inbox and no other session, before replying through its binding.
+		call := &crewFunctionCall{CallerInboxID: inbox, CallerSessionID: thread, RequestedBy: "other", CallerAskReadOnly: true}
+		session, owner, resume, reason := f.api.buildFunctionApprovalResumeRequest(otherCtx, call, "Approved")
+		if reason != "" || session != thread || owner != "owner" || resume.AgentMessageInbox != inbox || !resume.CrewAskReadOnly || resume.AskedBy != "other" {
+			t.Fatal("approval lost isolated reply binding")
+		}
+		call.CallerSessionID = coach.SessionID
+		if _, _, _, reason := f.api.buildFunctionApprovalResumeRequest(otherCtx, call, "Approved"); reason == "" {
+			t.Fatal("approval woke Main")
+		}
 		if askThreadParent(replyKey, thread) != coach.ConversationKey {
 			t.Fatal("lost agent identity")
 		}

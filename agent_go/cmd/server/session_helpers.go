@@ -16,6 +16,9 @@ import (
 // read access as the chat's own history.
 func (api *StreamingAPI) handleGetSessionHelperEvents(w http.ResponseWriter, r *http.Request) {
 	sessionID := strings.TrimSpace(mux.Vars(r)["session_id"])
+	if refuseRawAsk(w, sessionID) {
+		return
+	}
 	if sessionID == "" {
 		http.Error(w, "session is required", http.StatusBadRequest)
 		return

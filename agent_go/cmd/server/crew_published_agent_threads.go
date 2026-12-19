@@ -305,6 +305,9 @@ func (api *StreamingAPI) deliverPublishedAgentMessage(ctx context.Context, c age
 	} else {
 		_, err = api.startSessionInternalWithResult(ctx, req, conversation.SessionID, dest.UserID, nil)
 	}
+	if isolated && err != nil {
+		err = askTurnError{err}
+	}
 	if err == nil {
 		log.Printf("[AGENT_MESSAGE] action=delivered kind=%s message=%s session=%s woke=true", m.MessageType, m.ID, conversation.SessionID)
 	}

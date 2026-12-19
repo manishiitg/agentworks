@@ -202,6 +202,9 @@ func (api *StreamingAPI) handleGetSessionEvents(w http.ResponseWriter, r *http.R
 	// Extract session ID from URL
 	vars := mux.Vars(r)
 	sessionID := vars["session_id"]
+	if refuseRawAsk(w, sessionID) {
+		return
+	}
 
 	if sessionID == "" {
 		http.Error(w, "Session ID is required", http.StatusBadRequest)
