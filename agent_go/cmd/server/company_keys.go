@@ -29,16 +29,6 @@ import (
 // granted to one group never reaches everyone by surprise. A server with no plain keys switches at once. Delete the
 // move and its mark once every server has moved.
 
-const companyKeysMovedMark = "company-keys-moved"
-
-func companyKeysMarkPath() string {
-	state, err := workflowCLIStateRoot()
-	if err != nil || strings.TrimSpace(state) == "" {
-		return ""
-	}
-	return filepath.Join(state, companyKeysMovedMark)
-}
-
 func isCompanyKeyName(name string) bool { return name != "" && !isVaultSecretName(name) }
 
 // companyKeyNames are the plain-named managed keys, sorted.
@@ -53,29 +43,14 @@ func companyKeyNames() []string {
 	return out
 }
 
-// companyKeysOn says company keys reach everyone: after the move, or on a server that had no plain keys to move.
+// companyKeysOn is always true: Organization Vault keys have explicit Org / Team / Person
+// scoping (#8697), so the legacy Nov 26 one-time migration off-state gate is retired (#9113).
 func companyKeysOn() bool {
-	mark := companyKeysMarkPath()
-	if mark == "" {
-		return false
-	}
-	if _, err := os.Stat(mark); err == nil {
-		return true
-	}
-	if managedGlobalsLoaded.Load() && len(companyKeyNames()) == 0 {
-		markCompanyKeysMoved("nothing to move")
-		return true
-	}
-	return false
+	return true
 }
 
-func markCompanyKeysMoved(note string) {
-	if mark := companyKeysMarkPath(); mark != "" {
-		if os.MkdirAll(filepath.Dir(mark), 0o700) == nil {
-			_ = os.WriteFile(mark, []byte(time.Now().UTC().Format(time.RFC3339)+" "+note+"\n"), 0o600)
-		}
-	}
-}
+// markCompanyKeysMoved is kept as a no-op for compatibility with existing test fixtures.
+func markCompanyKeysMoved(_ string) {}
 
 // companyKeyReader is anyone with an active account on this server.
 func companyKeyReader(person string) bool {

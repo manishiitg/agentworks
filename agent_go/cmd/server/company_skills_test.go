@@ -369,3 +369,88 @@ func TestCompanySkillsInChatProjection(t *testing.T) {
 		t.Fatalf("company_skills_delete = %q, err=%v", delOut, err)
 	}
 }
+
+func TestCompanySkillsOrganizationTeamsScoping(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"admin","username":"Alex Rivera","email":"alex@example.com","admin":true},
+		{"id":"priya","username":"Priya Nair","email":"priya@example.com","admin":false},
+		{"id":"sam","username":"Sam Chen","email":"sam@example.com","admin":false}
+	]}`)
+
+	if err := changeCompanyTeams(func(teams []companyTeam) ([]companyTeam, bool, error) {
+		return append(teams,
+			companyTeam{ID: "cteam_alpha", Name: "Team Alpha", Members: []string{"priya"}},
+			companyTeam{ID: "cteam_beta", Name: "Team Beta", Members: []string{"sam"}},
+		), true, nil
+	}); err != nil {
+		t.Fatalf("seed org teams: %v", err)
+	}
+
+	api := &StreamingAPI{}
+	withUser := func(req *http.Request, id string) *http.Request {
+		return req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: id, Username: id}))
+	}
+
+	// 1. list_targets returns Organization Teams (all for admin, own teams for non-admin).
+	rec := httptest.NewRecorder()
+	api.externalCompanySkillsCall(rec, withUser(httptest.NewRequest(http.MethodPost, "/api/external/tools", nil), "admin"), map[string]any{
+		"action": "list_targets",
+	})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "cteam_alpha") || !strings.Contains(rec.Body.String(), "Team Alpha") || !strings.Contains(rec.Body.String(), "cteam_beta") {
+		t.Fatalf("admin list_targets missing org teams: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Publish by Organization Team name resolves to cteam_alpha and grants access to priya (not sam).
+	rec = httptest.NewRecorder()
+	api.externalCompanySkillsCall(rec, withUser(httptest.NewRequest(http.MethodPost, "/api/external/tools", nil), "admin"), map[string]any{
+		"action":        "publish",
+		"slug":          "alpha-guide",
+		"access":        "users",
+		"allowed_teams": []any{"Team Alpha"},
+		"files": []any{
+			map[string]any{"path": "SKILL.md", "content": "---\nname: alpha-guide\ndescription: Alpha team guide\n---\nAlpha steps.\n"},
+		},
+	})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "cteam_alpha") {
+		t.Fatalf("publish by org team name failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	api.externalCompanySkillsCall(rec, withUser(httptest.NewRequest(http.MethodPost, "/api/external/tools", nil), "priya"), map[string]any{
+		"action": "list",
+	})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "alpha-guide") || !strings.Contains(rec.Body.String(), "Team Alpha") {
+		t.Fatalf("expected priya (Team Alpha member) to see alpha-guide: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	api.externalCompanySkillsCall(rec, withUser(httptest.NewRequest(http.MethodPost, "/api/external/tools", nil), "sam"), map[string]any{
+		"action": "list",
+	})
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "alpha-guide") {
+		t.Fatalf("expected sam (Team Beta only) NOT to see alpha-guide: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Updating access to include Team Beta by name grants sam access.
+	rec = httptest.NewRecorder()
+	api.externalCompanySkillsCall(rec, withUser(httptest.NewRequest(http.MethodPost, "/api/external/tools", nil), "admin"), map[string]any{
+		"action":        "set_access",
+		"slug":          "alpha-guide",
+		"access":        "users",
+		"allowed_teams": []any{"Team Alpha", "Team Beta"},
+	})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "cteam_beta") {
+		t.Fatalf("set_access by org team name failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	api.externalCompanySkillsCall(rec, withUser(httptest.NewRequest(http.MethodPost, "/api/external/tools", nil), "sam"), map[string]any{
+		"action": "get",
+		"slug":   "alpha-guide",
+	})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Alpha steps.") {
+		t.Fatalf("expected sam to read alpha-guide after Team Beta grant: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
