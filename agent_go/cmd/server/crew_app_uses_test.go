@@ -37,6 +37,16 @@ func TestCrewAppUsesReadsSavedLinksForProjectPeopleOnly(t *testing.T) {
 	}
 	// A moved app remembers where it went, so the menu can put the Mac copy behind the online one.
 	recordAppOnline(crew.CrewID, "orders", "online-shop", "app-orders", "https://example.com/d/orders")
+	// Its link is the online copy's; an App that is only on this Mac keeps the local one (#9181 follow-up).
+	t.Run("link", func(t *testing.T) {
+		t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+		for app, want := range map[string]string{"orders": "https://example.com/d/orders", "pricing": "http://127.0.0.1/d/mac"} {
+			link := map[string]any{"url": "http://127.0.0.1/d/mac"}
+			if addAppOnlineURL(dashboardTarget{Kind: "crew", ID: crew.CrewID}, app, link); link["url"] != want {
+				t.Fatalf("%s link: %v, want %s", app, link, want)
+			}
+		}
+	})
 	api := &StreamingAPI{projectActions: svc}
 	call := func(user string, want int) map[string]crewAppUse {
 		t.Helper()

@@ -10,11 +10,16 @@ func TestVerifiedTeamPageURL(t *testing.T) {
 	copy := remoteTeamPage{TeamCopy: true, Team: "team", By: m.By, HTML: dashboardTeamStamp(page, m)}
 	current := false
 	lookup := func(server string, c remoteTeamPage) (link string) {
-		link, current = verifiedTeamPageURL(server, "team", "local", "doc", code, m.Title, page, c)
+		link, current = verifiedTeamPageURL(server, "team", "local", "doc", code, m.Title, []string{page, "<p>v1</p>"}, c)
 		return link
 	}
 	if lookup(host+"/", copy) != host+"/d/"+code || !current {
 		t.Fatal("current copy not resolved")
+	}
+	older := copy
+	older.HTML = dashboardTeamStamp("<p>v1</p>", m)
+	if lookup(host, older) == "" || !current {
+		t.Fatal("a copy written before copies had a page head is current")
 	}
 	// An earlier version of the same page is the same link, still updating, not a mismatch (#9181).
 	behind := copy

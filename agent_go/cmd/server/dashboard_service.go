@@ -707,7 +707,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 						return
 					}
 				}
-				api.dashboardDocumentAction(w, r, target, args.Action, p, args.Theme, args.Width, "", "")
+				api.dashboardDocumentAction(w, r, target, args.Action, p, args.Theme, args.Width, "", "", "")
 				return
 			}
 		}
@@ -779,11 +779,15 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 				shortURL, _ = row["short_url"].(string)
 			}
 		}
-		artifactID := ""
-		if args.Action == "link" && result.Dashboard.Artifact && !target.PageOnly {
-			artifactID = result.Dashboard.ID
+		artifactID, appID := "", ""
+		if args.Action == "link" && result.Dashboard.Managed && !target.PageOnly {
+			if result.Dashboard.Artifact {
+				artifactID = result.Dashboard.ID
+			} else {
+				appID = result.Dashboard.ID
+			}
 		}
-		api.dashboardDocumentAction(w, r, target, args.Action, p, args.Theme, args.Width, shortURL, artifactID)
+		api.dashboardDocumentAction(w, r, target, args.Action, p, args.Theme, args.Width, shortURL, artifactID, appID)
 		return
 	}
 	if args.Action == "list" {
@@ -825,7 +829,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 	}
 	externalJSON(w, result)
 }
-func (api *StreamingAPI) dashboardDocumentAction(w http.ResponseWriter, r *http.Request, target dashboardTarget, action, p, theme, width, shortURL, artifactID string) {
+func (api *StreamingAPI) dashboardDocumentAction(w http.ResponseWriter, r *http.Request, target dashboardTarget, action, p, theme, width, shortURL, artifactID, appID string) {
 	claims := GetUserFromContext(r.Context())
 	switch action {
 	case "get":
@@ -879,6 +883,7 @@ func (api *StreamingAPI) dashboardDocumentAction(w http.ResponseWriter, r *http.
 		}
 		addShareabilityMetadata(out, base)
 		api.addTeamPageURL(r.Context(), claims, target, artifactID, shortURL, out)
+		addAppOnlineURL(target, appID, out)
 		externalJSON(w, out)
 	}
 }
