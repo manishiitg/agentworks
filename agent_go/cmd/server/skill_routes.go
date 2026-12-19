@@ -69,6 +69,11 @@ func workspaceSkillRoute(write bool, handler http.HandlerFunc) http.HandlerFunc 
 		}
 		if crew, ok := resolveCrewPath(r.Context(), claims.UserID, clean); ok {
 			access := crewAccessFor(claims, crew)
+			if projectID := crewProjectIDForWorkspace(crew.Root); crewCollaboratorRestricted(projectID, claims.UserID) {
+				logCollaboratorViewRefusal(projectID, "", claims.UserID, "skills", "not_maintainer")
+				http.Error(w, "Project skill access denied", 403)
+				return
+			}
 			if crew.Rest != "" || access == crewAccessNone || (write && access != crewAccessOwner) {
 				http.Error(w, "Project skill access denied", 403)
 				return

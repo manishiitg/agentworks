@@ -77,6 +77,10 @@ func personalConnectionItemScope(r *http.Request, workspace string, write bool, 
 	}
 	if isProjectWorkspacePath(workspace) {
 		product, _, _ := projectProductForPath(workspace)
+		if crewCollaboratorRestricted(crewProjectIDForWorkspace(workspace), user) {
+			logCollaboratorViewRefusal(crewProjectIDForWorkspace(workspace), "", user, "secrets_mcps", "not_maintainer")
+			return scope, fmt.Errorf("Only this item's Builder can manage its %s accounts. Open an item you build.", provider)
+		}
 		if !userAllowedProduct(claims, product.ProfileID) || !crewProjectOwnedByCaller(user, workspace) {
 			return scope, fmt.Errorf("Only this item's Builder can manage its %s accounts. Open an item you build.", provider)
 		}

@@ -43,6 +43,11 @@ func (api *StreamingAPI) crewReaderSharedAsset(w http.ResponseWriter, r *http.Re
 		return "", "", false, false, false
 	}
 	crewRoot, crewRelative := strings.Join(parts[:2], "/"), strings.Join(parts[2:], "/")
+	if projectID := crewProjectIDForWorkspace(crewRoot); crewCollaboratorRestricted(projectID, claims.UserID) {
+		logCollaboratorViewRefusal(projectID, "", claims.UserID, "files", "not_maintainer")
+		externalError(w, 403, "forbidden", "You do not have access to this project.")
+		return "", "", false, true, false
+	}
 	if !crewLinkReadAllowed(api, claims, crewRoot) {
 		externalError(w, 403, "forbidden", "You do not have access to this project.")
 		return "", "", false, true, false

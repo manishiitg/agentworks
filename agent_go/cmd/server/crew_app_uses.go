@@ -77,6 +77,11 @@ func (api *StreamingAPI) handleCrewAppUses(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	projectID := strings.TrimSpace(r.URL.Query().Get("crew_id"))
+	if crewCollaboratorRestricted(projectID, caller) {
+		logCollaboratorViewRefusal(projectID, "", caller, "mcps", "not_maintainer")
+		http.Error(w, "This project is unavailable. Open a project shared with you.", 403)
+		return
+	}
 	project, err := resolveCrewProjectBinding(r.Context(), caller, profile, projectID, "")
 	if err != nil {
 		logOnChange("app_uses_refused:"+caller+":"+projectID, "[SIDEBAR] event=app_uses_refused project=%s user=%s reason=project_unavailable", projectID, caller)

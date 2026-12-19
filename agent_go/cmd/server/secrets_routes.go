@@ -260,7 +260,14 @@ func (api *StreamingAPI) handleStoreWorkflowSecret(w http.ResponseWriter, r *htt
 		http.Error(w, "Invalid workspace_path", http.StatusBadRequest)
 		return
 	}
-	if !requireWorkflowOwner(w, r, workspacePath) {
+	claims := GetUserFromContext(r.Context())
+	if crew, ok := resolveCrewPath(r.Context(), GetUserIDFromContext(r.Context()), workspacePath); ok {
+		if crew.Rest != "" || crewAccessFor(claims, crew) != crewAccessOwner {
+			logCollaboratorViewRefusal(crewProjectIDForWorkspace(crew.Root), "", GetUserIDFromContext(r.Context()), "secrets", "not_maintainer")
+			writeWorkflowPermissionDenied(w, "write")
+			return
+		}
+	} else if !requireWorkflowOwner(w, r, workspacePath) {
 		return
 	}
 
@@ -310,7 +317,14 @@ func (api *StreamingAPI) handleDeleteWorkflowSecret(w http.ResponseWriter, r *ht
 		http.Error(w, "Invalid workspace_path", http.StatusBadRequest)
 		return
 	}
-	if !requireWorkflowOwner(w, r, workspacePath) {
+	claims := GetUserFromContext(r.Context())
+	if crew, ok := resolveCrewPath(r.Context(), GetUserIDFromContext(r.Context()), workspacePath); ok {
+		if crew.Rest != "" || crewAccessFor(claims, crew) != crewAccessOwner {
+			logCollaboratorViewRefusal(crewProjectIDForWorkspace(crew.Root), "", GetUserIDFromContext(r.Context()), "secrets", "not_maintainer")
+			writeWorkflowPermissionDenied(w, "write")
+			return
+		}
+	} else if !requireWorkflowOwner(w, r, workspacePath) {
 		return
 	}
 

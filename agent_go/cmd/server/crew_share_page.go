@@ -344,6 +344,11 @@ func (api *StreamingAPI) handleCrewSharePage(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
+	if crewCollaboratorRestricted(t.ProjectID, claims.UserID) {
+		logCollaboratorViewRefusal(t.ProjectID, "", claims.UserID, "share", "not_maintainer")
+		externalError(w, http.StatusForbidden, "not_maintainer", "Only this project's maintainers can view Share settings.")
+		return
+	}
 	started := time.Now()
 	w.Header().Set("Cache-Control", "no-store")
 	page := api.crewSharePageFor(r, t, claims.UserID)

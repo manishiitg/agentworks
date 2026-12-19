@@ -210,17 +210,24 @@ func projectAgentTypeRefusal(reason string) (int, string, string) {
 	return 403, "not_shared", "This chat isn't open for you to type in. Ask its owner to let you type."
 }
 
-// projectAgentForViewer is the paired agent on key, for someone in the project who may read it.
+// projectAgentForViewer is the paired agent on key, for someone in the project (or a chosen
+// outsider on that one agent's Pairing list under online_agents_v1, #9057/#9151) who may read it.
 func projectAgentForViewer(ctx context.Context, project, person, key string) (projectAgentBinding, bool) {
-	if !crewServerProjectHasPerson(project, person) {
-		return projectAgentBinding{}, false
-	}
 	t, ok := readCrewServerTeamCached(project)
 	if !ok {
 		return projectAgentBinding{}, false
 	}
 	b, reg, ok := projectPairedAgentFor(ctx, t, project, key)
-	if !ok || (person != reg.OwnerID && !reg.canRead(person)) {
+	if !ok {
+		return projectAgentBinding{}, false
+	}
+	if person == reg.OwnerID {
+		return b, true
+	}
+	if !crewServerProjectHasPerson(project, person) && !crewPairChosenOutsider(t, t.withProjectRecord(reg), person) {
+		return projectAgentBinding{}, false
+	}
+	if !reg.canRead(person) {
 		return projectAgentBinding{}, false
 	}
 	return b, true

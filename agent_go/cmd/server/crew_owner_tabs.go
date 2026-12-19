@@ -363,11 +363,17 @@ func (api *StreamingAPI) crewSessionTabPeer(r *http.Request, session string) boo
 			continue
 		}
 		workspace := record.WorkspacePath
-		if !crewProjectOwnedByCaller(caller, workspace) || !crewProjectOwnedByCaller(owner, workspace) {
+		project := crewResourceProjectID(record.ConversationKey)
+		if !crewProjectOwnedByCaller(owner, workspace) {
 			return false
 		}
-		project := crewResourceProjectID(record.ConversationKey)
-		if !crewCoOwnerReadsChat(project, owner, caller, record) && !crewChatReadAdmitted(r.Context(), project, owner, record.ConversationKey, caller) {
+		// Allow paired outsiders (online_agents_v1, #9057/#9151) to read ONLY their paired agent's session;
+		// crewTeamPairAllowsFor enforces exact per-agent Pairing, active account, flag, and expiry.
+		if !crewProjectOwnedByCaller(caller, workspace) {
+			if !crewTeamPairAllowsFor(r.Context(), project, owner, record.ConversationKey, caller) {
+				return false
+			}
+		} else if !crewCoOwnerReadsChat(project, owner, caller, record) && !crewChatReadAdmitted(r.Context(), project, owner, record.ConversationKey, caller) {
 			return false
 		}
 		if token := GetUserFromContext(r.Context()).AccessToken; token != nil && (!token.AllowsCrew(firstNonEmptyTrimmed(record.ResourceID, project)) || !token.Allows("crews:read")) {
