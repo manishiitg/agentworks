@@ -1195,7 +1195,15 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 	if ask == nil && profile.ID == crewProfileID {
 		input.Message = crewOfflineAppHandbackInput(ctx, userID, conversation, input.Message)
 	}
-	own, err := defaultProductConversationRegistryStore().agentIdentity(ctx, userID, profile.ID, conversation.ConversationKey)
+	// Use the admitted publisher for account and model selection only. Resume,
+	// history and all runtime changes must still target the Ask session.
+	home := conversation
+	if main, ok := ctx.Value(askThreadMainKey{}).(ProductConversationRecord); ok && isAskThreadKey(conversation.ConversationKey) && ask != nil && ask.Owner.SessionID == conversation.SessionID {
+		home = main
+		modelConversation.Provider, modelConversation.ConnectionID = home.Provider, home.ConnectionID
+		modelConversation.ModelID, modelConversation.ReasoningEffort = home.ModelID, home.ReasoningEffort
+	}
+	own, err := defaultProductConversationRegistryStore().agentIdentity(ctx, userID, profile.ID, home.ConversationKey)
 	if err != nil {
 		return QueryRequest{}, err
 	}
@@ -1212,8 +1220,8 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 			input.Engine, input.ModelID, input.ReasoningEffort = own.Engine, own.ModelID, own.ReasoningEffort
 		}
 	}
-	answerAccount := continuedAnswerAccount(ctx, conversation)
-	projectOwned := projectAgentSession(conversation.ConversationKey, conversation.SessionID)
+	answerAccount := continuedAnswerAccount(ctx, home)
+	projectOwned := projectAgentSession(home.ConversationKey, home.SessionID)
 	if projectOwned || crewSetupLocked(conversation.WorkspacePath, userID) {
 		// A project User (crew_setup_lock.go) always runs on the project's default model, whatever the
 		// request or a saved per-chat choice says (crew_setup_lock.go). The account is theirs or the company's, never
@@ -1275,7 +1283,7 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 		query.ConnectionID = productChatDefaultAccount(ctx, userID, profile, query.Provider)
 		filledAccount = true
 	}
-	if err := checkContinuedAnswerAccount(conversation, query, answerAccount); err != nil {
+	if err := checkContinuedAnswerAccount(home, query, answerAccount); err != nil {
 		return QueryRequest{}, err
 	}
 	// Filling in the account a chat with none recorded already ran on is not a change.

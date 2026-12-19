@@ -87,8 +87,9 @@ func (l *agentMessageLane) Unlock() {
 type productAskChannelKey struct{}
 
 type agentMessageEndpoint struct {
-	ProductAsk bool                 `json:"product_ask,omitempty"` // Server product Ask service, never an agent-supplied identity.
-	Hosted     *hostedBridgeBinding `json:"hosted_chat,omitempty"`
+	AskMainSession string               `json:"ask_main_session,omitempty"`
+	ProductAsk     bool                 `json:"product_ask,omitempty"` // Server product Ask service, never an agent-supplied identity.
+	Hosted         *hostedBridgeBinding `json:"hosted_chat,omitempty"`
 	// Published replies are inbox authority, not access to the asker's Crew.
 	PublishedAgent string `json:"published_agent,omitempty"`
 	PublishedAsker string `json:"published_asker,omitempty"`
@@ -1316,7 +1317,7 @@ func (api *StreamingAPI) kickAgentMessagesTo(id string, to int) {
 			if !has {
 				return
 			}
-			dest := conv.Endpoints[1-msg.From]
+			dest := askLaneDestination(conv, msg)
 
 			if dest.Hosted != nil {
 				if current, err := api.hostedBridgeDeliveryEndpoint(ctx, dest); err == nil {

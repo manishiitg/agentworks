@@ -23,6 +23,16 @@ import (
 // Real workspace HTTP and persisted registry/history, with only the paid model
 // turn replaced. Pin the shared-tab decision across native chat and MCP.
 func TestCrewSharedAgentsKeepExistingConversationAndAuthority(t *testing.T) {
+	t.Setenv("AGENTWORKS_ASK_THREADS", "0")
+	testSharedAgentAuthority(t, false)
+}
+
+func TestIsolatedAskReplyAndRevocation(t *testing.T) {
+	t.Setenv("AGENTWORKS_ASK_THREADS", "0")
+	testSharedAgentAuthority(t, true)
+}
+
+func testSharedAgentAuthority(t *testing.T, isolated bool) {
 	// PLAT-746-820: real workspace preparation exceeded five seconds on the
 	// build host, letting cleanup remove the model stub before delivery reached it.
 	const deliveryTimeout = 30 * time.Second
@@ -352,6 +362,9 @@ func TestCrewSharedAgentsKeepExistingConversationAndAuthority(t *testing.T) {
 	if _, err := f.api.resolveTeamAgentTarget(otherCtx, target, privateAgent.ID); err == nil {
 		t.Fatal("private Team agent was admitted")
 	}
+	if isolated {
+		t.Setenv("AGENTWORKS_ASK_THREADS", "1")
+	}
 	turns := make(chan string, 4)
 	agentMessageTurn = func(_ *StreamingAPI, _ context.Context, _ map[string]interface{}, session, _ string) (internalSessionTurnResult, error) {
 		turns <- session
@@ -375,15 +388,28 @@ func TestCrewSharedAgentsKeepExistingConversationAndAuthority(t *testing.T) {
 	select {
 	case session := <-turns:
 		thread = session
-		// One agent, one chat (#3469): the ask runs in the agent's own chat, the one its owner sees.
-		if session != coach.SessionID {
-			t.Fatalf("published agent ran the ask outside its own chat: %s", session)
+		if session == "" || (session == coach.SessionID) == isolated {
+			t.Fatalf("unexpected Ask session (isolated=%t)", isolated)
 		}
 	case <-time.After(deliveryTimeout):
 		t.Fatal("Team delivery did not reach target")
 	}
 	inbox := result["inbox_id"].(string)
-	receiver := triggerLinkCaller{Stamp: triggerCaller{Type: triggerCallerCrew, ProfileID: crewProfileID, ID: "team"}, Path: externalCommandCrewRoot, Chat: &codeChat{OwnerID: "owner", Key: coach.ConversationKey, SessionID: thread}}
+	replyKey := coach.ConversationKey
+	if isolated {
+		saved, _, ok, err := callerAgentMailboxConversation(otherCtx, inbox, "other", caller)
+		if err != nil || !ok || !boundAskThread(saved.Endpoints[1]) {
+			t.Fatalf("missing isolated binding: %v", err)
+		}
+		replyKey = saved.Endpoints[1].ChatKey
+		if askThreadParent(replyKey, thread) != coach.ConversationKey {
+			t.Fatal("lost agent identity")
+		}
+		if messageEndpointMatches(saved.Endpoints[1], "owner", triggerLinkCaller{Chat: &codeChat{Key: coach.ConversationKey, SessionID: coach.SessionID}}) {
+			t.Fatal("main claimed reply")
+		}
+	}
+	receiver := triggerLinkCaller{Stamp: triggerCaller{Type: triggerCallerCrew, ProfileID: crewProfileID, ID: "team"}, Path: externalCommandCrewRoot, Chat: &codeChat{OwnerID: "owner", Key: replyKey, SessionID: thread}}
 	// #2881: a turn answering another person's ask replies only in its admitted inbox and never borrows the owner's
 	// reach, even in the owner's own chat (#3469).
 	replyTools := &recordingRegistrar{}
