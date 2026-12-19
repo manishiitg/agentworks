@@ -103,10 +103,10 @@ func TestTryAsleepMacCopyAnswer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeSynced(idSharedSynced, crewOfflineBinding{Provider: "agentworks", Session: "product-billing", Attachment: "conv-billing"},
+	writeSynced(idSharedSynced, crewOfflineBinding{Provider: "agentworks", Session: "product-billing", Attachment: "conversation-billing"},
 		"Did we finish the Stripe webhook retry fix?",
 		"Yes, the Stripe webhook retry fix merged cleanly with backoff enabled.")
-	writeSynced(idPrivateSynced, crewOfflineBinding{Provider: "agentworks", Session: "product-private", Attachment: "conv-private"},
+	writeSynced(idPrivateSynced, crewOfflineBinding{Provider: "agentworks", Session: "product-private", Attachment: "conversation-private"},
 		"Private payroll notes",
 		"Confidential payroll numbers.")
 
