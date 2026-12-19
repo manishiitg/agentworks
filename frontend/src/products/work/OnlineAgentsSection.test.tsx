@@ -20,7 +20,7 @@ vi.mock('../../components/workspace/SidebarPinnedOrgAgents', () => ({ SidebarPin
 import { orgAgentsApi } from '../../api/orgAgents'
 import { TeamRoutes } from './TeamRoutes'
 import type { TeamPanelAgent } from './TeamPanel'
-import { OnlineAgentsSection, SidebarPinnedAgents } from './OnlineAgentsSection'
+import { OnlineAgentsSection, SidebarOnlineAgents } from './OnlineAgentsSection'
 
 const bot = (id: string, extra: Partial<OrgSharedBot>): OrgSharedBot => ({
   id, project_id: 'p', project_name: 'Space', chat_key: `p::${id}`, tab: id, address: `addr-${id}`, name: id, maker_id: 'm', maker_name: 'Maker',
@@ -105,24 +105,41 @@ describe('OnlineAgentsSection', () => {
 
   it('shows pinned online agents in the left menu', async () => {
     state.resp = { bots: [bot('kept', { pinned: true }), bot('mine', { can_maintain: true })], can_share_online: true, online_agents_v1: true }
-    const { host, root } = await render(<SidebarPinnedAgents activeServer="srv-1" />)
+    const { host, root } = await render(<SidebarOnlineAgents activeServer="srv-1" />)
     expect([...host.querySelectorAll('[data-testid="sidebar-pinned-online-agent"]')].map(el => el.textContent)).toEqual([expect.stringContaining('kept')])
     act(() => root.unmount())
   })
 
-  it('says how to add one when empty, and keeps the old section with the flag off', async () => {
+  it('lists own online agents once, under their own project, unless the menu already lists that project', async () => {
+    const own = { mine: true, can_maintain: true }
+    state.resp = { bots: [
+      bot('listed', { ...own, project_id: 'online-1' }),
+      bot('missing', { ...own, project_id: 'online-2' }),
+      bot('worker', { ...own, project_id: 'online-2', worker_for: 'missing' }),
+      bot('not-read-yet', { ...own, project_id: 'unknown' }),
+      bot('theirs', { can_maintain: true, project_id: 'online-2' }),
+    ], can_share_online: true, online_agents_v1: true }
+    const homes: Record<string, string> = { 'online-1': 'mac-1', 'online-2': 'mac-2' }
+    const menu = { shown: new Set(['mac-1']), homeOf: (item: OrgSharedBot) => homes[item.project_id] ? { id: homes[item.project_id], name: 'Second project', connection: 'local' } : undefined }
+    const { host, root } = await render(<SidebarOnlineAgents activeServer="local" menu={menu} />)
+    expect([...host.querySelectorAll('[data-testid="sidebar-own-online-agent"]')].map(el => el.textContent)).toEqual([expect.stringContaining('missing')])
+    expect(host.querySelector('[aria-label="Your online agents in Second project"]')).not.toBeNull()
+    act(() => root.unmount())
+  })
+
+  it('says what shows there when empty, and keeps the old section with the flag off', async () => {
     state.resp = { bots: [], can_share_online: true, online_agents_v1: true }
     let r = await render()
-    expect(r.host.textContent).toContain('None yet. Use the cloud icon on a chat to put it online.')
+    expect(r.host.textContent).toContain('None yet. Agents your teammates share with you show here.')
     act(() => r.root.unmount())
-    r = await render(<SidebarPinnedAgents activeServer="srv-1" />)
+    r = await render(<SidebarOnlineAgents activeServer="srv-1" />)
     expect(r.host.innerHTML).toBe('')
     act(() => r.root.unmount())
     state.resp = { bots: [], can_share_online: true }
     r = await render()
     expect(r.host.innerHTML).toBe('')
     act(() => r.root.unmount())
-    r = await render(<SidebarPinnedAgents activeServer="srv-1" />)
+    r = await render(<SidebarOnlineAgents activeServer="srv-1" />)
     expect(r.host.querySelector('[data-testid="old-pins"]')).not.toBeNull()
     act(() => r.root.unmount())
   })

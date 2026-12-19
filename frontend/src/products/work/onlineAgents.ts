@@ -10,16 +10,42 @@ const nameKey = (connection: string | undefined, project: string | undefined, pe
  * the ones they pinned; never their own. Chats with the same name in one project show once, as the latest. Workers stay with the agent they work for:
  * in the left menu and its "What it runs" (#9057). */
 export function onlineAgentRows(bots: OrgSharedBot[]): OrgSharedBot[] {
-  const maintained = bots.filter(bot => !bot.mine && bot.can_maintain && !bot.worker_for).sort((a, b) => (b.last_active_at || '').localeCompare(a.last_active_at || ''))
   const pinned = bots.filter(bot => !bot.mine && !bot.can_maintain && bot.pinned)
+  return [...latestByName(bots.filter(bot => !bot.mine && bot.can_maintain && !bot.worker_for)), ...pinned]
+}
+
+/** Most recently used first; chats with the same name in one project once, as the latest. */
+function latestByName(bots: OrgSharedBot[]): OrgSharedBot[] {
   const seen = new Set<string>()
-  const latest = maintained.filter(bot => {
+  return [...bots].sort((a, b) => (b.last_active_at || '').localeCompare(a.last_active_at || '')).filter(bot => {
     const key = nameKey(bot.connection_id, bot.project_id, bot.maker_id, bot.name)
     if (seen.has(key)) return false
     seen.add(key)
     return true
   })
-  return [...latest, ...pinned]
+}
+
+/** What the left menu already shows, and where an online project's agents are listed. */
+export type MenuProjects = {
+  shown: ReadonlySet<string>
+  /** The project that lists this online project's agents: itself, or the Mac project it belongs to. Undefined until the
+   * server's projects are read, so an agent never shows twice for a moment. */
+  homeOf: (bot: OrgSharedBot) => { id: string; name: string; connection: string } | undefined
+}
+export type OwnOnlineGroup = { id: string; name: string; connection: string; agents: OrgSharedBot[] }
+
+/** The person's own online agents that no project in the left menu lists yet, under their own project, most recently used
+ * first (owner, 19 Dec). Pinned ones already have a row; workers stay with the agent they work for. */
+export function ownOnlineAgentGroups(bots: OrgSharedBot[], menu: MenuProjects): OwnOnlineGroup[] {
+  const groups = new Map<string, OwnOnlineGroup>()
+  for (const bot of latestByName(bots.filter(bot => bot.mine && !bot.worker_for))) {
+    const home = menu.homeOf(bot)
+    if (!home || bot.pinned || menu.shown.has(home.id)) continue
+    const group = groups.get(home.id) || { ...home, agents: [] }
+    group.agents.push(bot)
+    groups.set(home.id, group)
+  }
+  return [...groups.values()]
 }
 
 /** Whether a Team row and an online agent are the same agent: its chat or address, or its name, project and person. */
