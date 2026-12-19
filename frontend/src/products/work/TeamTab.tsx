@@ -335,7 +335,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
             {(team.on || view.panel_kind === 'online_team') && <>
               {showCatchUp && <InlineTeamCatchUp key={activity.key ?? projectId} projectId={projectId} view={view} target={target} activity={activity} onHide={() => hideWithToast('catch_up', 'Catch up')} />}
               {showOnboarding && <TeamOnboardingRow key={JSON.stringify([captureChatIdentity(), target.connection, target.sshConnection, target.project, projectId, workspacePath])}
-                list={setups.data} project={target.project} workspacePath={view.team_panel?.setups ? workspacePath : undefined} onOpen={() => choose('onboarding')} onHide={() => hideWithToast('onboarding', 'Onboarding')} />}
+                list={setups.data} project={target.project} workspacePath={view.team_panel?.setups ? workspacePath : undefined} onOpen={() => choose('onboarding')} onHide={() => hideWithToast('onboarding', 'Recommended')} />}
               {showBrain && <TeamPanelRow icon={BookOpen} label="Team Brain" onClick={() => choose('context')}
                 action={<button type="button" aria-label="Hide Team Brain" title="Hide Team Brain into ⚙" onClick={() => hideWithToast('brain', 'Team Brain')}
                   className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">Hide</button>} />}

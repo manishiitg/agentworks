@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import type { TeamOnboardingStateResponse } from '../../api/teamOnboarding'
-import { onboardingProgress, TeamOnboardingRow } from './TeamOnboardingRow'
+import { recommendedCount, TeamOnboardingRow } from './TeamOnboardingRow'
 import type { TeamSetupList } from './TeamSetups'
 
 vi.mock('./teamApi', () => ({ teamUpdateMatchesProject: () => true }))
@@ -16,20 +16,21 @@ const list = { to_do: 1, setups: [
   { id: 'someone-else', for_you: false, done: 1, total: 1 },
 ] } as TeamSetupList
 
-it('counts only assigned steps once, without counting automatic items or skipped steps as done', () => {
+it('counts only what still needs the person, each step once', () => {
   const bundle = { enabled: true, setup_allowed: true, items: [
     { id: 'checklist:pending', state: 'new' },
     { id: 'plugin', state: 'done' },
+    { id: 'app', state: 'new' },
     { id: 'automatic', state: 'available' },
     { id: 'others', state: 'done', for_me: false },
   ] } as TeamOnboardingStateResponse
-  expect(onboardingProgress(list, bundle)).toEqual({ done: 2, total: 4 })
-  expect(onboardingProgress(list, { ...bundle, setup_allowed: false })).toBeUndefined()
-  expect(onboardingProgress({ to_do: 0, setups: [] })).toBeUndefined()
-  expect(onboardingProgress()).toBeUndefined()
+  expect(recommendedCount(list, bundle)).toBe(2)
+  expect(recommendedCount(list, { ...bundle, setup_allowed: false })).toBeUndefined()
+  expect(recommendedCount({ to_do: 0, setups: [] })).toBe(0)
+  expect(recommendedCount()).toBeUndefined()
 })
 
-it('opens immediately, updates to 3/3 without Done or Open, and keeps Hide independent', async () => {
+it('shows one quiet row while something is left, then goes away', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const host = document.createElement('div')
   const root = createRoot(host)
@@ -39,14 +40,13 @@ it('opens immediately, updates to 3/3 without Done or Open, and keeps Hide indep
   ))
   try {
     await render(list)
-    expect(host.textContent).toContain('1/3')
+    expect(host.textContent).toContain('Recommended· 1')
     await act(async () => host.querySelector('button')!.click())
     expect(onOpen).toHaveBeenCalledTimes(1)
-    await render({ to_do: 0, setups: list.setups.slice(0, 3).map(s => ({ ...s, done: s.total, pending: false, skipped: false })) })
-    expect(host.textContent).toContain('3/3')
-    expect(host.textContent).not.toMatch(/Done|Open/)
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Hide Onboarding"]')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Hide Recommended"]')!.click())
     expect(onHide).toHaveBeenCalledTimes(1)
     expect(onOpen).toHaveBeenCalledTimes(1)
+    await render({ to_do: 0, setups: list.setups.slice(0, 3).map(s => ({ ...s, done: s.total, pending: false, skipped: false })) })
+    expect(host.textContent).toBe('')
   } finally { await act(async () => root.unmount()) }
 })

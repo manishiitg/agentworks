@@ -111,7 +111,7 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, workspace
   const [unifiedOnboardingEnabled, setUnifiedOnboardingEnabled] = useState(false)
   const names = Object.fromEntries((view?.people ?? []).map(p => [p.person_id, p.you ? 'You' : p.name]))
   const sharePlugin = () => {
-    const prompt = `Help me share a plugin as an onboarding step for Team ${target.project}. Ask which plugin and who the step is for. Check that its approved source is accessible to those people. Show me the source, included skills and commands, audience and checklist before sharing. After I confirm, use team_sync setup_share with instructions in the Team folder that reference the plugin, not copied files. Each recipient reviews and installs the plugin themselves. Do not grant access, install anything or share credentials.`
+    const prompt = `Help me share a plugin as a recommended step for Team ${target.project}. Ask which plugin and who the step is for. Check that its approved source is accessible to those people. Show me the source, included skills and commands, audience and checklist before sharing. After I confirm, use team_sync setup_share with instructions in the Team folder that reference the plugin, not copied files. Each recipient reviews and installs the plugin themselves. Do not grant access, install anything or share credentials.`
     const tab = useChatStore.getState().activeTabId
     if (currentConversationOverlay(projectId) || !tab || !ownWritableTabs(projectId).some(t=>t.tabId===tab) || !fillOwnTabDraft(tab, prompt)) setLine('Open one of your agent chats here to draft a plugin step.')
   }

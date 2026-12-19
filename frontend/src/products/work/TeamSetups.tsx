@@ -144,7 +144,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
    setAgentError('')
   }).catch(()=>{
    if(!active||!isChatIdentityCurrent(identity))return
-   setLoaded({scope,rows:[]});setChoice(undefined);setAgentError('Could not load agents. Reopen Onboarding to try again.')
+   setLoaded({scope,rows:[]});setChoice(undefined);setAgentError('Could not load agents. Reopen Recommended to try again.')
   })
   return()=>{active=false}
  },[hasWork,refreshKey,scope,conversation,chatKey])
@@ -220,7 +220,7 @@ export function TeamSetups({target,projectId,list,refreshKey,children,progressDe
  }
  return <div className="space-y-3 text-xs">
   <div className="flex flex-wrap items-center justify-between gap-2">
-   <h3 className="text-sm font-semibold">Team onboarding</h3>
+   <h3 className="text-sm font-semibold">Recommended</h3>
    <AddSetupStep pluginActions={pluginActions} target={target} draft={()=>draft()}/>
   </div>
   {!rows.length && list && <p className="text-muted-foreground">Share a guide, walk teammates through a task or recommend a plugin.</p>}

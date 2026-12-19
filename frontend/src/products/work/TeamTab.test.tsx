@@ -11,6 +11,7 @@ import { openAgentTab } from '../../utils/openAgentTab'
 import { useChatStore } from '../../stores/useChatStore'
 
 const setupState=vi.hoisted(()=>({data:{setups:[] as any[],to_do:0},version:1,error:''}))
+const oneStepLeft={to_do:1,setups:[{id:'step',pending:true,title:'Example step',revision:1,instruction_revision:1,instructions_available:true,done:0,total:1,for_you:true,assigned_to:[],people:[]}]}
 const teamViewOverride=vi.hoisted(()=>({agents:[] as any[],reachable:[] as any[],online_projects:[] as any[]}))
 vi.mock('./useTeamSetupsList',()=>({useTeamSetupsList:()=>setupState}))
 vi.mock('./teamApi', () => ({
@@ -106,17 +107,18 @@ it('shows the panel menu, and no client-side count, when the server sends no tea
 it('shows the Team panel without tabs when the server sends team_panel', async () => {
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
   const { teamRequest } = await import('./teamApi')
+  setupState.data = oneStepLeft
   try {
     await act(async () => root.render(<TeamTab projectId="panel" />))
     expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.textContent).toContain('2 online')
-    const row = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Onboarding')!
+    const row = [...host.querySelectorAll('button')].find(b => b.textContent?.trim().startsWith('Recommended'))!
     expect(row).toBeTruthy()
     expect(host.querySelector('button[aria-label="Not now"]')).toBeNull()
     await act(async () => row.click())
     expect(host.textContent).toContain('‹ Back')
     expect(teamRequest).not.toHaveBeenCalledWith({ project: 'panel' }, '/checklists', 'POST', { action: 'setup_hint_dismiss' })
-  } finally { await act(async () => root.unmount()); host.remove() }
+  } finally { setupState.data = { setups: [], to_do: 0 }; await act(async () => root.unmount()); host.remove() }
 })
 
 // Onboarding opens as a sheet from the ⚙ menu or the slim line, with the viewer's steps (#8102).
@@ -436,8 +438,8 @@ it.each([false, true])('reviews only chosen project members before saving (linke
   }
 })
 
-// #8839: hide Onboarding and hide panel sections into ⚙ per user without marking onboarding done or duplicating DOM rows.
-it('lets each user hide Onboarding and hide/restore sections into ⚙ without dismissing setup (#8839)', async () => {
+// #8839: hide Recommended and hide panel sections into ⚙ per user without marking onboarding done or duplicating DOM rows.
+it('lets each user hide Recommended and hide/restore sections into ⚙ without dismissing setup (#8839)', async () => {
   window.localStorage.clear()
   const host = document.createElement('div')
   document.body.append(host)
@@ -446,21 +448,21 @@ it('lets each user hide Onboarding and hide/restore sections into ⚙ without di
   vi.mocked(teamRequest).mockClear()
   const byAria = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
   const byText = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === label)
+  setupState.data = oneStepLeft
   try {
     await act(async () => root.render(<TeamTab projectId="panel" />))
-    // Compact Catch up row + direct Onboarding start visible; people are in the header and ⚙ (owner, 19 Dec); duplicate Team Brain is retired (#9031).
+    // Compact Catch up row + direct Recommended start visible; people are in the header and ⚙ (owner, 19 Dec); duplicate Team Brain is retired (#9031).
     expect(host.textContent).toContain('Catch up')
-    expect(host.textContent).toContain('Onboarding')
-    expect(byText('Onboarding')).toBeTruthy()
+    expect(host.textContent).toContain('Recommended· 1')
     expect(host.textContent).not.toContain('Team Brain')
     expect(byAria('Hide Team Brain')).toBeNull()
     expect(byAria('People (0)')).toBeNull()
 
-    expect(byAria('Minimize Onboarding')).toBeNull()
+    expect(byAria('Minimize Recommended')).toBeNull()
     expect(host.textContent).not.toContain('Finish setting up')
 
-    // Hiding Onboarding and Catch up removes them from the main panel cleanly.
-    await act(async () => byAria('Hide Onboarding')!.click())
+    // Hiding Recommended and Catch up removes them from the main panel cleanly.
+    await act(async () => byAria('Hide Recommended')!.click())
     expect(teamRequest).not.toHaveBeenCalledWith({ project: 'panel' }, '/checklists', 'POST', { action: 'setup_hint_dismiss' })
     await act(async () => byAria('Hide Catch up')!.click())
     expect(byText('Catch up')).toBeUndefined()
@@ -477,6 +479,7 @@ it('lets each user hide Onboarding and hide/restore sections into ⚙ without di
     expect(byText('Pin to panel')).toBeUndefined()
     expect(host.textContent).not.toContain('All Team sections are tucked into ⚙.')
   } finally {
+    setupState.data = { setups: [], to_do: 0 }
     window.localStorage.clear()
     await act(async () => root.unmount())
     host.remove()
@@ -513,9 +516,8 @@ it('hides duplicate Team Brain when Brain panel is available, keeps legacy deep 
   const byAria = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
   try {
     await act(async () => root.render(<TeamTab projectId="panel" />))
-    // No duplicate row and no phantom "1 hidden" badge on ⚙ from stale 'brain' pref; Onboarding and Catch up stay visible.
+    // No duplicate row and no phantom "1 hidden" badge on ⚙ from stale 'brain' pref; Catch up stays visible.
     expect(host.querySelector('[aria-label="1 hidden"]')).toBeNull()
-    expect(host.textContent).toContain('Onboarding')
     expect(host.textContent).toContain('Catch up')
     expect(host.textContent).not.toContain('Team Brain')
 

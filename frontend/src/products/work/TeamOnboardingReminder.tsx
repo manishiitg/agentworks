@@ -32,15 +32,15 @@ export function TeamOnboardingReminder({ project, children }: { project?: string
     try { localStorage.setItem(key, JSON.stringify(pending)) } catch { /* In-memory only. */ }
     console.info('[TEAM_SETUP]', { event: 'reminder_dismissed', project, count: data.to_do })
   }
-  return <div role="region" aria-label="Team onboarding" className="mx-3 mb-1.5 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+  return <div role="region" aria-label="Recommended for you" className="mx-3 mb-1.5 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
     <ListChecks className="h-4 w-4 shrink-0 text-primary" aria-hidden />
     <div className="min-w-[min(100%,140px)] flex-1">
-      <span className="font-medium">{data.to_do} onboarding {data.to_do === 1 ? 'step' : 'steps'} remaining</span>
-      <p className="text-[11px] text-muted-foreground">Your team has shared setup steps with you.</p>
+      <span className="font-medium">{data.to_do} recommended {data.to_do === 1 ? 'step' : 'steps'} left</span>
+      <p className="text-[11px] text-muted-foreground">Your Team recommends these for this project.</p>
     </div>
     <div className="flex items-center gap-2">
-      <button type="button" className="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground" onClick={() => openCrewAccess(project, '', 'team', 'onboarding')}>Open Onboarding</button>
-      <button type="button" aria-label="Dismiss onboarding reminder" className="p-1 text-muted-foreground hover:text-foreground" onClick={dismiss}><X className="h-4 w-4" /></button>
+      <button type="button" className="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground" onClick={() => openCrewAccess(project, '', 'team', 'onboarding')}>Open Recommended</button>
+      <button type="button" aria-label="Dismiss recommended reminder" className="p-1 text-muted-foreground hover:text-foreground" onClick={dismiss}><X className="h-4 w-4" /></button>
     </div>
   </div>
 }
