@@ -585,7 +585,7 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 			continue
 		}
 		root := crewRecordRoot(rec)
-		projectName := firstNonEmptyTrimmed(strings.TrimSpace(t.Name), rec.Folder, rec.ProjectID)
+		projectName := "" // read with the project's first listed agent
 		defaultKey := crewOwnerDefaultAgentKeyCtx(ctx, rec.ProjectID)
 		maintains := v1 && crewServerProjectBuilder(rec.ProjectID, viewer)
 		// Load offered functions at most once per project, lazily on the first admitted agent (#9088).
@@ -613,6 +613,10 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 			}
 			mine := sanitizeUserIDForPath(viewer) == sanitizeUserIDForPath(maker)
 			canManage := mine || sanitizeUserIDForPath(viewer) == sanitizeUserIDForPath(rec.OwnerID)
+			// Maintaining the project never shows someone else's private chat, its owner included (#9057).
+			if !a.hasOrgAsk() && !mine && !a.canBeAsked(viewer) {
+				continue
+			}
 			if !canManage && !maintains && !a.canBeAskedByOrgWithTeams(viewer, viewerTeams) {
 				continue
 			}
@@ -625,6 +629,9 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 				continue
 			}
 			seen[addr] = true
+			if projectName == "" {
+				projectName = firstNonEmptyTrimmed(t.Name, crewProjectDisplayName(ctx, rec.ProjectID), rec.Folder, rec.ProjectID)
+			}
 			isDefault := maker == rec.OwnerID && (a.ChatKey == defaultKey || a.Tab == macDefaultTab || a.ChatKey == rec.ProjectID)
 			examples := []string{}
 			for _, ex := range a.Examples {

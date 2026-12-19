@@ -8,6 +8,8 @@ import { ONLINE_AGENTS_CHANGED_EVENT, orgAgentsApi, type OrgSharedBot } from '..
 import { SidebarPinnedOrgAgents } from './SidebarPinnedOrgAgents'
 import { sidebarAgentRowClass } from './sidebarAgentLayout'
 
+const FIRST_ROWS = 5
+
 /** The left menu's agents, in the order the person reaches for them: the ones they maintain, then the ones they pinned. */
 export function onlineAgentRows(bots: OrgSharedBot[]): OrgSharedBot[] {
   const maintained = bots.filter(bot => bot.can_maintain)
@@ -41,6 +43,7 @@ function askTarget(bot: OrgSharedBot): PinnedAskAgent {
  */
 export function SidebarOnlineAgents({ activeServer }: { activeServer: string }) {
   const selectedProjectId = useProductSurfaceStore(state => state?.selectedWorkProjectId) || ''
+  const [showAll, setShowAll] = useState(false)
   const [state, setState] = useState<{ v1: boolean; rows: OrgSharedBot[] } | null>(null)
 
   useEffect(() => {
@@ -76,7 +79,7 @@ export function SidebarOnlineAgents({ activeServer }: { activeServer: string }) 
         <p className="px-2 text-[11px] text-muted-foreground">None yet. Use the cloud icon on a chat.</p>
       ) : (
         <div role="list" aria-label="Online agents" className="space-y-0.5">
-          {state.rows.map(bot => (
+          {(showAll ? state.rows : state.rows.slice(0, FIRST_ROWS)).map(bot => (
             <button
               key={`${bot.connection_id || 'local'}:${bot.id}`}
               type="button"
@@ -99,6 +102,16 @@ export function SidebarOnlineAgents({ activeServer }: { activeServer: string }) 
               {bot.online && <span aria-label="Online" className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" />}
             </button>
           ))}
+          {state.rows.length > FIRST_ROWS && (
+            <button
+              type="button"
+              aria-expanded={showAll}
+              onClick={() => setShowAll(open => !open)}
+              className="w-full rounded-md px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {showAll ? 'Show fewer' : `Show all ${state.rows.length}`}
+            </button>
+          )}
         </div>
       )}
     </section>

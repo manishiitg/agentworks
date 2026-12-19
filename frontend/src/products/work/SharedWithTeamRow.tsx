@@ -9,7 +9,7 @@ export function SharedWithTeamRow({ teamName, agents, onAsk }: { teamName: strin
     <section aria-label="Agents shared with this Team" data-testid="team-shared-agents" className="mb-2 px-1">
       <h3 className="mb-1 text-[11px] font-medium text-muted-foreground">Agents shared with this Team</h3>
       {agents.length === 0 ? (
-        <p className="text-[11px] text-muted-foreground">None. Share an agent with {teamName} to show it here.</p>
+        <p className="text-[11px] text-muted-foreground">None. Share an agent with {teamName || 'this Team'} to show it here.</p>
       ) : (
         <div role="list" className="flex flex-wrap gap-1">
           {agents.map(agent => (
