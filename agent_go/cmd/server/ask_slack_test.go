@@ -22,6 +22,10 @@ func TestAskSlackKeepExistingAndDirectRoutes(t *testing.T) {
 	}
 	msg.DirectMessage = false
 	msg.UserEmail = ""
+	if !slackAskCandidate(msg, thread) {
+		t.Fatal("Slack sender incorrectly required a directory account")
+	}
+	msg.UserID = ""
 	if slackAskCandidate(msg, thread) {
 		t.Fatal("unverified caller")
 	}
@@ -74,5 +78,41 @@ func TestSlackAskBindingSharedThreadDistinctEvents(t *testing.T) {
 		if in.matches(agent, key, person, in.msg.MessageTS) {
 			t.Fatal("wrong connector")
 		}
+	}
+}
+
+func TestSlackOnlyAskNeedsUniquePublishedAgent(t *testing.T) {
+	a := crewTeamRegisteredAgent{ID: "one", OwnerID: "maker", ChatKey: "project:chat:one", OrgShared: true}
+	team := crewTeam{Agents: map[string]crewTeamRegisteredAgent{"one": a}}
+	if !uniqueSlackTeammate(team, "maker", a.ChatKey) || uniqueSlackTeammate(team, "other", a.ChatKey) {
+		t.Fatal("wrong Slack route")
+	}
+	a.ID = "two"
+	team.Agents["two"] = a
+	if uniqueSlackTeammate(team, "maker", a.ChatKey) {
+		t.Fatal("ambiguous Slack route")
+	}
+	delete(team.Agents, "one")
+	a.OrgShared = false
+	team.Agents["two"] = a
+	if uniqueSlackTeammate(team, "maker", a.ChatKey) {
+		t.Fatal("unpublished chat was indexed")
+	}
+}
+
+func TestSlackOnlyAskHasNoMainBackground(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	b := askBackground{Owner: "maker", Key: "project:slack-one", Session: "side", Source: "slack", Asker: "slack:app:sender", Inbox: "project:slack-one", SlackOnly: true, Tail: []askExcerpt{{Question: "excluded"}}}
+	main := ProductConversationRecord{ConversationKey: "project:chat:one", SessionID: "main"}
+	if _, err := ensureAskBackground(b, main, []agentMessage{{Delivery: "delivered", Text: "excluded"}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readAskBackground(b.Owner, b.Key, b.Session)
+	if err != nil || !got.SlackOnly || len(got.Tail) != 0 || len(got.Prior) != 0 {
+		t.Fatal("connector-only side thread received main context")
+	}
+	b.SlackOnly = false
+	if _, err = ensureAskBackground(b, main, nil); err == nil {
+		t.Fatal("connector-only thread upgraded")
 	}
 }

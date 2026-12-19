@@ -21,7 +21,7 @@ type slackAskLink struct {
 }
 
 func slackAskCandidate(msg services.BotIncomingMessage, thread services.ThreadID) bool {
-	return msg.Platform == "slack" && msg.PresetProfile != nil && !msg.DirectMessage && msg.ResumeSessionID == "" && msg.UserID != "" && msg.UserEmail != "" && thread.ChannelID != "" && thread.ThreadTS != "" && msg.ChannelID == thread.ChannelID
+	return msg.Platform == "slack" && msg.PresetProfile != nil && !msg.DirectMessage && msg.ResumeSessionID == "" && msg.UserID != "" && thread.ChannelID != "" && thread.ThreadTS != "" && msg.ChannelID == thread.ChannelID
 }
 func slackAskRoot(owner string, main ProductConversationRecord) (string, error) {
 	p, e := askSyncPath(owner, main)
@@ -37,15 +37,58 @@ type slackAskInput struct {
 	profile       agentprofiles.Profile
 	binding       productConversationBinding
 	owner, caller string
+	connectorOnly bool
 }
 
 func (in slackAskInput) matches(agent agentMessageEndpoint, key, caller, event string) bool {
 	m, t := in.msg, in.thread
 	return in.owner != "" && agent.UserID == in.owner && in.caller == caller && caller != "" && caller != in.owner &&
 		m.Platform == "slack" && !m.DirectMessage && m.PresetProfile != nil && m.PresetProfile.ConversationKey == agent.PublishedAgent &&
-		m.UserID != "" && m.UserEmail != "" && m.ChannelID == t.ChannelID && t.ChannelID != "" && t.ThreadTS != "" &&
+		m.UserID != "" && ((in.connectorOnly && caller == slackOnlySender(m)) || (!in.connectorOnly && m.UserEmail != "")) && m.ChannelID == t.ChannelID && t.ChannelID != "" && t.ThreadTS != "" &&
 		m.ConnectionID == t.ConnectionID && event != "" && m.MessageTS == event && in.profile.ID == crewProfileID &&
 		key == slackThreadConversationKey(agent.PublishedAgent, t) && key == in.binding.ConversationKey
+}
+
+// A connector identity is not a directory account. It is never used as
+// an authorization principal, nor is a display name used for matching.
+func slackOnlySender(m services.BotIncomingMessage) string {
+	return "slack:" + m.ConnectionID + ":" + m.UserID
+}
+
+func uniqueSlackTeammate(t crewTeam, owner, key string) bool {
+	found := false
+	for _, a := range t.Agents {
+		if a.ChatKey != key || a.OwnerID != owner {
+			continue
+		}
+		if found || a.ID == "" || !a.hasOrgAsk() || a.Kind == "terminal" || strings.EqualFold(a.Place, "mac") || hiddenFromTabStrip(key) || crewFunctionTabKey(key) {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+func slackAskLabel(ctx context.Context, in slackAskInput, project, key string) string {
+	if in.connectorOnly {
+		t, ok := readCrewServerTeamCached(project)
+		if !ok || !uniqueSlackTeammate(t, in.owner, key) {
+			logOnChange("ask_slack_route|"+project+"|"+key, "[ASK_THREAD] event=connector_route source=slack project=%s reason=no_unique_teammate", project)
+			return ""
+		}
+		return firstNonEmptyTrimmed(safeAskProse(in.msg.UserName), "Slack user")
+	}
+	label := ""
+	for _, row := range listOrgSharedBots(ctx, in.caller) {
+		if row.MakerID != in.owner || row.ChatKey != key || row.ProjectID != project {
+			continue
+		}
+		if row.CanMaintain || label != "" {
+			return ""
+		}
+		label = firstNonEmptyTrimmed(safeAskProse(crewPersonShortName(in.caller)), "Teammate")
+	}
+	return label
 }
 
 // An empty execution without a refusal leaves a non-Ask (including pre-flag
@@ -101,13 +144,8 @@ func resolveSlackAsk(ctx context.Context, agent agentMessageEndpoint, key, calle
 	if exists && (bg.MainSession != main.SessionID || bg.MainKey != main.ConversationKey || side.SessionID == main.SessionID) {
 		return empty, "slack_target_changed"
 	}
-	for _, row := range listOrgSharedBots(ctx, caller) {
-		if row.MakerID != owner || row.ChatKey != main.ConversationKey || row.ProjectID != crewResourceProjectID(route) {
-			continue
-		}
-		if row.CanMaintain {
-			return empty, ""
-		}
+	label := slackAskLabel(ctx, in, crewResourceProjectID(route), main.ConversationKey)
+	if label != "" {
 		if exists {
 			log.Printf("[ASK_THREAD] event=reused source=slack thread_id=%s", key)
 			return askExecution{side, main, false, len(bg.Tail)}, ""
@@ -120,18 +158,18 @@ func resolveSlackAsk(ctx context.Context, agent agentMessageEndpoint, key, calle
 		if e != nil || os.MkdirAll(dir, 0700) != nil {
 			return empty, "index_storage"
 		}
-		bg = askBackground{Owner: owner, Key: key, Session: side.SessionID, Source: "slack", Asker: caller, Inbox: key}
+		bg = askBackground{Owner: owner, Key: key, Session: side.SessionID, Source: "slack", Asker: caller, Inbox: key, SlackOnly: in.connectorOnly}
 		n, e := ensureAskBackground(bg, main, nil)
 		if e != nil {
 			return empty, "background_storage"
 		}
-		link := slackAskLink{side.ConversationKey, side.SessionID, firstNonEmptyTrimmed(safeAskProse(crewPersonShortName(caller)), "Teammate"), firstNonEmptyTrimmed(safeAskProse(msg.Text), "Question omitted"), time.Now().UTC()}
+		link := slackAskLink{side.ConversationKey, side.SessionID, label, firstNonEmptyTrimmed(safeAskProse(msg.Text), "Question omitted"), time.Now().UTC()}
 		data, _ := json.Marshal(link)
 		path, _ := askBackgroundPath(owner, side.ConversationKey, side.SessionID)
 		if os.WriteFile(filepath.Join(dir, filepath.Base(path)), data, 0600) != nil {
 			return empty, "index_write"
 		}
-		log.Printf("[ASK_THREAD] event=created source=slack thread_id=%s tail_turns=%d", side.ConversationKey, n)
+		log.Printf("[ASK_THREAD] event=created source=slack thread_id=%s tail_turns=%d connector_only=%t", side.ConversationKey, n, in.connectorOnly)
 		return askExecution{side, main, true, n}, ""
 	}
 	return empty, ""
@@ -144,7 +182,7 @@ func slackAskPrompt(ctx context.Context, owner, key, session string, req *QueryR
 		return ""
 	}
 	b, e := readAskBackground(owner, key, session)
-	if e != nil || b.Source != "slack" || b.Inbox != key {
+	if e != nil || b.Source != "slack" || b.SlackOnly || b.Inbox != key {
 		return ""
 	}
 	main, _, ok, e := defaultProductConversationRegistryStore().lookupEntryWithIdentity(ctx, owner, crewProfileID, b.MainKey)

@@ -20,6 +20,7 @@ import (
 // This record is private server state, never a conversation, registry entry,
 // event, queue argument, chat export, prompt identity or HTTP response.
 type askBackground struct {
+	SlackOnly                                                       bool `json:"slack_only,omitempty"` // Connector-only thread: metadata binding, never a Main transcript.
 	Checkpoint                                                      int
 	Owner, Asker, MainKey, MainSession, Key, Session, Source, Inbox string
 	Created                                                         time.Time
@@ -114,7 +115,7 @@ func ensureAskBackground(b askBackground, main ProductConversationRecord, prior 
 	defer lane.Unlock()
 	old, err := readAskBackground(b.Owner, b.Key, b.Session)
 	if err == nil {
-		if old.MainKey != main.ConversationKey || old.MainSession != main.SessionID || old.Inbox != b.Inbox || old.Source != b.Source || old.Asker != b.Asker {
+		if old.MainKey != main.ConversationKey || old.MainSession != main.SessionID || old.Inbox != b.Inbox || old.Source != b.Source || old.Asker != b.Asker || old.SlackOnly != b.SlackOnly {
 			return 0, fmt.Errorf("Ask context changed")
 		}
 		if old.Checkpoint >= b.Checkpoint {
@@ -128,7 +129,11 @@ func ensureAskBackground(b askBackground, main ProductConversationRecord, prior 
 	}
 	b.Created = time.Now().UTC()
 	b.MainKey, b.MainSession = main.ConversationKey, main.SessionID
-	if raw, e := ReadChatHistoryConversationHeader(b.Owner, main.SessionID, main.WorkspacePath); e == nil {
+	if b.SlackOnly {
+		b.Tail = nil
+		b.Prior = nil
+		prior = nil
+	} else if raw, e := ReadChatHistoryConversationHeader(b.Owner, main.SessionID, main.WorkspacePath); e == nil {
 		var saved struct {
 			Events []codeChatEventRecord `json:"ui_events"`
 		}
