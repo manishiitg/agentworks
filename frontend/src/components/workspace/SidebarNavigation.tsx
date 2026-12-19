@@ -12,8 +12,9 @@ import { runtimeNeedsUserInput } from '../../utils/runtimeActivity'
 import { hasActiveSessionWork } from '../../utils/activitySessions'
 import { SidebarThreadsView, readSidebarViewMode, writeSidebarViewMode, type SidebarViewMode } from './SidebarThreadsView'
 import type { SidebarInventory } from './useSidebarInventory'
+import type { MenuProjects } from '../../products/work/onlineAgents'
 import { SidebarClaudeSessions } from './SidebarClaudeSessions'
-import { SidebarPinnedAgents } from '../../products/work/OnlineAgentsSection'
+import { SidebarOnlineAgents } from '../../products/work/OnlineAgentsSection'
 
 type Section = SidebarInventory['resolvedSections'][number]
 type Project = SidebarInventory['rows'][number]
@@ -88,6 +89,18 @@ export function SidebarNavigation({
   const shortcuts = model.starterRows.length ? model.starterRows : recentRows
   const hiddenMoreRows = rows.filter(project => !pinnedRows.includes(project) && !sectionedKeys.has(keyFor(project)) && !shortcuts.includes(project))
   const moreActivity = sectionActivity(hiddenMoreRows)
+  // An online project that belongs to a Mac project lists its agents there (listed_in), else in its own row.
+  const onlineAgentMenu: MenuProjects = {
+    shown: new Set([...(openRow ? [openRow] : []), ...pinnedRows, ...sectionedRows, ...shortcuts].map(project => project.id)),
+    homeOf: bot => {
+      const connection = bot.connection_id || model.active
+      const projects = model.inventory[connection]?.projects
+      if (!projects) return undefined
+      const id = projects.find(project => project.id === bot.project_id)?.listed_in || bot.project_id
+      const row = rows.find(project => project.id === id)
+      return { id, name: row?.name || bot.project_name || 'Online project', connection: row?.connection.id || connection }
+    },
+  }
   return <div className="flex min-h-0 flex-1 flex-col" aria-label="Connected work">
     <div className="max-h-[35%] shrink-0 overflow-y-auto px-2 empty:hidden"><ServerSignInNotice model={model} /></div>
     <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3" data-sidebar-project-scroll onPointerDownCapture={() => markSidebarInteraction()}>
@@ -238,7 +251,7 @@ export function SidebarNavigation({
           return out
         })()} />
 
-        <SidebarPinnedAgents activeServer={model.active} />
+        <SidebarOnlineAgents activeServer={model.active} menu={model.desktop ? onlineAgentMenu : undefined} />
 
         {/* Unified All projects entry replaces the nested More projects tree (Design A, #7253); dropping here unpins. */}
         {rows.length > 0 && <section
