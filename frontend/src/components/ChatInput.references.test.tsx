@@ -184,6 +184,9 @@ it('highlights the top match immediately for Enter/Tab, supports arrow and Ctrl+
   await edit('And #')
   await edit('And ') // Backspace in the textarea removes # normally.
   expect(list()).toBeNull()
+  expect(input.value).toBe('And ')
+  // Plain keystrokes debounce Zustand draft sync (#8300); blur flushes immediately.
+  await act(async () => { input.blur() })
   expect(useChatStore.getState().getTabConfig(tab.tabId)?.inputText).toBe('And ')
 })
 

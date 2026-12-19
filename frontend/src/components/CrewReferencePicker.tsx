@@ -462,7 +462,7 @@ function buildDirectoryItems(
   rows: DirectoryAgentRow[],
   thisCrewId: string,
   projectsById?: Map<string, { label: string; workspacePath: string }>,
-  teamPeople?: TeamTabPerson[],
+  teamPeople?: DirectoryTeamPersonRow[],
   viewerUserId?: string,
 ): { agents: CrewReference[]; linkedCrewIds: Set<string> } {
   const linkedCrewIds = new Set<string>()
@@ -614,19 +614,21 @@ function buildDirectoryItems(
     if (!personId || (trimmedViewerId && personId === trimmedViewerId)) continue
     const personLabel = (person.name || '').trim()
     const personDoing = (person.doing || '').trim()
+    const personTeamName = (person.team_name || '').trim()
     const personOnline = Boolean(person.presence?.online || person.active)
     const existing = teamOwners.get(personId)
     if (existing) {
       if (personLabel) existing.label = personLabel
       existing.online = existing.online || personOnline
       if (!existing.doing && personDoing) existing.doing = personDoing
+      if (!existing.teamName && personTeamName) existing.teamName = personTeamName
     } else {
       teamOwners.set(personId, {
         ownerId: personId,
         label: personLabel || 'Teammate',
         count: 0,
         online: personOnline,
-        teamName: '',
+        teamName: personTeamName,
         doing: personDoing,
       })
     }
@@ -776,10 +778,24 @@ interface CachedProjectSummary {
   sharedReadOnly: boolean
 }
 
+interface DirectoryTeamPersonRow {
+  user_id: string
+  name?: string
+  team_project_id?: string
+  team_name?: string
+  you?: boolean
+  note?: string
+  active?: boolean
+  doing?: string
+  presence?: { online?: boolean }
+}
+
 interface GlobalReferenceCache {
   scopeKey: string
   projects: CachedProjectSummary[]
   rawAgents: DirectoryAgentRow[]
+  localTeamPeople?: DirectoryTeamPersonRow[]
+  remoteTeamPeople?: DirectoryTeamPersonRow[]
   hasProjects: boolean
   hasAgents: boolean
   projectsUpdatedAt: number
@@ -875,6 +891,35 @@ function referenceStorageKey(workspaceID: string, userID?: string, remoteConnId?
   return `${REFERENCE_STORAGE_PREFIX}${scope}:${userID ?? ''}`
 }
 
+function mergeDirectoryTeamPeople(
+  ...lists: Array<DirectoryTeamPersonRow[] | undefined>
+): DirectoryTeamPersonRow[] {
+  const byId = new Map<string, DirectoryTeamPersonRow>()
+  for (const list of lists) {
+    for (const person of list || []) {
+      const id = (person?.user_id || '').trim()
+      if (!id) continue
+      const existing = byId.get(id)
+      if (!existing) {
+        byId.set(id, person)
+      } else {
+        byId.set(id, {
+          ...person,
+          ...existing,
+          name: existing.name || person.name,
+          team_name: existing.team_name || person.team_name,
+          team_project_id: existing.team_project_id || person.team_project_id,
+          doing: existing.doing || person.doing,
+          active: Boolean(existing.active || person.active),
+          presence: existing.presence?.online ? existing.presence : (person.presence ?? existing.presence),
+          you: Boolean(existing.you || person.you),
+        })
+      }
+    }
+  }
+  return Array.from(byId.values())
+}
+
 function hydrateGlobalCache(globalScopeKey: string, storageKey: string, allowStorage: boolean): GlobalReferenceCache | null {
   const existing = globalReferenceCache.get(globalScopeKey)
   if (existing) return existing
@@ -885,19 +930,25 @@ function hydrateGlobalCache(globalScopeKey: string, storageKey: string, allowSto
     const parsed = JSON.parse(raw) as {
       projects?: CachedProjectSummary[]
       rawAgents?: DirectoryAgentRow[]
+      localTeamPeople?: DirectoryTeamPersonRow[]
+      remoteTeamPeople?: DirectoryTeamPersonRow[]
       updatedAt?: number
     }
     if (!parsed || typeof parsed.updatedAt !== 'number') return null
     if (Date.now() - parsed.updatedAt > REFERENCE_PERSIST_MAX_AGE_MS) return null
     const projects = Array.isArray(parsed.projects) ? parsed.projects : []
     const rawAgents = Array.isArray(parsed.rawAgents) ? parsed.rawAgents : []
-    if (projects.length === 0 && rawAgents.length === 0) return null
+    const localTeamPeople = Array.isArray(parsed.localTeamPeople) ? parsed.localTeamPeople : []
+    const remoteTeamPeople = Array.isArray(parsed.remoteTeamPeople) ? parsed.remoteTeamPeople : []
+    if (projects.length === 0 && rawAgents.length === 0 && localTeamPeople.length === 0 && remoteTeamPeople.length === 0) return null
     const entry: GlobalReferenceCache = {
       scopeKey: globalScopeKey,
       projects,
       rawAgents,
+      localTeamPeople,
+      remoteTeamPeople,
       hasProjects: projects.length > 0,
-      hasAgents: rawAgents.length > 0,
+      hasAgents: rawAgents.length > 0 || localTeamPeople.length > 0 || remoteTeamPeople.length > 0,
       projectsUpdatedAt: parsed.updatedAt,
       agentsUpdatedAt: parsed.updatedAt,
       // Mark hydrated snapshots as immediately eligible for a silent background refresh
@@ -920,6 +971,8 @@ function persistGlobalCache(storageKey: string, entry: GlobalReferenceCache) {
       JSON.stringify({
         projects: entry.projects,
         rawAgents: entry.rawAgents,
+        ...(entry.localTeamPeople?.length ? { localTeamPeople: entry.localTeamPeople } : {}),
+        ...(entry.remoteTeamPeople?.length ? { remoteTeamPeople: entry.remoteTeamPeople } : {}),
         updatedAt: entry.updatedAt,
       }),
     )
@@ -995,7 +1048,7 @@ async function refreshGlobalReferences(
   const runRemoteAgents = (): void => {
     if (!force && inFlightRemoteAgentsRefresh.has(globalScopeKey)) return
     const rp = api
-      .get<{ agents?: DirectoryAgentRow[] }>('/api/agent-directory/remote', {
+      .get<{ agents?: DirectoryAgentRow[]; team_people?: DirectoryTeamPersonRow[] }>('/api/agent-directory/remote', {
         skipSessionContext: true,
         params: { view: 'message' },
         ...connOpt,
@@ -1006,6 +1059,7 @@ async function refreshGlobalReferences(
         const entry = getOrCreateCacheEntry(globalScopeKey)
         const currentLocal = entry.rawAgents.filter(row => !isRemoteDirectoryRow(row))
         entry.rawAgents = mergeDirectoryAgentRows(currentLocal, remoteRows)
+        entry.remoteTeamPeople = Array.isArray(res.data?.team_people) ? res.data.team_people : []
         entry.hasAgents = true
         entry.agentsUpdatedAt = Date.now()
         entry.updatedAt = Date.now()
@@ -1028,7 +1082,7 @@ async function refreshGlobalReferences(
       if (existing) return existing
     }
     const p = api
-      .get<{ agents?: DirectoryAgentRow[]; this_crew?: string; has_remote?: boolean }>('/api/agent-directory', {
+      .get<{ agents?: DirectoryAgentRow[]; team_people?: DirectoryTeamPersonRow[]; this_crew?: string; has_remote?: boolean }>('/api/agent-directory', {
         skipSessionContext: true,
         params: { view: 'message', scope: 'local' },
         ...connOpt,
@@ -1040,6 +1094,8 @@ async function refreshGlobalReferences(
         const hasRemote = res.data?.has_remote === true
         const priorRemote = hasRemote ? entry.rawAgents.filter(isRemoteDirectoryRow) : []
         entry.rawAgents = mergeDirectoryAgentRows(localRows, priorRemote)
+        entry.localTeamPeople = Array.isArray(res.data?.team_people) ? res.data.team_people : []
+        if (!hasRemote) entry.remoteTeamPeople = []
         entry.hasAgents = true
         entry.agentsUpdatedAt = Date.now()
         entry.updatedAt = Date.now()
@@ -1171,8 +1227,9 @@ function projectGlobalCacheForView(
     projectsById.set(crew.id, { label, workspacePath: crew.workspacePath })
   }
 
-  const { agents, linkedCrewIds } = entry.hasAgents || (teamPeople && teamPeople.length > 0)
-    ? buildDirectoryItems(entry.hasAgents ? entry.rawAgents : [], trimmedProjectId, projectsById, teamPeople, viewerUserId)
+  const mergedTeamPeople = mergeDirectoryTeamPeople(teamPeople, entry.localTeamPeople, entry.remoteTeamPeople)
+  const { agents, linkedCrewIds } = entry.hasAgents || mergedTeamPeople.length > 0
+    ? buildDirectoryItems(entry.hasAgents ? entry.rawAgents : [], trimmedProjectId, projectsById, mergedTeamPeople, viewerUserId)
     : { agents: [] as CrewReference[], linkedCrewIds: new Set<string>() }
 
   const projects: CrewReference[] = entry.hasProjects

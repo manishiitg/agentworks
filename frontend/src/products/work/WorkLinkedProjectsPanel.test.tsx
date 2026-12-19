@@ -38,7 +38,10 @@ it('lists, links, and unlinks projects via the linked-projects API', async () =>
     available_projects: [],
   }
 
-  const getSpy = vi.spyOn(api, 'get').mockResolvedValue({ data: initial } as never)
+  const getSpy = vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+    if (url === '/api/agent-directory') return { data: { agents: [] } } as never
+    return { data: initial } as never
+  })
   const postSpy = vi.spyOn(api, 'post').mockResolvedValue({ data: afterLink } as never)
   const deleteSpy = vi.spyOn(api, 'delete').mockResolvedValue({ data: initial } as never)
 
@@ -48,13 +51,21 @@ it('lists, links, and unlinks projects via the linked-projects API', async () =>
   expect(host.textContent).toContain('No linked projects yet')
   expect(host.textContent).toContain('Alpha')
 
-  const linkBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.trim() === 'Link')
-  expect(linkBtn).toBeDefined()
-  await act(async () => { linkBtn!.click() })
+  const openLinkBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.trim() === 'Link')
+  expect(openLinkBtn).toBeDefined()
+  await act(async () => { openLinkBtn!.click() })
+
+  const allAgentsBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.trim().startsWith('All agents'))
+  expect(allAgentsBtn).toBeDefined()
+  await act(async () => { allAgentsBtn!.click() })
+
+  const confirmLinkBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.trim() === 'Link')
+  expect(confirmLinkBtn).toBeDefined()
+  await act(async () => { confirmLinkBtn!.click() })
 
   expect(postSpy).toHaveBeenCalledWith(
     '/api/crews/beta/linked-projects',
-    { workspace_path: 'Crew/alpha' },
+    { workspace_path: 'Crew/alpha', agents: [] },
     { skipSessionContext: true },
   )
   expect(host.textContent).toContain('1 linked')

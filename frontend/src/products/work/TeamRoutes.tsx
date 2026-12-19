@@ -94,14 +94,14 @@ export function teamPanelAgentToPinned(
  */
 export function TeamRoutes({
   agents, target, scope, onOpenTeammate, defaultExpanded = false,
-  unifiedShare = false, pinScope, projectId, hasNoOwnChats, keepPin, teamProjects = NO_PROJECTS, sharedWithTeam = NO_SHARED,
+  unifiedShare = false, pinScope, projectId, hasNoOwnChats, keepPin, teamProjects = NO_PROJECTS, sharedWithTeam = NO_SHARED, className,
 }: {
   /** This Team's online projects: their agents come before the person's others. */
   teamProjects?: string[]
   /** Agents other online projects shared with this Team. */
   sharedWithTeam?: TeamSharedAgent[]
   agents: TeamPanelAgent[]; target: TeamTarget; scope: string; onOpenTeammate?: (row: TeamPanelAgent) => void; defaultExpanded?: boolean
-  unifiedShare?: boolean; pinScope?: SharedPinScope; projectId?: string; hasNoOwnChats?: boolean; keepPin?: (pin: PinnedAskAgent) => boolean
+  unifiedShare?: boolean; pinScope?: SharedPinScope; projectId?: string; hasNoOwnChats?: boolean; keepPin?: (pin: PinnedAskAgent) => boolean; className?: string
 }) {
   const [userChoice, setUserChoice] = useState<{ scope: string; expanded: boolean } | null>(null)
   const [question, setQuestion] = useState('')
@@ -237,7 +237,7 @@ export function TeamRoutes({
       .catch(() => useChatStore.getState().addToast('Could not save the pin. Try again.', 'error'))
   }
 
-  return <section aria-label="AI Teammates" data-testid="agents-list">
+  return <section aria-label="AI Teammates" data-testid="agents-list" className={className}>
     <TeamPanelRow icon={Bot} label="AI Teammates" count={listed.length || undefined}
       expanded={expanded} onClick={() => setUserChoice({ scope, expanded: !expanded })} />
     {expanded && online.v1 && online.failed && <p className="px-1.5 text-[11px] text-muted-foreground">

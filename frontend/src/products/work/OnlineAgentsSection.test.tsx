@@ -94,7 +94,7 @@ describe('OnlineAgentsSection', () => {
     ] as TeamPanelAgent[]
     const { host, root } = await render(<TeamRoutes agents={agents} target={{ project: 'here' }} scope="t" unifiedShare teamProjects={['team-space']} />)
     const rows = [...host.querySelectorAll('[data-testid="team-agent-row"]')]
-    expect(rows.map(row => row.querySelector('.font-medium')?.textContent)).toEqual(['both', 'laptop', 'here', 'elsewhere'])
+    expect(rows.map(row => row.querySelector('.flex-1.font-medium')?.textContent)).toEqual(['both', 'laptop', 'here', 'elsewhere'])
     expect(rows[1].textContent).toContain('Mac is off')
     expect(rows.map(row => row.querySelector('[data-testid="agent-place"]')?.getAttribute('data-place'))).toEqual(['online', 'mac', 'online', 'online'])
     expect(host.querySelector('[aria-label="Unpin both"]')).not.toBeNull()
