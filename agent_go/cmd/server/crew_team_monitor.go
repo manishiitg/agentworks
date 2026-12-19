@@ -127,7 +127,11 @@ func crewTeamMonitorFor(ctx context.Context, viewer, period string) ([]crewTeamL
 }
 
 func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Request) {
+	steps, outcome := newCrewTeamMonitorSteps(r.Context()), "refused"
 	claims := GetUserFromContext(r.Context())
+	if claims != nil {
+		defer func() { steps.log(claims.UserID, requestLogID(r), outcome) }()
+	}
 	if !crewTeamClaims(claims, "", false) || claims.AccessToken != nil || claims.Scope != "" {
 		externalError(w, 403, "team_forbidden", "Open your Teams from your own AgentWorks account.")
 		return
@@ -145,18 +149,22 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 	// Callers that do not show the Company view pass company=0 so we skip the Company usage read (#7003).
 	period, _, _ := crewTeamOverviewWindow(r.URL.Query().Get("period"))
 	includeCompany := r.URL.Query().Get("company") != "0" && overview
+	outcome = "unavailable"
 	teams, err := crewTeamMonitorFor(r.Context(), claims.UserID, period)
+	steps.mark("teams")
 	if err != nil {
 		externalError(w, 503, "team_unavailable", "Your Teams could not be loaded. Try again.")
 		return
 	}
 	local := crewTeamMonitorConnection{Connection: "local", Teams: teams, Shares: artifactShareNotices(claims)}
+	steps.mark("shares")
 	// Everyone who sees the board sees the Organization tab (owner, 2 Dec: "yes make it for everyone"); scoped tokens
 	// are already refused above.
 	if overview && !IsLocalMode() {
 		local.HasCompany = true
 		if includeCompany {
 			local.Company = crewTeamCompanyPeople(r.Context(), claims)
+			steps.mark("company")
 		}
 	}
 	out := crewTeamMonitorReply{Connections: []crewTeamMonitorConnection{local}, Overview: overview, PersonalMCPCatchUp: personalMCPCatchUpOn()}
@@ -238,6 +246,7 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 			}(connection)
 		}
 		wg.Wait()
+		steps.mark("servers")
 		// The Mac shows the board (and its Team button) only when a saved server shows it to this person: the servers
 		// that don't stay out of it (#8127).
 		if len(noBoard) > 0 && boardServers == 0 {
@@ -270,11 +279,16 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 		out.People = []crewTeamOverviewPerson{}
 		logOnChange(fmt.Sprintf("company_teams_overview|%s|false", claims.UserID), "[COMPANY_TEAMS] event=overview reason=not_admin viewer=%s route=monitor board=false outcome=own_list projects=%d", logUsernameForUserID(claims.UserID), len(teams))
 		externalJSON(w, out)
+		steps.mark("encode")
+		outcome = "own_list"
 		return
 	}
 	out.People, out.Tokens = crewTeamMonitorPeople(out.Connections)
 	out.Summary = crewTeamMonitorSummary(out.Connections, out.Tokens, period)
+	steps.mark("people")
 	externalJSON(w, out)
+	steps.mark("encode")
+	outcome = "board"
 }
 
 // The first read of a server waits briefly; refreshes behind a recent good read may take longer.
