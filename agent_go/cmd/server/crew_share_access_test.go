@@ -716,3 +716,76 @@ func TestShareOutsiderPairLevelsSaved(t *testing.T) {
 		t.Fatalf("flag off: outsider got %d: %s", w.Code, w.Body.String())
 	}
 }
+
+func TestShareAccessReleasesWorkspaceLockBeforeIO(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"member","products":["work"]},
+		{"id":"rakesh","username":"rakesh","role":"member","products":["work"]}
+	]}`)
+	activateTestAccounts(t, "owner", "rakesh")
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	if _, err := defaultProjectOwners().AddUser(crewProfileID, "test-team", "rakesh"); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+	ownerCtx := internalBotRequestContext(t.Context(), "owner")
+	profile, err := f.api.agentProfiles.Resolve(crewProfileID, 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatKey := "team" + codeChatSideMarker + "lockcheck"
+	binding, _, err := resolveConversationBindingForUser(ownerCtx, "owner", profile, chatKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProductConversationRegistryStore().resolveOrCreate(ownerCtx, "owner", profile, binding, ""); err != nil {
+		t.Fatal(err)
+	}
+	crewServerRegisterNewAgent(ownerCtx, "team", "owner", chatKey, "Lock Check Agent")
+
+	// Grant pair access first so revoking triggers purgeExpiredHeldPairSends + noteCrewTeamAgentChanged.
+	if err := applyCrewTeamAccessChanges(ownerCtx, "team", "owner", chatKey, []apicontract.TeamShareAccessChange{
+		{Target: apicontract.TeamShareTargetPerson, ID: "rakesh", Level: apicontract.TeamShareAccessCollaborate},
+	}); err != nil {
+		t.Fatalf("initial grant failed: %v", err)
+	}
+
+	origPurge := purgeExpiredHeldPairSendsFn
+	origNote := noteCrewTeamAgentChangedFn
+	t.Cleanup(func() {
+		purgeExpiredHeldPairSendsFn = origPurge
+		noteCrewTeamAgentChangedFn = origNote
+	})
+
+	var purgeCalls, noteCalls int
+	purgeExpiredHeldPairSendsFn = func(project, id, notice string) int {
+		purgeCalls++
+		assertCrewTeamWorkspaceUnlocked(t, project, "applyCrewTeamAccessChanges purgeExpiredHeldPairSends")
+		return origPurge(project, id, notice)
+	}
+	noteCrewTeamAgentChangedFn = func(project, person, storedKey string) {
+		noteCalls++
+		assertCrewTeamWorkspaceUnlocked(t, project, "shareAccess noteCrewTeamAgentChanged")
+		origNote(project, person, storedKey)
+	}
+
+	// 1) Revoking the last paired person runs purge + notice after workspace lock release.
+	if err := applyCrewTeamAccessChanges(ownerCtx, "team", "owner", chatKey, []apicontract.TeamShareAccessChange{
+		{Target: apicontract.TeamShareTargetPerson, ID: "rakesh", Level: apicontract.TeamShareAccessNone},
+	}); err != nil {
+		t.Fatalf("revoke failed: %v", err)
+	}
+	if purgeCalls != 1 || noteCalls != 1 {
+		t.Fatalf("applyCrewTeamAccessChanges post-save hooks = purge:%d note:%d, want 1/1", purgeCalls, noteCalls)
+	}
+
+	// 2) setCrewTeamAgentAskPeople runs notice after workspace lock release.
+	if err := setCrewTeamAgentAskPeople(ownerCtx, "team", "owner", chatKey, []string{"rakesh"}); err != nil {
+		t.Fatalf("setCrewTeamAgentAskPeople failed: %v", err)
+	}
+	if noteCalls != 2 {
+		t.Fatalf("setCrewTeamAgentAskPeople noteCalls = %d, want 2", noteCalls)
+	}
+}

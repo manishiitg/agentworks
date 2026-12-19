@@ -16,6 +16,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
@@ -745,5 +746,127 @@ func TestCrewTeamPairExpiryOfflineOwnerSweepHeldWritesAndMirrors(t *testing.T) {
 	afterSecond, _ := readCrewTeam(projectID)
 	if afterSecond.Revision != revBefore {
 		t.Fatalf("no-op sweep bumped revision %d -> %d", revBefore, afterSecond.Revision)
+	}
+}
+
+func assertCrewTeamWorkspaceUnlocked(t *testing.T, project, label string) {
+	t.Helper()
+	dir, err := crewTeamDir(project)
+	if err != nil {
+		t.Fatalf("%s: crewTeamDir(%q): %v", label, project, err)
+	}
+	lockCtx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	unlock, err := wf.LockWorkspace(lockCtx, dir)
+	if err != nil {
+		t.Fatalf("%s: workspace lock still held during post-save I/O: %v", label, err)
+	}
+	unlock()
+}
+
+func TestCrewTeamPairExpiryReleasesWorkspaceLockBeforeIO(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	ws, _ := newFakeWorkspaceServer(t)
+	t.Setenv("WORKSPACE_API_URL", ws.URL)
+
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"alex","role":"member","products":["work"]},
+		{"id":"priya","username":"priya","role":"member","products":["work"]}
+	]}`)
+
+	base := time.Date(2026, 12, 19, 4, 0, 0, 0, time.UTC)
+	clock := withFixedPairClock(t, base)
+
+	projectID := "lock-release-expiry-proj"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{
+		Product: "work", Folder: projectID, OwnerID: "owner", ProjectID: projectID, Users: []string{"priya"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	agentID := "team-agent-55555555-5555-5555-5555-555555555555"
+	seedTeam := func(expiresAt string) {
+		t.Helper()
+		team := crewTeam{
+			ProjectID:       projectID,
+			OwnerID:         "owner",
+			Name:            "Lock Check Team",
+			On:              true,
+			RegistryVersion: 1,
+			SharingModel:    crewTeamSharingModel,
+			People:          []crewTeamPerson{{UserID: "priya"}},
+			Agents: map[string]crewTeamRegisteredAgent{
+				agentID: {
+					ID:            agentID,
+					OwnerID:       "owner",
+					Tab:           "main",
+					ChatKey:       projectID + codeChatSideMarker + "main",
+					Name:          "Main",
+					Place:         "server",
+					People:        []string{"priya"},
+					PairExpiresAt: expiresAt,
+					Shared:        true,
+				},
+			},
+		}
+		if err := writeCrewTeamAgentFixture(team); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	origReconcile := reconcileClaudeMirrorsForTeamAgentFn
+	origPurge := purgeExpiredHeldPairSendsFn
+	origNote := noteCrewTeamAgentChangedFn
+	t.Cleanup(func() {
+		reconcileClaudeMirrorsForTeamAgentFn = origReconcile
+		purgeExpiredHeldPairSendsFn = origPurge
+		noteCrewTeamAgentChangedFn = origNote
+	})
+
+	var reconcileCalls, purgeCalls, noteCalls int
+	reconcileClaudeMirrorsForTeamAgentFn = func(ctx context.Context, project, ownerID, storedKey string) {
+		reconcileCalls++
+		assertCrewTeamWorkspaceUnlocked(t, project, "reconcileClaudeMirrorsForTeamAgent")
+		origReconcile(ctx, project, ownerID, storedKey)
+	}
+	purgeExpiredHeldPairSendsFn = func(project, id, notice string) int {
+		purgeCalls++
+		assertCrewTeamWorkspaceUnlocked(t, project, "purgeExpiredHeldPairSends")
+		return origPurge(project, id, notice)
+	}
+	noteCrewTeamAgentChangedFn = func(project, person, storedKey string) {
+		noteCalls++
+		assertCrewTeamWorkspaceUnlocked(t, project, "noteCrewTeamAgentChanged")
+		origNote(project, person, storedKey)
+	}
+
+	// 1) applyCrewTeamPairTimer("end") releases workspace lock before purge & notice.
+	seedTeam(base.Add(30 * time.Minute).Format(time.RFC3339))
+	if err := applyCrewTeamPairTimer(context.Background(), projectID, "owner", agentID, crewPairTimerEnd); err != nil {
+		t.Fatalf("applyCrewTeamPairTimer(end): %v", err)
+	}
+	if purgeCalls != 1 || noteCalls != 1 {
+		t.Fatalf("end_session post-save hooks = purge:%d note:%d, want 1/1", purgeCalls, noteCalls)
+	}
+
+	// 2) applyCrewTeamPairTimer("none") on an already-expired pair releases workspace lock before purge.
+	seedTeam(base.Add(-5 * time.Minute).Format(time.RFC3339))
+	if err := applyCrewTeamPairTimer(context.Background(), projectID, "owner", agentID, crewPairTimerNone); err != nil {
+		t.Fatalf("applyCrewTeamPairTimer(none expired): %v", err)
+	}
+	if purgeCalls != 2 {
+		t.Fatalf("clear_timer expired purgeCalls = %d, want 2", purgeCalls)
+	}
+
+	// 3) expireCrewTeamPairsForProject releases workspace lock before mirror teardown, purge & notice.
+	seedTeam(base.Add(10 * time.Minute).Format(time.RFC3339))
+	clock.Set(base.Add(15 * time.Minute))
+	if n := expireCrewTeamPairsForProject(context.Background(), projectID, clock.Get()); n != 1 {
+		t.Fatalf("expireCrewTeamPairsForProject = %d, want 1", n)
+	}
+	if reconcileCalls != 1 || purgeCalls != 3 || noteCalls != 2 {
+		t.Fatalf("sweep post-save hooks = reconcile:%d purge:%d note:%d, want 1/3/2", reconcileCalls, purgeCalls, noteCalls)
 	}
 }
