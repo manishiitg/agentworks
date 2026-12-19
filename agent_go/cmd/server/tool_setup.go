@@ -327,7 +327,7 @@ func createCustomTools(workflowMode bool, sessionInfo ...string) ([]llmtypes.Too
 	for name, category := range cbCategories {
 		toolCategories[name] = category
 	}
-	csecTools, csecExecutors, csecCategories := createCompanySecretsTools(userID)
+	csecTools, csecExecutors, csecCategories := createCompanySecretsTools(userID, kbWorkspace)
 	allTools = append(allTools, csecTools...)
 	for name, execute := range csecExecutors {
 		allExecutors[name] = execute

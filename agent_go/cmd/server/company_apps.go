@@ -584,7 +584,7 @@ func (api *StreamingAPI) handlePutCompanyApp(w http.ResponseWriter, r *http.Requ
 			var payload any
 			if r.Method == http.MethodPut && r.ContentLength != 0 {
 				var who companyAppSignIn
-				if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&who) == nil {
+				if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&who) == nil {
 					payload = who
 				}
 			}
@@ -611,7 +611,7 @@ func (api *StreamingAPI) handlePutCompanyApp(w http.ResponseWriter, r *http.Requ
 	}
 	var who companyAppSignIn
 	if r.ContentLength != 0 {
-		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&who) // no body: add for each person
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&who) // no body: add for each person
 	}
 	canonical, err := api.addCompanyApp(r.Context(), actor, name, "web", who)
 	if err != nil {

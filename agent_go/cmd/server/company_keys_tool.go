@@ -54,7 +54,7 @@ func externalCompanySecretsDefinition(add func(string, string, bool, bool, map[s
 // createCompanySecretsTools registers company_secrets for in-app project chats so
 // platformtools.Project folds company_secrets_list/targets/set/set_access/delete
 // into the chat's `vault` tool (same behavior & admin checks as external MCP).
-func createCompanySecretsTools(userID string) ([]llmtypes.Tool, map[string]interface{}, map[string]string) {
+func createCompanySecretsTools(userID, workspace string) ([]llmtypes.Tool, map[string]interface{}, map[string]string) {
 	params := &llmtypes.Parameters{
 		Type: "object",
 		Properties: map[string]interface{}{
@@ -125,7 +125,11 @@ func createCompanySecretsTools(userID string) ([]llmtypes.Tool, map[string]inter
 			return "", errors.New("Organization Vault secret changes require the administrator's own interactive chat.")
 		}
 		if IsLocalMode() {
-			raw, _, _, err := runCompanySecretsRemote(ctx, claims.UserID, action, args)
+			ws := strings.TrimSpace(workspace)
+			if ws == "" {
+				ws = externalArg(args, "workspace_path")
+			}
+			raw, _, _, err := runCompanySecretsRemote(ctx, claims.UserID, ws, action, args)
 			if err != nil {
 				return "", err
 			}
@@ -293,8 +297,8 @@ func runCompanySecretsLocal(ctx context.Context, api *StreamingAPI, person, acti
 	}
 }
 
-func runCompanySecretsRemote(ctx context.Context, person, action string, args map[string]any) ([]byte, int, string, error) {
-	conn, ok := companyKeysRemoteServerFor(person, "")
+func runCompanySecretsRemote(ctx context.Context, person, workspace, action string, args map[string]any) ([]byte, int, string, error) {
+	conn, ok := companyKeysRemoteServerForCtx(ctx, person, workspace)
 	if !ok {
 		return nil, http.StatusServiceUnavailable, "no_company_server", errors.New("Sign in to your company server in Settings to manage Organization Vault secrets.")
 	}
@@ -419,7 +423,11 @@ func (api *StreamingAPI) externalCompanySecretsCall(w http.ResponseWriter, r *ht
 	}
 	action := strings.ToLower(strings.TrimSpace(externalArg(args, "action")))
 	if IsLocalMode() {
-		raw, status, code, err := runCompanySecretsRemote(r.Context(), claims.UserID, action, args)
+		workspace := strings.TrimSpace(r.URL.Query().Get("workspace_path"))
+		if workspace == "" {
+			workspace = externalArg(args, "workspace_path")
+		}
+		raw, status, code, err := runCompanySecretsRemote(r.Context(), claims.UserID, workspace, action, args)
 		if err != nil {
 			externalError(w, status, code, err.Error())
 			return
