@@ -124,15 +124,18 @@ const personRoleLabel = (person?: CrewPeoplePerson) =>
 export type PeopleListSlot = { people: CrewPeoplePerson[]; menu: (person: CrewPeoplePerson) => ReactNode; teams: CrewPeopleTeam[]; teamMenu: (team: CrewPeopleTeam) => ReactNode; footer: ReactNode; companyTeams?: boolean }
 
 export type TeamPanelSectionDisplay = {
+ /** One section opened on its own from ⚙, not the panel. */
+ sheet?: boolean
  showAgents?: boolean
  showPeople?: boolean
  onHideAgents?: () => void
- onHidePeople?: () => void
  agentsExpanded?: boolean
  peopleExpanded?: boolean
 }
 
-export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp,list,sectionDisplay,unifiedShare=false,pinScope,projectId,hasNoOwnChats,keepPin}: {
+export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,files,panelKind,teamName,onlineProjects=[],onOpenProject,onCatchUp,list,sectionDisplay,unifiedShare=false,pinScope,projectId,hasNoOwnChats,keepPin,onlineAgentsV1=false}: {
+ /** Online agents have their own section in the panel, so there is no Always-on agents row. */
+ onlineAgentsV1?:boolean
  connection?:string
  target?:TeamTarget
  overlaps?:TeamOverlap[]
@@ -145,7 +148,7 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  onCatchUp?:(userIds?:string[])=>void
  viewerScope?:string
  scope:string; agents:TeamPanelAgent[]; onAsk:(row:TeamPanelAgent)=>void
- /** The shared folder's sync row (TeamFilesRow), at the end of the list. */
+ /** The shared folder's row (TeamFilesRow), only while its sync needs someone. */
  files?:ReactNode
  teamName?:string
  panelKind?:string
@@ -159,6 +162,7 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
 }) {
  const showAgents = sectionDisplay?.showAgents !== false
  const showPeople = sectionDisplay?.showPeople !== false
+ const showOnlineRows = !sectionDisplay?.sheet && !onlineAgentsV1
  const [query,setQuery]=useState('')
  const [openTeam,setOpenTeam]=useState('')
  const [peopleOpen,setPeopleOpen]=useState(Boolean(sectionDisplay?.peopleExpanded))
@@ -218,7 +222,7 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
  const personGroups=(listed
   ?listed.map(person=>({id:person.user_id,label:person.you?person.name+' (you)':person.name,item:people.find(item=>item.user_id===person.user_id&&item.note!=='invited'),person:person as CrewPeoplePerson|undefined,project:undefined as TeamOnlineProject|undefined}))
   :teammates.map(item=>({id:item.user_id,label:item.you?item.name+' (you)':item.name,item:item as TeamTabPerson|undefined,person:undefined as CrewPeoplePerson|undefined,project:undefined as TeamOnlineProject|undefined})))
- const projectGroups=onlineProjects.map(project=>({id:project.id,label:onlineProjects.length>1?'Always-on agents · '+project.name:'Always-on agents',item:undefined as TeamTabPerson|undefined,person:undefined as CrewPeoplePerson|undefined,project}))
+ const projectGroups=(showOnlineRows?onlineProjects:[]).map(project=>({id:project.id,label:onlineProjects.length>1?'Always-on agents · '+project.name:'Always-on agents',item:undefined as TeamTabPerson|undefined,person:undefined as CrewPeoplePerson|undefined,project}))
  // #8487: Ask does not grant history. A readable paired chat can live only in the sidebar.
  const readablePeople=new Set(rows.filter(row=>row.chat_readable&&!row.worker).map(row=>row.person_id))
  const withAgents=(group:typeof personGroups[number])=>{
@@ -333,14 +337,14 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
    </div>
   }
  const introKey='team-intro:'+ (viewerScope || scope)
- if (!showAgents && !showPeople) return null
  return <section data-testid={TID.TEAM_PANEL} aria-label="Team people" className="min-w-0 space-y-2 text-xs">
   {showAgents && target && <TeamRoutes key={'routes:' + introKey + (sectionDisplay?.agentsExpanded ? ':sheet' : '')} scope={introKey} agents={agents} target={target} openOwn={onAsk} onOpenTeammate={onAsk} onHide={sectionDisplay?.onHideAgents} defaultExpanded={Boolean(sectionDisplay?.agentsExpanded)} unifiedShare={unifiedShare} pinScope={pinScope} projectId={projectId} hasNoOwnChats={hasNoOwnChats} keepPin={keepPin} />}
-  {showPeople && <>
+  {showAgents && <>
    {!unifiedShare && <MeetSharedAgents key={introKey} storageKey={introKey} agents={target ? agents.filter(row => !row.shared && !pairedPeer(row)) : agents} scope={scope} onAsk={onAsk} connection={avatarConnection} faceOf={id=>id?(list?.people.find(person=>person.user_id===id)||people.find(person=>person.user_id===id)):undefined}/>}
-   <TeamPanelRow icon={Users} label="People" count={sorted.length} expanded={peopleOpen} onClick={togglePeople}
-    action={sectionDisplay?.onHidePeople && <button type="button" aria-label="Hide People" title="Hide People into ⚙" onClick={sectionDisplay.onHidePeople}
-     className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">Hide</button>}>
+   {!!related.length&&<div><h3>Related to your work</h3>{related}</div>}
+  </>}
+  {showPeople && <>
+   <TeamPanelRow icon={Users} label="People" count={sorted.length} expanded={peopleOpen} onClick={togglePeople}>
     {selfSummary&&<span title={selfHint} className="truncate text-[11px] text-muted-foreground">· {selfSummary}</span>}
     {!peopleOpen&&faces.length>0&&<>
      <span className="ml-auto flex -space-x-1.5">
@@ -354,16 +358,13 @@ export function TeamPanel({scope,viewerScope,overlaps=[],connection,target,agent
    </TeamPanelRow>
    {peopleOpen&&(everyone.length>=8||query)&&<input type="search" aria-label="Search people" placeholder="Search people" value={query}
     onChange={e=>setQuery(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2"/>}
-   {!needle&&!!related.length&&<div><h3>Related to your work</h3>{related}</div>}
    {peopleOpen&&!shown.length&&<p className="text-muted-foreground">{needle?'No matches. Try another name.':'No one here yet. Add a person below.'}</p>}
    {shown.filter(g=>!g.project).map(groupRow)}
    {!needle&&!tagged&&(list?.teams||[]).map(teamRow)}
-   {shown.filter(g=>g.project).map(groupRow)}
-   {/* One Always-on agents row, the last of the list (owner, 19:43): the project's row above when it has one, else the
-       way to create it here, never a second row after the files. */}
-   {!projectGroups.length&&onlineRow}
    {list?.footer}
-   {files}
   </>}
+  {/* Where Online Agents v1 is off: one Always-on agents row per online project, else the way to create one. */}
+  {showOnlineRows&&(projectGroups.length?shown.filter(g=>g.project).map(groupRow):onlineRow)}
+  {!sectionDisplay?.sheet&&files}
  </section>
 }

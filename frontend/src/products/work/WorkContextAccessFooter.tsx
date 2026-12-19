@@ -11,6 +11,7 @@ import { openCrewAccess } from './MacSharedAgents'
 import type { PeopleListSlot, TeamPanelSectionDisplay } from './TeamPanel'
 import { TeamTab } from './TeamTab'
 import { TeamPanelHeader } from './TeamPanelHeader'
+import { OnlineAgentsSection } from './OnlineAgentsSection'
 import { TeamPanelMenu, openTeamPanelSheet, teamPanelMenu, type TeamPanelSectionControl } from './TeamPanelShell'
 import { availableTeamPanelSections, useTeamPanelPrefs } from './teamPanelPrefs'
 import type { CrewMenuItem } from './crewProjectMenu'
@@ -154,7 +155,12 @@ export function WorkContextAccessFooter({
       <TeamPanelHeader view={teamState.view} connection={teamState.target?.connection}
         menu={teamState.view && <TeamPanelMenu menu={menu} sectionControl={sectionControl} onPick={key => { if (!showTeam) onToggleTeamCollapsed(); openTeamPanelSheet(projectId, key) }} />}
         hints={!showTeam && <FoldedTeamHints state={teamState} projectId={projectId} expand={onToggleTeamCollapsed} />}
-        selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam}
+        onAddPeople={() => openTeamPanelSheet(projectId, 'people')}
+        selectedPerson={selectedPerson} onPersonSelect={id => {
+          // Opening the sheet clears the person, so choose them after it.
+          if (id && showTeam) openTeamPanelSheet(projectId, 'people')
+          onSelectPerson(id)
+        }} expanded={showTeam}
         onToggle={onToggleTeamCollapsed} needsCount={needsCount} />
       <PendingAgentForks state={teamState} place="menu" />
       {showTeam && <div className="min-w-0 pt-1 pb-0.5">
@@ -172,10 +178,13 @@ export function WorkContextAccessFooter({
     {visibleItems.map(item => {
       if (item.id !== 'mcp:team') return <div key={item.id}>{renderAccessRow(item)}</div>
       if (teamState.view?.panel_kind === 'own_space') {
-        return <p key={item.id} className="px-2 py-1 text-xs text-muted-foreground">Only you: this is your own online space.</p>
+        return <div key={item.id} className="space-y-1">
+          <p className="px-2 py-1 text-xs text-muted-foreground">Only you: this is your own online space.</p>
+          <OnlineAgentsSection />
+        </div>
       }
       if (!teamPanelActive) {
-        return <div key={item.id}>{renderAccessRow(item)}{renderTreeLines(teamLines)}</div>
+        return <div key={item.id}>{renderAccessRow(item)}{renderTreeLines(teamLines)}<OnlineAgentsSection /></div>
       }
       return <div key={item.id}>{renderTeamPanel()}</div>
     })}

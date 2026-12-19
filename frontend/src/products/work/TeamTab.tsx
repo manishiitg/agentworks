@@ -37,6 +37,7 @@ import { TeamPanelHeader, teamPanelMenu, type TeamPanelSectionControl, type Team
 import { InlineTeamCatchUp } from './InlineTeamCatchUp'
 import { applyInviteShares, shareableAgents, useInviteShareTicks } from './inviteShares'
 import { TeamOnboardingRow } from './TeamOnboardingRow'
+import { OnlineAgentsSection } from './OnlineAgentsSection'
 import { availableTeamPanelSections, useTeamPanelPrefs, type TeamPanelSectionKey } from './teamPanelPrefs'
 
 type Person = AvatarFields & { id: string; username: string; email?: string }
@@ -142,8 +143,10 @@ export function teamSettlingServer(projectId: string): string {
 }
 
 type TeamDestination = CrewTeamSection | 'settings' | 'context' | 'catch_up' | 'panel_agents' | 'panel_people'
-// Places inside the people list itself (Working now, Search agents) open the list, not a sheet.
+// Places inside the people list itself (Working now, Search agents). In the Team panel they are sheets: the panel shows
+// no people list (owner, 19 Dec).
 const insidePeople: TeamDestination[] = ['people', 'live', 'agents']
+const panelSheetFor: Partial<Record<TeamDestination, TeamDestination>> = { people: 'panel_people', live: 'panel_people', agents: 'panel_agents' }
 
 function mapSheetKey(key: TeamPanelSheetKey | TeamDestination): TeamDestination {
   if (key === 'brain') return 'context'
@@ -157,7 +160,6 @@ function sheetSectionKey(tab: TeamDestination | undefined, includeBrain: boolean
   if (tab === 'onboarding') return 'onboarding'
   if (tab === 'context') return includeBrain ? 'brain' : undefined
   if (tab === 'panel_agents') return 'agents'
-  if (tab === 'panel_people') return 'people'
   return undefined
 }
 
@@ -257,7 +259,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   // The Team panel (owner approved mockup and "new mock is final", 14 Dec, #8102): no tabs; the people list is the page,
   // and everything else is a sheet from the ⚙ menu with ‹ Back.
   const shell = !online && hasTeamPanel(view) ? view.team_panel ?? {} : undefined
-  const sheet = shell && requested && !insidePeople.includes(requested) ? requested : undefined
+  const sheet = shell && requested ? panelSheetFor[requested] ?? requested : undefined
   const selected: TeamDestination = sheet ?? (requested && insidePeople.includes(requested) ? requested : 'people')
   const current = shell && !sheet ? 'home' : sheet ? '' : 'people'
   const working = (view.reachable || []).filter(r => r.activity === 'running' || r.activity === 'waiting').length
@@ -296,13 +298,11 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
   const showOnboarding = hasOnboardingSection && !panelPrefs.hidden.has('onboarding')
   const showBrain = includeBrain && !panelPrefs.hidden.has('brain')
   const showAgents = !panelPrefs.hidden.has('agents')
-  const showPeople = !panelPrefs.hidden.has('people')
   const allPanelSectionsHidden = panelSections.length > 0 && panelSections.every(item => panelPrefs.hidden.has(item.key))
   const homeSectionDisplay: TeamPanelSectionDisplay = {
     showAgents,
-    showPeople,
+    showPeople: false,
     onHideAgents: () => hideWithToast('agents', 'Team Agents'),
-    onHidePeople: () => hideWithToast('people', 'People'),
   }
   return <div data-team-sidebar={inline ? "true" : undefined} className="mx-auto w-full min-w-0 max-w-md text-sm">
     {/* One title (owner, 19:38): in the sidebar the footer's Team row is the header and holds the ⚙ menu. */}
@@ -320,7 +320,7 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
       <div className="min-w-0 space-y-3">
         {sheet && <div className="flex items-center justify-between gap-2">
-          <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => setSection(undefined)}>‹ Back</button>
+          <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => { inline?.select(undefined); setSection(undefined) }}>‹ Back</button>
           {canPinSheet && activeSheetSection && <button type="button" onClick={() => { panelPrefs.showSection(activeSheetSection); setSection(undefined) }}
             className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium hover:bg-muted">Pin to panel</button>}
         </div>}
@@ -341,17 +341,18 @@ export function TeamTab({ projectId, workspacePath, goOnline, onBack, agents, pe
                   className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">Hide</button>} />}
             </>}
             {!team.on && view.panel_kind !== 'online_team' ? <PeopleCard view={view} target={target} projectId={projectId} onPerson={setPersonId} />
-              : (showAgents || showPeople) ? (inline ? inline.roster(catchUp, peopleList, homeSectionDisplay)
-              : <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId} onPersonSelect={setPersonId} onCatchUp={catchUp} list={peopleList} sectionDisplay={homeSectionDisplay} />) : null}
+              : inline ? inline.roster(catchUp, peopleList, homeSectionDisplay)
+              : <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId} onPersonSelect={setPersonId} onCatchUp={catchUp} list={peopleList} sectionDisplay={homeSectionDisplay} />}
           </>}
+          <OnlineAgentsSection teamProjects={(view.online_projects || []).map(project => project.project_id)} />
         </>}
         {selected === 'catch_up' && <InlineTeamCatchUp key={activity.key ?? projectId} projectId={projectId} view={view} target={target} activity={activity} />}
         {selected === 'panel_agents' && (inline
-          ? inline.roster(catchUp, peopleList, { showAgents: true, showPeople: false, agentsExpanded: true })
-          : <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId} onPersonSelect={setPersonId} onCatchUp={catchUp} list={peopleList} sectionDisplay={{ showAgents: true, showPeople: false, agentsExpanded: true }} />)}
+          ? inline.roster(catchUp, peopleList, { sheet: true, showAgents: true, showPeople: false, agentsExpanded: true })
+          : <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId} onPersonSelect={setPersonId} onCatchUp={catchUp} list={peopleList} sectionDisplay={{ sheet: true, showAgents: true, showPeople: false, agentsExpanded: true }} />)}
         {selected === 'panel_people' && (inline
-          ? inline.roster(catchUp, peopleList, { showAgents: false, showPeople: true, peopleExpanded: true })
-          : <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId} onPersonSelect={setPersonId} onCatchUp={catchUp} list={peopleList} sectionDisplay={{ showAgents: false, showPeople: true, peopleExpanded: true }} />)}
+          ? inline.roster(catchUp, peopleList, { sheet: true, showAgents: false, showPeople: true, peopleExpanded: true })
+          : <CrewTeamPanel scope={projectId} projectId={projectId} team={state} selectedPerson={personId} onPersonSelect={setPersonId} onCatchUp={catchUp} list={peopleList} sectionDisplay={{ sheet: true, showAgents: false, showPeople: true, peopleExpanded: true }} />)}
         {current === 'people' && inline?.roster(catchUp, peopleList)}
         {current === 'people' && !inline && <>
           {/* One list (#7981): the roster with each person's role and menu, then the Teams and Add a person. */}

@@ -352,7 +352,7 @@ export function OrganizationAgentsPanel({
             type="button"
             aria-pressed={pinned}
             aria-label={pinned ? `Unpin ${bot.name}` : `Pin ${bot.name}`}
-            title={pinned ? 'Remove from the left menu' : 'Keep in the left menu'}
+            title={onlineV1 ? (pinned ? 'Remove from your Online agents' : 'Keep in your Online agents') : (pinned ? 'Remove from the left menu' : 'Keep in the left menu')}
             onClick={() => togglePinned(bot, pinned)}
             className={`grid h-7 w-7 shrink-0 place-items-center rounded-md hover:bg-muted ${pinned ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}
           >

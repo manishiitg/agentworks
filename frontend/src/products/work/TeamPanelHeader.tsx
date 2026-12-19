@@ -1,15 +1,15 @@
-import { ChevronRight, Globe } from 'lucide-react'
+import { ChevronRight, Plus } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Avatar } from '../../components/ui/Avatar'
 import type { TeamTabView, TeamReachableAgent } from './teamApi'
 import { TID } from '../../testids'
 
-type HeaderView = { team: Pick<TeamTabView['team'], 'on' | 'name'>; people: TeamTabView['people']; team_panel?: Pick<NonNullable<TeamTabView['team_panel']>, 'online' | 'header'>; reachable?: Pick<TeamReachableAgent, 'activity' | 'kind'>[]; online_projects?: TeamTabView['online_projects'] }
+type HeaderView = { team: Pick<TeamTabView['team'], 'on' | 'name'>; people: TeamTabView['people']; team_panel?: Pick<NonNullable<TeamTabView['team_panel']>, 'online' | 'header'>; reachable?: Pick<TeamReachableAgent, 'activity' | 'kind'>[] }
 
 /** The sidebar's one Team title row (owner, 19:38): metadata from the same Team read as the panel; the online count is
  * the server's (team_panel.online), and open it holds the panel's ⚙ menu. Where the hosting server has company Teams on
  * it sends team_panel.header, the project's name, and the row reads "<project> · N online" (#8127). */
-export function TeamPanelHeader({menu,view,connection,fallback='Team',selectedPerson,onPersonSelect,onOpen,onName,expanded=true,onToggle,onCatchUp,needsCount=0,hints}:{menu?:ReactNode;hints?:ReactNode;onName?:()=>void;expanded?:boolean;onToggle?:()=>void;onCatchUp?:()=>void;needsCount?:number;view?:HeaderView;connection?:string;fallback?:string;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onOpen?:()=>void}) {
+export function TeamPanelHeader({menu,view,connection,fallback='Team',selectedPerson,onPersonSelect,onOpen,onName,expanded=true,onToggle,onCatchUp,needsCount=0,hints,onAddPeople}:{onAddPeople?:()=>void;menu?:ReactNode;hints?:ReactNode;onName?:()=>void;expanded?:boolean;onToggle?:()=>void;onCatchUp?:()=>void;needsCount?:number;view?:HeaderView;connection?:string;fallback?:string;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onOpen?:()=>void}) {
  const [more,setMore]=useState(false)
  if(!view) return <span className="min-w-0 truncate">{fallback}</span>
  const people=(view.people||[]).filter(person=>person.note!=='invited'&&!person.you&&person.note!=='you')
@@ -17,24 +17,19 @@ export function TeamPanelHeader({menu,view,connection,fallback='Team',selectedPe
  const toggle=()=>{setMore(false);(onToggle||onOpen)?.()}
  const header=view.team_panel?.header
  const title=header||view.team.name||'Team'
- const avatar=(person:HeaderView['people'][number])=><button key={person.user_id} type="button" data-testid={TID.TEAM_MEMBER} data-id={person.user_id} data-selected={selectedPerson===person.user_id?'true':undefined} title={person.presence?.line?`${person.name} · ${person.presence.line}`:person.name} aria-label={`Show ${person.name}'s agents`} aria-pressed={selectedPerson===person.user_id} onClick={()=>onPersonSelect?.(selectedPerson===person.user_id?undefined:person.user_id)} style={{width:20,height:20,minWidth:20,minHeight:20,padding:0}} className={`relative inline-flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selectedPerson===person.user_id?'ring-2 ring-primary':''}`}>
+ const avatar=(person:HeaderView['people'][number])=><button key={person.user_id} type="button" data-testid={TID.TEAM_MEMBER} data-id={person.user_id} data-selected={selectedPerson===person.user_id?'true':undefined} title={person.presence?.line?`${person.name} · ${person.presence.line}`:person.name} aria-label={`Show ${person.name}`} aria-pressed={selectedPerson===person.user_id} onClick={()=>onPersonSelect?.(selectedPerson===person.user_id?undefined:person.user_id)} style={{width:20,height:20,minWidth:20,minHeight:20,padding:0}} className={`relative inline-flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selectedPerson===person.user_id?'ring-2 ring-primary':''}`}>
   <Avatar {...person} name={person.name} connection={connection} className="h-4 w-4 shrink-0 aspect-square border border-background leading-none text-[8px]"/>
   {person.presence?.online&&<span role="img" aria-label="Mac online" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-background bg-emerald-500"/>}
  </button>
  return <div className="relative flex min-w-0 flex-wrap items-center gap-1.5 px-1 py-1" title={`${people.length} people: ${names}`}>
   <button type="button" data-testid={!onToggle ? TID.CONTEXT_TEAM : undefined} data-state={expanded?'open':'closed'} onClick={onName||toggle} aria-expanded={!onName&&onToggle?expanded:undefined} title={onName?`Open ${title}`:title} className="min-w-0 truncate text-left text-xs font-medium hover:text-primary">{!header && expanded && view.team.name && view.team.name!=='Team' ? 'Team · ' : ''}{title}</button>
   {expanded && !onName && view.team_panel && <span className="shrink-0 text-[11px] text-muted-foreground">{header?'· ':''}{view.team_panel.online} online</span>}
-  {/* Open, the panel lists the people itself; the photos are for the folded section. */}
-  {!expanded&&people.length>0&&<span role="group" aria-label="Team people" className="inline-flex shrink-0 items-center -space-x-1">
+  {/* People are here, not a list in the panel (owner, 19 Dec); a photo or + opens ⚙ › People. */}
+  {people.length>0&&<span role="group" aria-label="Team people" className="inline-flex shrink-0 items-center -space-x-1">
    {people.slice(0,3).map(avatar)}
    {people.length>3&&<button type="button" aria-label="More Team people" aria-expanded={more} onClick={()=>setMore(!more)} className="pl-1.5 text-[10px] text-muted-foreground">+{people.length-3}</button>}
   </span>}
-  {!expanded&&!!view.online_projects?.length&&<span role="group" aria-label="Always-on agents" className="inline-flex shrink-0 items-center -space-x-1">
-   {view.online_projects.slice(0,3).map(mate=><button key={mate.id} type="button" title={`Always-on agents in ${mate.name} · ${mate.line}`} aria-label={`Show always-on agents in ${mate.name}`} aria-pressed={selectedPerson===mate.id} onClick={()=>onPersonSelect?onPersonSelect(selectedPerson===mate.id?undefined:mate.id):(onToggle&&!expanded?toggle():undefined)} style={{width:20,height:20,minWidth:20,minHeight:20,padding:0}} className={`relative inline-flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selectedPerson===mate.id?'ring-2 ring-primary':''}`}>
-    <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-background bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"><Globe aria-hidden="true" className="h-2.5 w-2.5"/></span>
-    <span role="img" aria-label="Online" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-background bg-emerald-500"/>
-   </button>)}
-  </span>}
+  {expanded&&onAddPeople&&<button type="button" aria-label="Add a person or Team" title="Add a person or Team" onClick={onAddPeople} className="grid h-5 w-5 shrink-0 place-items-center rounded-full border border-dashed border-border text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Plus aria-hidden="true" className="h-3 w-3"/></button>}
   <div className="ml-auto inline-flex shrink-0 items-center gap-1">
    {!expanded&&hints}
    {expanded&&menu}
@@ -43,6 +38,6 @@ export function TeamPanelHeader({menu,view,connection,fallback='Team',selectedPe
    </button>}
    <button type="button" data-testid={onToggle ? TID.CONTEXT_TEAM : undefined} data-state={expanded?'open':'closed'} aria-label={expanded?'Collapse Team':'Expand Team'} aria-expanded={expanded} onClick={toggle} className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">{needsCount>0&&<span className="text-amber-700 dark:text-amber-300">{needsCount} Needs you</span>}{onToggle&&<ChevronRight aria-hidden="true" className={`h-3 w-3 ${expanded?'rotate-90':''}`}/>}</button>
   </div>
-  {more&&!expanded&&<div role="group" aria-label="More Team people" className="absolute left-0 top-full z-20 flex flex-wrap gap-2 rounded-lg border border-border bg-popover p-2">{people.slice(3).map(avatar)}</div>}
+  {more&&<div role="group" aria-label="More Team people" className="absolute left-0 top-full z-20 flex flex-wrap gap-2 rounded-lg border border-border bg-popover p-2">{people.slice(3).map(avatar)}</div>}
  </div>
 }

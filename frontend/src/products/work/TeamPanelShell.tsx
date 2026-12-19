@@ -6,7 +6,8 @@ import type { TeamPanelMenuItem, TeamPanelView } from '../../generated/team'
 import type { TeamPanelSectionKey } from './teamPanelPrefs'
 
 type MenuKey = TeamPanelMenuItem['key']
-export type TeamPanelSheetKey = MenuKey | TeamPanelSectionKey
+export type TeamPanelSheetKey = MenuKey | TeamPanelSectionKey | 'people'
+type MenuItem = Omit<TeamPanelMenuItem, 'key'> & { key: TeamPanelSheetKey }
 
 export type TeamPanelSectionControl = {
   sections: readonly { key: TeamPanelSectionKey; label: string }[]
@@ -15,11 +16,12 @@ export type TeamPanelSectionControl = {
   onOpenHidden: (key: TeamPanelSectionKey) => void
 }
 
-/** The ⚙ menu's rows: the server's, or the full menu from a Team server older than the app. */
-export function teamPanelMenu(view: Pick<TeamTabView, 'team_panel' | 'panel_kind'>): TeamPanelMenuItem[] {
+/** The ⚙ menu's rows: People (owner, 19 Dec: the panel no longer lists them), then the server's, or the full menu from a
+ * Team server older than the app. */
+export function teamPanelMenu(view: Pick<TeamTabView, 'team_panel' | 'panel_kind'>): MenuItem[] {
   const menu: TeamPanelMenuItem[] = view.team_panel?.menu ?? [{ key: 'context', label: 'Team context' }, { key: 'sync', label: 'Files', note: 'Instructions' },
     { key: 'onboarding', label: 'Onboarding steps' }, { key: 'settings', label: 'Team settings' }]
-  return menu.filter(item => item.key !== 'context')
+  return [{ key: 'people', label: 'People', note: 'Roles, invites' }, ...menu.filter(item => item.key !== 'context')]
 }
 
 /** Opens a ⚙ menu sheet in the sidebar's Team panel, whose title row sits outside it (owner, 19:38: one header). */
@@ -29,8 +31,8 @@ export const openTeamPanelSheet = (projectId: string, key: TeamPanelSheetKey) =>
 /** The Team panel's one ⚙ menu (approved mockup, #8102, #8839): hidden panel sections at top,
  * server sheet links, and per-user Show-in-panel toggles at bottom. */
 export function TeamPanelMenu({ menu, onPick, sectionControl }: {
-  menu: TeamPanelMenuItem[]
-  onPick: (key: MenuKey) => void
+  menu: MenuItem[]
+  onPick: (key: TeamPanelSheetKey) => void
   sectionControl?: TeamPanelSectionControl
 }) {
   const hiddenSections = sectionControl
@@ -104,10 +106,10 @@ export function TeamPanelHeader({ name, header, online, menu, back, pin, onPick,
   name: string
   header?: string
   online?: number
-  menu: TeamPanelMenuItem[]
+  menu: MenuItem[]
   back?: ReactNode
   pin?: ReactNode
-  onPick: (key: MenuKey) => void
+  onPick: (key: TeamPanelSheetKey) => void
   sectionControl?: TeamPanelSectionControl
 }) {
   return <div className="flex items-center gap-2">

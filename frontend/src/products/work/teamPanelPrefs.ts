@@ -2,14 +2,13 @@ import { useEffect, useState } from 'react'
 import { captureChatIdentity } from '../../utils/chatIdentity'
 import type { TeamTabView, TeamTarget } from './teamApi'
 
-export type TeamPanelSectionKey = 'catch_up' | 'onboarding' | 'brain' | 'agents' | 'people'
+export type TeamPanelSectionKey = 'catch_up' | 'onboarding' | 'brain' | 'agents'
 
 export const TEAM_PANEL_SECTIONS: readonly { key: TeamPanelSectionKey; label: string }[] = [
   { key: 'catch_up', label: 'Catch up' },
   { key: 'onboarding', label: 'Onboarding' },
   { key: 'brain', label: 'Team Brain' },
   { key: 'agents', label: 'Team Agents' },
-  { key: 'people', label: 'People' },
 ]
 
 /** Available toggleable Team panel sections for this view (#8839, #9031).
