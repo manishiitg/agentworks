@@ -99,7 +99,7 @@ func appFunctionSpecs(ctx context.Context, t dashboardTarget, owner string, chos
 		}
 		names = append(names, fn.Name)
 		if appSelected(chosen, fn.Name) {
-			specs = append(specs, crewFunctionSpec{Name: fn.Name, Description: fn.Description, Instructions: fn.Instructions, InputSchema: fn.InputSchema, ResultSchema: fn.ResultSchema, Execution: fn.Execution, Agent: fn.Agent})
+			specs = append(specs, crewFunctionSpec{Name: fn.Name, Description: fn.Description, Instructions: fn.Instructions, InputSchema: fn.InputSchema, ResultSchema: fn.ResultSchema, Execution: fn.Execution, Agent: fn.Agent, RequireApproval: fn.RequireApproval})
 		}
 	}
 	return names, specs, nil

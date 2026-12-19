@@ -33,9 +33,10 @@ type WorkflowFunctionSpec struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	// Inputs selects names from workflow Inputs. Types and defaults belong there.
-	Inputs         []string               `json:"inputs,omitempty"`
-	InputSchema    map[string]interface{} `json:"-"`
-	AllowedCallers []triggerCaller        `json:"allowed_callers,omitempty"`
+	Inputs          []string               `json:"inputs,omitempty"`
+	InputSchema     map[string]interface{} `json:"-"`
+	AllowedCallers  []triggerCaller        `json:"allowed_callers,omitempty"`
+	RequireApproval bool                   `json:"require_approval,omitempty"`
 }
 
 func isFunctionTriggerKind(kind string) bool {
@@ -122,12 +123,13 @@ func workflowFunctions(manifest *WorkflowManifest) []crewFunction {
 		resultSchema := workflowFunctionResultSchema()
 
 		out = append(out, crewFunction{
-			Name:         sched.Function.Name,
-			Description:  firstNonEmptyTrimmed(sched.Function.Description, sched.Name),
-			InputSchema:  workflowFunctionInputSchema(sched),
-			ResultSchema: resultSchema,
-			CreatedBy:    "workflow trigger " + sched.ID,
-			TriggerID:    sched.ID,
+			Name:            sched.Function.Name,
+			Description:     firstNonEmptyTrimmed(sched.Function.Description, sched.Name),
+			InputSchema:     workflowFunctionInputSchema(sched),
+			ResultSchema:    resultSchema,
+			RequireApproval: sched.Function.RequireApproval,
+			CreatedBy:       "workflow trigger " + sched.ID,
+			TriggerID:       sched.ID,
 		})
 	}
 	return out

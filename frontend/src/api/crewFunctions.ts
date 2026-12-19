@@ -32,6 +32,9 @@ export const crewFunctionsApi = {
   list: (scope: ProductTriggerScope) => axios.get<CrewFunctionsList>('/api/crew-functions', {
     ...config(), params: { profile_id: scope.profileId, project_id: scope.projectId },
   }).then(response => response.data),
+  update: (scope: ProductTriggerScope, name: string, patch: { require_approval?: boolean }) => axios.patch<CrewFunction>(`/api/crew-functions/${encodeURIComponent(name)}`, patch, {
+    ...config(), params: { profile_id: scope.profileId, project_id: scope.projectId },
+  }).then(response => response.data),
   delete: (scope: ProductTriggerScope, name: string) => axios.delete(`/api/crew-functions/${encodeURIComponent(name)}`, {
     ...config(), params: { profile_id: scope.profileId, project_id: scope.projectId },
   }),

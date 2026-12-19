@@ -107,6 +107,16 @@ export default function CrewFunctionsView({ scope, refreshToken = 0, embedded = 
     finally { setBusy(false) }
   }
 
+  const toggleRequireApproval = async (name: string, next: boolean) => {
+    if (busy) return
+    setBusy(true); setError('')
+    try {
+      const updated = await crewFunctionsApi.update(scope, name, { require_approval: next })
+      setFunctions(prev => prev.map(item => item.name === name ? { ...item, require_approval: updated.require_approval, updated_at: updated.updated_at } : item))
+    } catch (cause) { setError(errorMessage(cause)) }
+    finally { setBusy(false) }
+  }
+
   const disconnect = async (id: string) => {
     if (busy) return
     setBusy(true); setError('')
@@ -137,6 +147,21 @@ export default function CrewFunctionsView({ scope, refreshToken = 0, embedded = 
             <FieldTable label="Asks for" schema={fn.input_schema} />
             <FieldTable label="Gives back" schema={fn.result_schema} />
             <p className="text-[11px] text-muted-foreground">{fresh ? 'A new chat for every call.' : `Runs in its own tab${fn.agent ? ` "${fn.agent}"` : ''}; calls take turns there.`}{fn.updated_at ? ` · Changed ${formatTime(fn.updated_at)}` : ''}</p>
+            {!fn.implicit && canManage && (
+              <label className="flex w-fit cursor-pointer items-center gap-2 text-xs text-foreground">
+                <input
+                  type="checkbox"
+                  checked={Boolean(fn.require_approval)}
+                  disabled={busy}
+                  onChange={event => void toggleRequireApproval(fn.name, event.target.checked)}
+                  className="size-3.5 rounded border-border accent-primary"
+                />
+                <span>Ask maintainer before running</span>
+              </label>
+            )}
+            {!fn.implicit && !canManage && fn.require_approval && (
+              <p className="text-[11px] text-muted-foreground">Asks a maintainer before running.</p>
+            )}
             {!fn.implicit && canManage && <div className="flex flex-wrap gap-1.5">
               {onEdit && <button type="button" disabled={busy} className={buttonClass} onClick={() => void onEdit(`I want to update the project function "${fn.name}". Show me its current definition and ask me what to change.`)}>Edit in chat</button>}
               <button type="button" disabled={busy} className={buttonClass} onClick={() => void remove(fn.name)}>Remove</button>

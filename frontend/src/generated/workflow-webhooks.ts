@@ -64,6 +64,7 @@ export interface WorkflowFunctionSpec {
   description?: string;
   inputs?: string[];
   name: string;
+  require_approval?: boolean;
 }
 export interface WorkflowFunctionInputSchema {
   additionalProperties?: boolean;

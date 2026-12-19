@@ -942,7 +942,7 @@ func exportCrewSpec(ctx context.Context, crew crewProjectBinding, manifest produ
 		return spec, err
 	}
 	for _, fn := range functions {
-		spec.Functions = append(spec.Functions, crewFunctionSpec{Name: fn.Name, Description: fn.Description, Instructions: fn.Instructions, InputSchema: fn.InputSchema, ResultSchema: fn.ResultSchema, Execution: fn.Execution, Agent: fn.Agent})
+		spec.Functions = append(spec.Functions, crewFunctionSpec{Name: fn.Name, Description: fn.Description, Instructions: fn.Instructions, InputSchema: fn.InputSchema, ResultSchema: fn.ResultSchema, Execution: fn.Execution, Agent: fn.Agent, RequireApproval: fn.RequireApproval})
 	}
 	for _, schedule := range manifest.Schedules {
 		spec.Schedules = append(spec.Schedules, crewScheduleSpecFrom(schedule, false))
@@ -1000,8 +1000,9 @@ func externalCrewSpecSchemas() (map[string]any, map[string]any, map[string]any) 
 		"instructions":  str("What the project does when this function is called."),
 		"input_schema":  jsonSchema,
 		"result_schema": jsonSchema,
-		"execution":     map[string]any{"type": "string", "enum": []any{"tab", runDestinationNew}, "description": crewFunctionExecutionHelp},
-		"agent":         map[string]any{"type": "string", "description": crewFunctionAgentHelp},
+		"execution":        map[string]any{"type": "string", "enum": []any{"tab", runDestinationNew}, "description": crewFunctionExecutionHelp},
+		"agent":            map[string]any{"type": "string", "description": crewFunctionAgentHelp},
+		"require_approval": map[string]any{"type": "boolean", "description": "Ask a maintainer to approve via Needs you before running when called by someone else (default false)."},
 	}}
 	scheduleSpec := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 		"id":              str("Schedule ID (update only; from workspace action=get)."),

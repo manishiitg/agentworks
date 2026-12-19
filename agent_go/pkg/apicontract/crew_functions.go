@@ -30,8 +30,15 @@ type CrewFunction struct {
 	// Execution is "tab" (default, also when empty) or "new" (a new chat for every call).
 	Execution string `json:"execution,omitempty"`
 	Agent     string `json:"agent,omitempty"`
+	// RequireApproval pauses calls from non-maintainers and asks maintainers via Needs you before running.
+	RequireApproval bool `json:"require_approval,omitempty"`
 	// Implicit marks a function the project offers without declaring it (its built-in ask).
 	Implicit bool `json:"implicit,omitempty"`
+}
+
+// CrewFunctionPatchRequest is PATCH /api/crew-functions/{name}: maintainer updates to function settings.
+type CrewFunctionPatchRequest struct {
+	RequireApproval *bool `json:"require_approval,omitempty"`
 }
 
 // CrewFunctionCall is one recent call to a project's function.
