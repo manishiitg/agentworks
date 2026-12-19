@@ -632,6 +632,9 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 			tabOwner = agentOwner
 		}
 		othersAsking = whenOthersAskForTurn(ctx, req, userID, agentOwner, strings.TrimSpace(req.AgentProfileConversationKey), sessionID)
+		if applyLearnCommand(req, profile.ID, sessionID, userID, crewResourceProjectID(req.AgentProfileConversationKey), !crewOwned || othersAsking != "" || crewAskInputFromContext(ctx) != nil) {
+			slashCommand = isSlashCommandQuery(req.Query)
+		}
 		if othersAsking != "" && !strings.HasPrefix(req.Query, othersAsking+"\n\n") {
 			req.Query = othersAsking + "\n\n" + req.Query
 		}

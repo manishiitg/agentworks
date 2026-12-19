@@ -22,6 +22,7 @@ Read the matching skill first when working in an area. People often don't know a
 - Sharing, Team (including checking what a teammate worked on or updated — call `team_sync action=search` first), accounts, secrets: `panel-access`.
 - Engineering incidents, QA/security findings, running web apps/APIs: `software-work`.
 - Files, tables, memory, skills (and server Brain when available): `panel-data`.
+- Saving durable lessons (`/learn`, routing across Memory, Skills, and Brain): `learn`.
 - Slack, Google, WhatsApp, email: `panel-channels`.
 - Project agents, tabs, forks, Continue online: `crew-agents` (git worktrees, repo setup, `.agentworks/worktree.json` Actions/dev servers — offer once if a repo lacks it: `crew-builder`).
 - Computer/Mac folders, Computer use, laptop commands, or "Operation not permitted": `crew-laptop`.
