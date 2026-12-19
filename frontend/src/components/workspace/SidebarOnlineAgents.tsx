@@ -96,7 +96,7 @@ export function SidebarOnlineAgents({ activeServer }: { activeServer: string }) 
               <span className="block min-w-0 truncate">{bot.name}</span>
               <span className="flex-1" />
               {bot.can_maintain && <span className="shrink-0 text-[10px] text-muted-foreground">Maintain</span>}
-              {bot.online && <span aria-label="Online" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />}
+              {bot.online && <span aria-label="Online" className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" />}
             </button>
           ))}
         </div>

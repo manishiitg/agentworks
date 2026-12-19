@@ -36,82 +36,107 @@ var (
 // unified_share) can ask (free-form, fixed Questions you can ask / Only these questions, or callable
 // functions) without gaining project membership, Pair, original chat history, or project files.
 
-type orgBotFunctionSummary struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description,omitempty"`
-	InputKeys   []string `json:"input_keys,omitempty"`
+type (
+	orgBotFunctionSummary   = apicontract.OrgBotFunctionSummary
+	orgSharedBotRow         = apicontract.OrgSharedBot
+	orgSharedBotsResponse   = apicontract.OrgSharedBotsResponse
+	orgAgentTargetTeam      = apicontract.OrgAgentTargetTeam
+	orgAgentTargetPerson    = apicontract.OrgAgentTargetPerson
+	orgAgentTargetsResponse = apicontract.OrgAgentTargetsResponse
+)
+
+// orgAudienceLookup caches company Teams and the user directory once per request so
+// per-agent and per-item loops never re-read team/user files from disk (N+1, #9088).
+type orgAudienceLookup struct {
+	teamsLoaded bool
+	teams       []companyTeam
+	teamsErr    error
+	teamsByID   map[string]string
+	dirLoaded   bool
+	dir         *userDirectory
+	dirErr      error
+	activeUsers map[string]bool
 }
 
-type orgSharedBotRow struct {
-	ID            string                            `json:"id"`
-	ProjectID     string                            `json:"project_id"`
-	ProjectName   string                            `json:"project_name"`
-	ChatKey       string                            `json:"chat_key"`
-	Tab           string                            `json:"tab"`
-	Address       string                            `json:"address"`
-	Name          string                            `json:"name"`
-	MakerID       string                            `json:"maker_id"`
-	MakerName     string                            `json:"maker_name"`
-	Mine          bool                              `json:"mine"`
-	CanManage     bool                              `json:"can_manage"`
-	Online        bool                              `json:"online"`
-	Audience      string                            `json:"audience,omitempty"` // "organization" | "scoped"
-	OrgAskTeams   []apicontract.TeamOrgAudienceTeam `json:"org_ask_teams,omitempty"`
-	OrgAskPeople  []apicontract.TeamAudiencePerson  `json:"org_ask_people,omitempty"`
-	Purpose       string                            `json:"purpose"`
-	Examples      []string                          `json:"examples"`
-	QuestionsOnly bool                              `json:"questions_only"`
-	WhenOthersAsk string                            `json:"when_others_ask,omitempty"`
-	Functions     []orgBotFunctionSummary           `json:"functions"`
-	ConnectionID  string                            `json:"connection_id,omitempty"`
-	ServerName    string                            `json:"server_name,omitempty"`
-	// Online Agents v1 (#9057): the viewer maintains it (builds its project), and has pinned it.
-	CanMaintain bool `json:"can_maintain,omitempty"`
-	Pinned      bool `json:"pinned,omitempty"`
+func (l *orgAudienceLookup) loadTeams() ([]companyTeam, error) {
+	if !l.teamsLoaded {
+		l.teamsLoaded = true
+		l.teams, l.teamsErr = readCompanyTeams()
+		if l.teamsErr == nil && len(l.teams) > 0 {
+			l.teamsByID = make(map[string]string, len(l.teams))
+			for _, team := range l.teams {
+				if id := strings.TrimSpace(team.ID); id != "" {
+					l.teamsByID[id] = firstNonEmptyTrimmed(strings.TrimSpace(team.Name), id)
+				}
+			}
+		}
+	}
+	return l.teams, l.teamsErr
 }
 
-type orgSharedBotsResponse struct {
-	Bots           []orgSharedBotRow `json:"bots"`
-	CanShareOnline bool              `json:"can_share_online"`
-	UnifiedShare   bool              `json:"unified_share,omitempty"`
-	OnlineAgentsV1 bool              `json:"online_agents_v1,omitempty"` // #9057: Pin saves on the server; filters Can ask / I maintain
-	ConnectionID   string            `json:"connection_id,omitempty"`
-	ServerName     string            `json:"server_name,omitempty"`
+func (l *orgAudienceLookup) loadDir() (*userDirectory, error) {
+	if !l.dirLoaded {
+		l.dirLoaded = true
+		l.dir, l.dirErr = loadUserDirectory()
+		if l.dirErr == nil && l.dir != nil {
+			l.activeUsers = make(map[string]bool, len(l.dir.Users))
+			for _, u := range l.dir.Users {
+				if !u.Disabled && strings.TrimSpace(u.ID) != "" {
+					l.activeUsers[strings.TrimSpace(u.ID)] = true
+				}
+			}
+		}
+	}
+	return l.dir, l.dirErr
 }
 
-type orgAgentTargetTeam struct {
-	TeamID       string `json:"team_id"`
-	Name         string `json:"name"`
-	MembersCount int    `json:"members_count"`
+func crewTeamAccountActiveInDir(dir *userDirectory, user string) bool {
+	if user != "" && IsLocalMode() && !IsMultiUserMode() && user == GetDefaultUserID() {
+		return true
+	}
+	if dir == nil {
+		return false
+	}
+	record := dir.byID(user)
+	return record != nil && !record.Disabled && userAllowedProduct(&UserClaims{UserID: user}, crewProfileID)
 }
 
-type orgAgentTargetPerson struct {
-	apicontract.UserAvatarFields
-	UserID   string `json:"user_id"`
-	Name     string `json:"name"`
-	Username string `json:"username,omitempty"`
+func crewPersonShortNameInDir(dir *userDirectory, userID string) string {
+	label := "unknown"
+	if userID == shareScopeServer {
+		label = "everyone"
+	} else if project, ok := crewTeamMemberProjectID(userID); ok {
+		label = "Project: " + crewTeamProjectName(project)
+	} else if dir != nil {
+		if rec := dir.byID(userID); rec != nil && rec.Username != "" {
+			label = rec.Username
+		}
+	}
+	return strings.SplitN(strings.TrimSpace(label), "@", 2)[0]
 }
 
-type orgAgentTargetsResponse struct {
-	Teams        []orgAgentTargetTeam   `json:"teams"`
-	People       []orgAgentTargetPerson `json:"people"`
-	ConnectionID string                 `json:"connection_id,omitempty"`
-	ServerName   string                 `json:"server_name,omitempty"`
+func (l *orgAudienceLookup) accountActive(user string) bool {
+	if user != "" && IsLocalMode() && !IsMultiUserMode() && user == GetDefaultUserID() {
+		return true
+	}
+	dir, err := l.loadDir()
+	if err != nil || dir == nil {
+		return false
+	}
+	return crewTeamAccountActiveInDir(dir, user)
 }
 
-func orgAskTeamsView(ids []string) []apicontract.TeamOrgAudienceTeam {
+func (l *orgAudienceLookup) shortName(userID string) string {
+	dir, _ := l.loadDir()
+	return crewPersonShortNameInDir(dir, userID)
+}
+
+func (l *orgAudienceLookup) teamsView(ids []string) []apicontract.TeamOrgAudienceTeam {
 	if !unifiedShareEnabled() || len(ids) == 0 {
 		return nil
 	}
-	teams, err := readCompanyTeams()
-	if err != nil || len(teams) == 0 {
+	if _, err := l.loadTeams(); err != nil || len(l.teamsByID) == 0 {
 		return nil
-	}
-	byID := make(map[string]string, len(teams))
-	for _, team := range teams {
-		if id := strings.TrimSpace(team.ID); id != "" {
-			byID[id] = firstNonEmptyTrimmed(strings.TrimSpace(team.Name), id)
-		}
 	}
 	seen := map[string]bool{}
 	out := make([]apicontract.TeamOrgAudienceTeam, 0, len(ids))
@@ -120,7 +145,7 @@ func orgAskTeamsView(ids []string) []apicontract.TeamOrgAudienceTeam {
 		if id == "" || seen[id] {
 			continue
 		}
-		name, ok := byID[id]
+		name, ok := l.teamsByID[id]
 		if !ok {
 			continue
 		}
@@ -139,7 +164,7 @@ func orgAskTeamsView(ids []string) []apicontract.TeamOrgAudienceTeam {
 	return out
 }
 
-func orgAskPeopleView(ids []string) []apicontract.TeamAudiencePerson {
+func (l *orgAudienceLookup) peopleView(ids []string) []apicontract.TeamAudiencePerson {
 	if !unifiedShareEnabled() || len(ids) == 0 {
 		return nil
 	}
@@ -147,11 +172,11 @@ func orgAskPeopleView(ids []string) []apicontract.TeamAudiencePerson {
 	out := make([]apicontract.TeamAudiencePerson, 0, len(ids))
 	for _, raw := range ids {
 		id := strings.TrimSpace(raw)
-		if id == "" || seen[id] || !crewTeamAccountActive(id) {
+		if id == "" || seen[id] || !l.accountActive(id) {
 			continue
 		}
 		seen[id] = true
-		out = append(out, apicontract.TeamAudiencePerson{UserID: id, Name: crewPersonShortName(id)})
+		out = append(out, apicontract.TeamAudiencePerson{UserID: id, Name: l.shortName(id)})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !strings.EqualFold(out[i].Name, out[j].Name) {
@@ -163,6 +188,79 @@ func orgAskPeopleView(ids []string) []apicontract.TeamAudiencePerson {
 		return nil
 	}
 	return out
+}
+
+func (l *orgAudienceLookup) sanitizeTeams(raw []string) ([]string, error) {
+	if len(raw) > crewTeamAudienceMaxPeople {
+		return nil, errOrgAskInvalidAudience
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	teams, err := l.loadTeams()
+	if err != nil {
+		return nil, errOrgAskInvalidAudience
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		id := strings.TrimSpace(item)
+		if id == "" {
+			return nil, errOrgAskInvalidAudience
+		}
+		if seen[id] {
+			continue
+		}
+		if _, ok := findCompanyTeam(teams, id); !ok {
+			return nil, errOrgAskInvalidAudience
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func (l *orgAudienceLookup) sanitizePeople(raw []string, targetOwner string) ([]string, error) {
+	if len(raw) > crewTeamAudienceMaxPeople {
+		return nil, errOrgAskInvalidAudience
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	dir, err := l.loadDir()
+	if err != nil || dir == nil {
+		return nil, errOrgAskInvalidAudience
+	}
+	ownerClean := sanitizeUserIDForPath(targetOwner)
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		id := strings.TrimSpace(item)
+		if id == "" || sanitizeUserIDForPath(id) == ownerClean {
+			return nil, errOrgAskInvalidAudience
+		}
+		if seen[id] {
+			continue
+		}
+		if !l.activeUsers[id] || !crewTeamAccountActiveInDir(dir, id) {
+			return nil, errOrgAskInvalidAudience
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func orgAskTeamsView(ids []string) []apicontract.TeamOrgAudienceTeam {
+	var lookup orgAudienceLookup
+	return lookup.teamsView(ids)
+}
+
+func orgAskPeopleView(ids []string) []apicontract.TeamAudiencePerson {
+	var lookup orgAudienceLookup
+	return lookup.peopleView(ids)
 }
 
 type validatedOrgAskPatch struct {
@@ -197,72 +295,13 @@ func resolveOrgAskTargetAgent(ctx context.Context, project, person, key string) 
 }
 
 func sanitizeOrgAskTeams(raw []string) ([]string, error) {
-	if len(raw) > crewTeamAudienceMaxPeople {
-		return nil, errOrgAskInvalidAudience
-	}
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	teams, err := readCompanyTeams()
-	if err != nil {
-		return nil, errOrgAskInvalidAudience
-	}
-	seen := make(map[string]bool, len(raw))
-	out := make([]string, 0, len(raw))
-	for _, item := range raw {
-		id := strings.TrimSpace(item)
-		if id == "" {
-			return nil, errOrgAskInvalidAudience
-		}
-		if seen[id] {
-			continue
-		}
-		if _, ok := findCompanyTeam(teams, id); !ok {
-			return nil, errOrgAskInvalidAudience
-		}
-		seen[id] = true
-		out = append(out, id)
-	}
-	sort.Strings(out)
-	return out, nil
+	var lookup orgAudienceLookup
+	return lookup.sanitizeTeams(raw)
 }
 
 func sanitizeOrgAskPeople(raw []string, targetOwner string) ([]string, error) {
-	if len(raw) > crewTeamAudienceMaxPeople {
-		return nil, errOrgAskInvalidAudience
-	}
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	dir, err := loadUserDirectory()
-	if err != nil || dir == nil {
-		return nil, errOrgAskInvalidAudience
-	}
-	active := make(map[string]bool, len(dir.Users))
-	for _, u := range dir.Users {
-		if !u.Disabled && strings.TrimSpace(u.ID) != "" {
-			active[strings.TrimSpace(u.ID)] = true
-		}
-	}
-	ownerClean := sanitizeUserIDForPath(targetOwner)
-	seen := make(map[string]bool, len(raw))
-	out := make([]string, 0, len(raw))
-	for _, item := range raw {
-		id := strings.TrimSpace(item)
-		if id == "" || sanitizeUserIDForPath(id) == ownerClean {
-			return nil, errOrgAskInvalidAudience
-		}
-		if seen[id] {
-			continue
-		}
-		if !active[id] || !crewTeamAccountActive(id) {
-			return nil, errOrgAskInvalidAudience
-		}
-		seen[id] = true
-		out = append(out, id)
-	}
-	sort.Strings(out)
-	return out, nil
+	var lookup orgAudienceLookup
+	return lookup.sanitizePeople(raw, targetOwner)
 }
 
 // validateCrewTeamOrgAskPatch verifies the entire Org Ask patch (online ownership, feature flag,
@@ -453,18 +492,13 @@ func crewServerOrgAskAdmits(project, maker, chatKey, viewer string) bool {
 	return true
 }
 
-func orgBotFunctionsForAgent(ctx context.Context, project, owner, root string, reg crewTeamRegisteredAgent, isDefault bool) []orgBotFunctionSummary {
-	if root == "" {
-		return []orgBotFunctionSummary{}
-	}
-	target := triggerTarget{Kind: triggerCallerCrew, Path: root, CrewID: project, CrewProfile: crewProfileID, CrewOwner: owner}
-	fns, err := readCrewFunctions(ctx, target)
-	if err != nil || len(fns) == 0 {
+func orgBotFunctionsFromOffered(target triggerTarget, offered []crewFunction, reg crewTeamRegisteredAgent, isDefault bool) []orgBotFunctionSummary {
+	if len(offered) == 0 {
 		return []orgBotFunctionSummary{}
 	}
 	agentSlug := orgBotSlug(reg.Name)
 	out := []orgBotFunctionSummary{}
-	for _, fn := range offeredCrewFunctions(ctx, target, fns) {
+	for _, fn := range offered {
 		if isBuiltinConversationalFunction(target, fn) {
 			continue
 		}
@@ -496,7 +530,11 @@ func orgBotFunctionsForAgent(ctx context.Context, project, owner, root string, r
 // Never leaks chat transcripts, private agents, Mac-local agents, project files, or scoped
 // team/person lists to non-managers.
 func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
-	if IsLocalMode() || strings.TrimSpace(viewer) == "" || !crewTeamAccountActive(viewer) {
+	if IsLocalMode() || strings.TrimSpace(viewer) == "" {
+		return []orgSharedBotRow{}
+	}
+	var lookup orgAudienceLookup
+	if !lookup.accountActive(viewer) {
 		return []orgSharedBotRow{}
 	}
 	reg := defaultProjectOwners()
@@ -509,7 +547,22 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 	}
 	var viewerTeams map[string]bool
 	if unifiedShareEnabled() {
-		viewerTeams = personCompanyTeamIDs(viewer)
+		if teams, err := lookup.loadTeams(); err == nil && len(teams) > 0 {
+			viewerClean := sanitizeUserIDForPath(viewer)
+			viewerTeams = map[string]bool{}
+			for _, team := range teams {
+				id := strings.TrimSpace(team.ID)
+				if id == "" {
+					continue
+				}
+				for _, m := range team.Members {
+					if sanitizeUserIDForPath(m) == viewerClean {
+						viewerTeams[id] = true
+						break
+					}
+				}
+			}
+		}
 	}
 	out := []orgSharedBotRow{}
 	seen := map[string]bool{}
@@ -524,7 +577,7 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 		if rec.Product != crewProfileID || rec.ProjectID == "" || !crewRecordLivesOnServer(rec) {
 			continue
 		}
-		if rec.OwnerID == "" || !crewTeamAccountActive(rec.OwnerID) {
+		if rec.OwnerID == "" || !lookup.accountActive(rec.OwnerID) {
 			continue
 		}
 		t, ok := readCrewServerTeamCached(rec.ProjectID)
@@ -535,12 +588,27 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 		projectName := firstNonEmptyTrimmed(strings.TrimSpace(t.Name), rec.Folder, rec.ProjectID)
 		defaultKey := crewOwnerDefaultAgentKeyCtx(ctx, rec.ProjectID)
 		maintains := v1 && crewServerProjectBuilder(rec.ProjectID, viewer)
+		// Load offered functions at most once per project, lazily on the first admitted agent (#9088).
+		fnTarget := triggerTarget{Kind: triggerCallerCrew, Path: root, CrewID: rec.ProjectID, CrewProfile: crewProfileID, CrewOwner: rec.OwnerID}
+		var projectFnsLoaded bool
+		var projectOffered []crewFunction
+		loadProjectOffered := func() []crewFunction {
+			if !projectFnsLoaded {
+				projectFnsLoaded = true
+				if root != "" {
+					if fns, fnErr := readCrewFunctions(ctx, fnTarget); fnErr == nil && len(fns) > 0 {
+						projectOffered = offeredCrewFunctions(ctx, fnTarget, fns)
+					}
+				}
+			}
+			return projectOffered
+		}
 		for _, a := range t.Agents {
 			if a.ID == "" || (!a.hasOrgAsk() && !maintains) || a.ChatKey == "" || a.Kind == "terminal" || strings.EqualFold(strings.TrimSpace(a.Place), "mac") || hiddenFromTabStrip(a.ChatKey) || crewFunctionTabKey(a.ChatKey) {
 				continue
 			}
 			maker := strings.TrimSpace(a.OwnerID)
-			if maker == "" || !crewTeamAccountActive(maker) || !crewServerProjectBuilder(rec.ProjectID, maker) {
+			if maker == "" || !lookup.accountActive(maker) || !crewServerProjectBuilder(rec.ProjectID, maker) {
 				continue
 			}
 			mine := sanitizeUserIDForPath(viewer) == sanitizeUserIDForPath(maker)
@@ -564,9 +632,9 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 					examples = append(examples, trimmed)
 				}
 			}
-			audience := "scoped"
+			audience := apicontract.OrgAgentAudienceScoped
 			if a.OrgShared {
-				audience = "organization"
+				audience = apicontract.OrgAgentAudienceOrganization
 			}
 			row := orgSharedBotRow{
 				ID:            a.ID,
@@ -577,7 +645,7 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 				Address:       addr,
 				Name:          firstNonEmptyTrimmed(strings.TrimSpace(a.Name), "Agent"),
 				MakerID:       maker,
-				MakerName:     crewPersonShortName(maker),
+				MakerName:     lookup.shortName(maker),
 				Mine:          mine,
 				CanManage:     canManage,
 				Online:        true,
@@ -586,14 +654,14 @@ func listOrgSharedBots(ctx context.Context, viewer string) []orgSharedBotRow {
 				Examples:      examples,
 				QuestionsOnly: a.Rule.QuestionsOnly,
 				WhenOthersAsk: strings.TrimSpace(a.Rule.WhenOthersAsk),
-				Functions:     orgBotFunctionsForAgent(ctx, rec.ProjectID, rec.OwnerID, root, a, isDefault),
+				Functions:     orgBotFunctionsFromOffered(fnTarget, loadProjectOffered(), a, isDefault),
 				CanMaintain:   canManage || maintains,
 				Pinned:        pinned[agentPin{ProjectID: rec.ProjectID, ChatKey: a.ChatKey}],
 			}
 			// Never leak scoped org allowlists to non-managers (#8903).
 			if canManage {
-				row.OrgAskTeams = orgAskTeamsView(a.OrgAskTeams)
-				row.OrgAskPeople = orgAskPeopleView(a.OrgAskPeople)
+				row.OrgAskTeams = lookup.teamsView(a.OrgAskTeams)
+				row.OrgAskPeople = lookup.peopleView(a.OrgAskPeople)
 			}
 			out = append(out, row)
 		}
@@ -689,13 +757,13 @@ func (api *StreamingAPI) handleOrgAgentTargets(w http.ResponseWriter, r *http.Re
 	if dir, err := loadUserDirectory(); err == nil && dir != nil {
 		for _, u := range dir.Users {
 			id := strings.TrimSpace(u.ID)
-			if id == "" || u.Disabled || sanitizeUserIDForPath(id) == callerClean || !crewTeamAccountActive(id) {
+			if id == "" || u.Disabled || sanitizeUserIDForPath(id) == callerClean || !crewTeamAccountActiveInDir(dir, id) {
 				continue
 			}
 			out.People = append(out.People, orgAgentTargetPerson{
 				UserAvatarFields: avatarFieldsFor(id, ""),
 				UserID:           id,
-				Name:             crewPersonShortName(id),
+				Name:             crewPersonShortNameInDir(dir, id),
 				Username:         strings.TrimSpace(u.Username),
 			})
 		}
@@ -810,7 +878,14 @@ func (api *StreamingAPI) handleCallOrgAgentFunction(w http.ResponseWriter, r *ht
 	root := crewRecordRoot(rec)
 	defaultKey := crewOwnerDefaultAgentKeyCtx(r.Context(), project)
 	isDefault := reg.OwnerID == rec.OwnerID && (reg.ChatKey == defaultKey || reg.Tab == macDefaultTab || reg.ChatKey == project)
-	offered := orgBotFunctionsForAgent(r.Context(), project, rec.OwnerID, root, reg, isDefault)
+	target := triggerTarget{Kind: triggerCallerCrew, Path: root, Label: firstNonEmptyTrimmed(strings.TrimSpace(t.Name), rec.Folder, project), CrewID: project, CrewProfile: crewProfileID, CrewOwner: rec.OwnerID}
+	fns, err := readCrewFunctions(r.Context(), target)
+	if err != nil {
+		externalError(w, http.StatusBadGateway, "workspace_unavailable", "Cannot read this bot's functions.")
+		return
+	}
+	offeredFns := offeredCrewFunctions(r.Context(), target, fns)
+	offered := orgBotFunctionsFromOffered(target, offeredFns, reg, isDefault)
 	allowedFn := false
 	for _, fn := range offered {
 		if fn.Name == strings.TrimSpace(in.Function) {
@@ -824,13 +899,7 @@ func (api *StreamingAPI) handleCallOrgAgentFunction(w http.ResponseWriter, r *ht
 		externalError(w, http.StatusNotFound, "function_not_found", fmt.Sprintf("%s does not offer function %q.", firstNonEmptyTrimmed(reg.Name, "This bot"), in.Function))
 		return
 	}
-	target := triggerTarget{Kind: triggerCallerCrew, Path: root, Label: firstNonEmptyTrimmed(strings.TrimSpace(t.Name), rec.Folder, project), CrewID: project, CrewProfile: crewProfileID, CrewOwner: rec.OwnerID}
-	fns, err := readCrewFunctions(r.Context(), target)
-	if err != nil {
-		externalError(w, http.StatusBadGateway, "workspace_unavailable", "Cannot read this bot's functions.")
-		return
-	}
-	fn, ok := findCrewFunction(offeredCrewFunctions(r.Context(), target, fns), in.Function)
+	fn, ok := findCrewFunction(offeredFns, in.Function)
 	if !ok {
 		externalError(w, http.StatusNotFound, "function_not_found", fmt.Sprintf("%s does not offer function %q.", firstNonEmptyTrimmed(reg.Name, "This bot"), in.Function))
 		return

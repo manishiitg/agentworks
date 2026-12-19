@@ -37,16 +37,16 @@ export const UNIFIED_MODE_LINE: Record<TeammateChatMode, string> = {
 
 const TONE: Record<TeammateChatMode, { chip: string; dot: string; strip: string; box: string }> = {
  pairing: {
-  chip: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
-  dot: 'bg-emerald-500',
-  strip: 'border-emerald-500/35 bg-emerald-500/10',
-  box: '[&>[data-chat-composer-card]]:ring-1 [&>[data-chat-composer-card]]:ring-emerald-500/60',
+  chip: 'border-success/35 bg-success/10 text-success',
+  dot: 'bg-success',
+  strip: 'border-success/35 bg-success/10',
+  box: '[&>[data-chat-composer-card]]:ring-1 [&>[data-chat-composer-card]]:ring-success/60',
  },
  ask: {
-  chip: 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-400',
-  dot: 'bg-sky-500',
-  strip: 'border-sky-500/35 bg-sky-500/10',
-  box: '[&>[data-chat-composer-card]]:ring-1 [&>[data-chat-composer-card]]:ring-sky-500/40',
+  chip: 'border-info/35 bg-info/10 text-info',
+  dot: 'bg-info',
+  strip: 'border-info/35 bg-info/10',
+  box: '[&>[data-chat-composer-card]]:ring-1 [&>[data-chat-composer-card]]:ring-info/40',
  },
  private: {
   chip: 'border-border bg-muted/70 text-muted-foreground',

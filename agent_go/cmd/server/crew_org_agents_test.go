@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -713,4 +714,35 @@ func TestOrgAskScopedAudiencesLiveEnforcementDiscoveryAndNonManagerPrivacy(t *te
 		t.Fatal("directuser queued ask still ran after clearing org_ask_people")
 	}
 	checkDiscovery(directCtx, "directuser", false)
+}
+
+func TestCrewTeamRuleErrorReasonStableCodes(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{errOrgShareOnlineOnly, "online_only_org_share"},
+		{errOrgAskFeatureOff, "feature_off"},
+		{errOrgAskInvalidAudience, "invalid_org_ask_audience"},
+		{errOrgAskOnly, "org_ask_only"},
+		{errShareAmbiguousChange, "ambiguous_share_change"},
+		{errShareTeamAccessApplies, "team_access_applies"},
+		{errCrewTeamNotActive, "team_not_active"},
+		{errCrewTeamAgentNotYours, "agent_not_yours"},
+		{errPairAccess, "invalid_pair_access"},
+		{errCrewPairTimerDisabled, "pair_timer_disabled"},
+		{errCrewPairTimerInvalid, "invalid_pair_timer"},
+		{errCrewPairSessionExpired, "pair_expired"},
+		{errCrewShareUnknown, "invalid_pair"},
+		{errCrewTeamAudiencePerson, "invalid_people"},
+		{errCrewPairTerminal, "terminal_agent"},
+		{errWhenAsksPerson, "invalid_people"},
+		{errWhenOthersAskTooLong, "rule_too_long"},
+		{errors.New("sensitive raw filesystem path /tmp/secret"), "agent_update_failed"},
+	}
+	for _, tc := range cases {
+		if got := crewTeamRuleErrorReason(tc.err); got != tc.want {
+			t.Errorf("crewTeamRuleErrorReason(%v) = %q, want %q", tc.err, got, tc.want)
+		}
+	}
 }

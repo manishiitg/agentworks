@@ -1,78 +1,26 @@
 import api from '../services/api'
-import type { TeamAudiencePerson, TeamOrgAudienceTeam } from '../generated/team'
+import type {
+  OrgAgentAudienceKind,
+  OrgAgentTargetPerson,
+  OrgAgentTargetTeam,
+  OrgAgentTargetsResponse,
+  OrgBotFunctionSummary,
+  OrgSharedBot,
+  OrgSharedBotsResponse,
+} from '../generated/team'
 
-export interface OrgBotFunctionSummary {
-  name: string
-  description?: string
-  input_keys?: string[]
-}
-
-export type OrgAgentAudienceKind = 'organization' | 'scoped'
-
-export interface OrgSharedBot {
-  id: string
-  project_id: string
-  project_name: string
-  chat_key: string
-  tab: string
-  address: string
-  name: string
-  maker_id: string
-  maker_name: string
-  mine: boolean
-  can_manage: boolean
-  online: boolean
-  audience?: OrgAgentAudienceKind
-  /** Populated only for managers/makers (never leaked to non-managers). */
-  org_ask_teams?: TeamOrgAudienceTeam[]
-  /** Populated only for managers/makers (never leaked to non-managers). */
-  org_ask_people?: TeamAudiencePerson[]
-  purpose: string
-  examples: string[]
-  questions_only: boolean
-  when_others_ask?: string
-  functions: OrgBotFunctionSummary[]
-  connection_id?: string
-  server_name?: string
-  /** Online Agents v1 (#9057): the viewer maintains it (builds its project). */
-  can_maintain?: boolean
-  /** Online Agents v1: pinned by the viewer, saved on the server. */
-  pinned?: boolean
-}
-
-export interface OrgSharedBotsResponse {
-  bots: OrgSharedBot[]
-  can_share_online: boolean
-  unified_share?: boolean
-  online_agents_v1?: boolean
-  connection_id?: string
-  server_name?: string
+export type {
+  OrgAgentAudienceKind,
+  OrgAgentTargetPerson,
+  OrgAgentTargetTeam,
+  OrgAgentTargetsResponse,
+  OrgBotFunctionSummary,
+  OrgSharedBot,
+  OrgSharedBotsResponse,
 }
 
 /** Fired after a pin changes so the left menu's Online agents section reloads. */
 export const ONLINE_AGENTS_CHANGED_EVENT = 'agentworks:online-agents-changed'
-
-export interface OrgAgentTargetTeam {
-  team_id: string
-  name: string
-  members_count: number
-}
-
-export interface OrgAgentTargetPerson {
-  user_id: string
-  name: string
-  username?: string
-  avatar_url?: string
-  avatar_color?: string
-  avatar_icon?: string
-}
-
-export interface OrgAgentTargetsResponse {
-  teams: OrgAgentTargetTeam[]
-  people: OrgAgentTargetPerson[]
-  connection_id?: string
-  server_name?: string
-}
 
 export interface OrgAgentFunctionCallPayload {
   function: string
@@ -81,23 +29,38 @@ export interface OrgAgentFunctionCallPayload {
   wait_seconds?: number
 }
 
+// Coalesce concurrent identical GET /api/org-agents calls on mount (#9088) without stale caching.
+const inflightList = new Map<string, Promise<OrgSharedBotsResponse>>()
+
 export const orgAgentsApi = {
-  async list(query?: string, connectionId?: string): Promise<OrgSharedBotsResponse> {
+  list(query?: string, connectionId?: string): Promise<OrgSharedBotsResponse> {
+    const cleanQuery = query?.trim() || ''
+    const cleanConn = connectionId?.trim() || ''
+    const key = `${cleanConn}\0${cleanQuery}`
+    const existing = inflightList.get(key)
+    if (existing) return existing
+
     const params: Record<string, string> = {}
-    if (query?.trim()) params.query = query.trim()
-    if (connectionId?.trim()) params.connection_id = connectionId.trim()
-    const res = await api.get<OrgSharedBotsResponse>('/api/org-agents', {
-      params: Object.keys(params).length > 0 ? params : undefined,
-      skipSessionContext: true,
-    })
-    return {
-      bots: Array.isArray(res.data?.bots) ? res.data.bots : [],
-      can_share_online: res.data?.can_share_online === true,
-      unified_share: res.data?.unified_share === true,
-      online_agents_v1: res.data?.online_agents_v1 === true,
-      connection_id: res.data?.connection_id,
-      server_name: res.data?.server_name,
-    }
+    if (cleanQuery) params.query = cleanQuery
+    if (cleanConn) params.connection_id = cleanConn
+    const promise = api
+      .get<OrgSharedBotsResponse>('/api/org-agents', {
+        params: Object.keys(params).length > 0 ? params : undefined,
+        skipSessionContext: true,
+      })
+      .then(res => ({
+        bots: Array.isArray(res.data?.bots) ? res.data.bots : [],
+        can_share_online: res.data?.can_share_online === true,
+        unified_share: res.data?.unified_share === true,
+        online_agents_v1: res.data?.online_agents_v1 === true,
+        connection_id: res.data?.connection_id,
+        server_name: res.data?.server_name,
+      }))
+      .finally(() => {
+        if (inflightList.get(key) === promise) inflightList.delete(key)
+      })
+    inflightList.set(key, promise)
+    return promise
   },
 
   /** Pins or unpins an agent for the signed-in person; pins live on the organization server (#9057). */

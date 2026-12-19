@@ -791,6 +791,250 @@
       ],
       "type": "object"
     },
+    "OrgAgentAudienceKind": {
+      "enum": [
+        "organization",
+        "scoped"
+      ],
+      "title": "OrgAgentAudienceKind",
+      "type": "string"
+    },
+    "OrgAgentTargetPerson": {
+      "additionalProperties": false,
+      "properties": {
+        "avatar_color": {
+          "type": "string"
+        },
+        "avatar_icon": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "user_id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "OrgAgentTargetTeam": {
+      "additionalProperties": false,
+      "properties": {
+        "members_count": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "team_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "team_id",
+        "name",
+        "members_count"
+      ],
+      "type": "object"
+    },
+    "OrgAgentTargetsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/OrgAgentTargetPerson"
+          },
+          "type": "array"
+        },
+        "server_name": {
+          "type": "string"
+        },
+        "teams": {
+          "items": {
+            "$ref": "#/$defs/OrgAgentTargetTeam"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "teams",
+        "people"
+      ],
+      "type": "object"
+    },
+    "OrgBotFunctionSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "input_keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "OrgSharedBot": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "audience": {
+          "$ref": "#/$defs/OrgAgentAudienceKind"
+        },
+        "can_maintain": {
+          "type": "boolean"
+        },
+        "can_manage": {
+          "type": "boolean"
+        },
+        "chat_key": {
+          "type": "string"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "examples": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "functions": {
+          "items": {
+            "$ref": "#/$defs/OrgBotFunctionSummary"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "maker_id": {
+          "type": "string"
+        },
+        "maker_name": {
+          "type": "string"
+        },
+        "mine": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "org_ask_people": {
+          "items": {
+            "$ref": "#/$defs/TeamAudiencePerson"
+          },
+          "type": "array"
+        },
+        "org_ask_teams": {
+          "items": {
+            "$ref": "#/$defs/TeamOrgAudienceTeam"
+          },
+          "type": "array"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "project_name": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "questions_only": {
+          "type": "boolean"
+        },
+        "server_name": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string"
+        },
+        "when_others_ask": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "project_id",
+        "project_name",
+        "chat_key",
+        "tab",
+        "address",
+        "name",
+        "maker_id",
+        "maker_name",
+        "mine",
+        "can_manage",
+        "online",
+        "purpose",
+        "examples",
+        "questions_only",
+        "functions"
+      ],
+      "type": "object"
+    },
+    "OrgSharedBotsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "bots": {
+          "items": {
+            "$ref": "#/$defs/OrgSharedBot"
+          },
+          "type": "array"
+        },
+        "can_share_online": {
+          "type": "boolean"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "online_agents_v1": {
+          "type": "boolean"
+        },
+        "server_name": {
+          "type": "string"
+        },
+        "unified_share": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "bots",
+        "can_share_online"
+      ],
+      "type": "object"
+    },
     "PairAttachment": {
       "additionalProperties": false,
       "properties": {
@@ -3770,8 +4014,29 @@
     "online_project": {
       "$ref": "#/$defs/TeamOnlineProject"
     },
+    "org_agent_audience_kind": {
+      "$ref": "#/$defs/OrgAgentAudienceKind"
+    },
+    "org_agent_target_person": {
+      "$ref": "#/$defs/OrgAgentTargetPerson"
+    },
+    "org_agent_target_team": {
+      "$ref": "#/$defs/OrgAgentTargetTeam"
+    },
+    "org_agent_targets_response": {
+      "$ref": "#/$defs/OrgAgentTargetsResponse"
+    },
     "org_audience_team": {
       "$ref": "#/$defs/TeamOrgAudienceTeam"
+    },
+    "org_bot_function_summary": {
+      "$ref": "#/$defs/OrgBotFunctionSummary"
+    },
+    "org_shared_bot": {
+      "$ref": "#/$defs/OrgSharedBot"
+    },
+    "org_shared_bots_response": {
+      "$ref": "#/$defs/OrgSharedBotsResponse"
     },
     "overlap": {
       "$ref": "#/$defs/TeamOverlap"
@@ -3934,7 +4199,14 @@
     "chat_presence_person",
     "chat_presence_payload",
     "pair_queued_message",
-    "pair_attachment"
+    "pair_attachment",
+    "org_agent_audience_kind",
+    "org_bot_function_summary",
+    "org_shared_bot",
+    "org_shared_bots_response",
+    "org_agent_target_team",
+    "org_agent_target_person",
+    "org_agent_targets_response"
   ],
   "title": "TeamSchema",
   "type": "object"

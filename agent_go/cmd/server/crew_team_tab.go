@@ -451,6 +451,7 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 		reachIDs[r.ID] = true
 	}
 	rowsNow := crewPairNow()
+	var orgLookup orgAudienceLookup
 	for _, p := range byPerson {
 		mine := p.UserID == viewer || crewTeamProjectOwnedBy(t, p.UserID, viewer)
 		onMac := crewTeamAgentOnMac(t, p.UserID)
@@ -502,8 +503,8 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			row.OrgShared = shared.OrgShared
 			if mine {
 				row.AskPeople = crewAskPeopleView(t, shared.OwnerID, shared.AskPeople)
-				row.OrgAskTeams = orgAskTeamsView(shared.OrgAskTeams)
-				row.OrgAskPeople = orgAskPeopleView(shared.OrgAskPeople)
+				row.OrgAskTeams = orgLookup.teamsView(shared.OrgAskTeams)
+				row.OrgAskPeople = orgLookup.peopleView(shared.OrgAskPeople)
 				targetProj := firstNonEmptyTrimmed(row.OnlineProject, t.ProjectID)
 				makerID := firstNonEmptyTrimmed(crewTeamProjectMaker(shared.OwnerID), shared.OwnerID, row.OwnerID)
 				row.CanOrgShare = !IsLocalMode() && crewLivesOnServer(targetProj) && row.Kind != "terminal" && row.Place != apicontract.SidebarProjectLocationMac && crewServerProjectBuilder(targetProj, makerID)

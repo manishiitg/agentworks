@@ -116,7 +116,7 @@ export function SidebarPinnedOrgAgents({ activeServer }: { activeServer: string 
                 <span className="block min-w-0 truncate">{pin.name}</span>
                 <span className="flex-1" />
                 <span className="shrink-0 rounded-full border border-border/80 bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">Ask</span>
-                {pin.online && <span aria-label="Online" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />}
+                {pin.online && <span aria-label="Online" className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" />}
               </button>
               <button
                 type="button"

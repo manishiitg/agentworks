@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bot, Globe, Lock, MessageSquare, Pin, PinOff, RefreshCw, Search, Users } from 'lucide-react'
-import { orgAgentsApi, type OrgBotFunctionSummary, type OrgSharedBot } from '../../../api/orgAgents'
+import { orgAgentsApi, type OrgBotFunctionSummary, type OrgSharedBot, type OrgSharedBotsResponse } from '../../../api/orgAgents'
 import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../../../components/chat/ReplyQuote'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useChatStore } from '../../../stores/useChatStore'
@@ -38,7 +38,9 @@ export interface OrgAgentDirectAskDetail {
 
 export interface OrganizationAgentsPanelProps {
   unifiedShare?: boolean
+  initialData?: OrgSharedBotsResponse | null
   onUnifiedShareChange?: (on: boolean) => void
+  onLoaded?: (resp: OrgSharedBotsResponse) => void
   onOpenAsk?: (detail: OrgAgentDirectAskDetail) => boolean | void
 }
 
@@ -78,17 +80,21 @@ function audienceBadgeLabel(bot: OrgSharedBot): string {
  */
 export function OrganizationAgentsPanel({
   unifiedShare: initialUnifiedShare,
+  initialData,
   onUnifiedShareChange,
+  onLoaded,
   onOpenAsk,
 }: OrganizationAgentsPanelProps = {}) {
   const closeOrg = useCompanyPageStore(state => state.setOpen)
   const authUserId = useAuthStore(state => state?.user?.id) || ''
   const connections = useConnectedWorkStore(state => state?.connections)
   const selectedProjectId = useProductSurfaceStore(state => state?.selectedWorkProjectId) || ''
-  const [bots, setBots] = useState<OrgSharedBot[]>([])
-  const [serverConnectionId, setServerConnectionId] = useState<string | undefined>(undefined)
-  const [unifiedShare, setUnifiedShare] = useState(Boolean(initialUnifiedShare))
-  const [loading, setLoading] = useState(true)
+  const [bots, setBots] = useState<OrgSharedBot[]>(() => initialData?.bots ?? [])
+  const [serverConnectionId, setServerConnectionId] = useState<string | undefined>(() => initialData?.connection_id)
+  const [unifiedShare, setUnifiedShare] = useState(() =>
+    typeof initialData?.unified_share === 'boolean' ? initialData.unified_share : Boolean(initialUnifiedShare),
+  )
+  const [loading, setLoading] = useState(() => !initialData)
   const [loadError, setLoadError] = useState('')
   const [actionError, setActionError] = useState('')
   const [notice, setNotice] = useState('')
@@ -96,7 +102,16 @@ export function OrganizationAgentsPanel({
   const [filter, setFilter] = useState<BotFilter>('all')
   const [busyId, setBusyId] = useState<string | null>(null)
   // Online Agents v1 (#9057), decided by the server: pins save on the server; filters All, Can ask, I maintain.
-  const [onlineV1, setOnlineV1] = useState(false)
+  const [onlineV1, setOnlineV1] = useState(() => initialData?.online_agents_v1 === true)
+  const unifiedShareRef = useRef(unifiedShare)
+  unifiedShareRef.current = unifiedShare
+  const onUnifiedShareChangeRef = useRef(onUnifiedShareChange)
+  onUnifiedShareChangeRef.current = onUnifiedShareChange
+  const onLoadedRef = useRef(onLoaded)
+  onLoadedRef.current = onLoaded
+  const initialDataRef = useRef(initialData)
+  initialDataRef.current = initialData
+  const hydratedInitialRef = useRef(false)
 
   const pinScope = useMemo(() => {
     const conn = serverConnectionId
@@ -133,19 +148,18 @@ export function OrganizationAgentsPanel({
     if (typeof initialUnifiedShare === 'boolean') setUnifiedShare(initialUnifiedShare)
   }, [initialUnifiedShare])
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    setLoadError('')
-    try {
-      const resp = await orgAgentsApi.list()
+  const applyResponse = useCallback(
+    (resp: OrgSharedBotsResponse) => {
       setBots(resp.bots)
       setOnlineV1(resp.online_agents_v1 === true)
       setServerConnectionId(resp.connection_id)
       const flagOn = resp.unified_share === true
       setUnifiedShare(flagOn)
-      onUnifiedShareChange?.(flagOn)
+      onUnifiedShareChangeRef.current?.(flagOn)
+      onLoadedRef.current?.(resp)
+      const currentConnections = useConnectedWorkStore.getState?.()?.connections
       const conn = resp.connection_id
-        ? (Array.isArray(connections) ? connections.find(c => c.id === resp.connection_id) : undefined)
+        ? (Array.isArray(currentConnections) ? currentConnections.find(c => c.id === resp.connection_id) : undefined)
         : undefined
       const liveScope = resolveSharedPinScope({
         viewer: conn?.user?.id || authUserId,
@@ -162,16 +176,35 @@ export function OrganizationAgentsPanel({
         if (bot.address) updates.set(bot.address, mapped)
       }
       useSharedAgentPinsStore.getState().reconcile(liveScope, liveIds, { source: 'org', updates })
+    },
+    [authUserId, toPinnedOrgAgent],
+  )
+
+  // Keep load's deps independent of unifiedShare/connections/callbacks so flipping unified_share
+  // from the first response never triggers a second /api/org-agents fetch (#9088).
+  const load = useCallback(async () => {
+    setLoading(true)
+    setLoadError('')
+    try {
+      const resp = await orgAgentsApi.list()
+      applyResponse(resp)
     } catch (cause) {
-      setLoadError(errorText(cause, unifiedShare ? 'Could not load organization agents.' : 'Could not load organization bots.'))
+      setLoadError(errorText(cause, unifiedShareRef.current ? 'Could not load organization agents.' : 'Could not load organization bots.'))
     } finally {
       setLoading(false)
     }
-  }, [authUserId, connections, onUnifiedShareChange, toPinnedOrgAgent, unifiedShare])
+  }, [applyResponse])
 
   useEffect(() => {
+    if (hydratedInitialRef.current) return
+    hydratedInitialRef.current = true
+    if (initialDataRef.current) {
+      applyResponse(initialDataRef.current)
+      setLoading(false)
+      return
+    }
     void load()
-  }, [load])
+  }, [applyResponse, load])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -418,7 +451,7 @@ export function OrganizationAgentsPanel({
                   </div>
 
                   <div className="flex flex-wrap gap-1.5">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-400">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[10.5px] font-semibold text-success">
                       <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
                       Online 24/7
                     </span>
@@ -429,7 +462,7 @@ export function OrganizationAgentsPanel({
                       </span>
                     )}
                     {bot.questions_only && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-amber-700 dark:text-amber-400">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-warning/10 px-2 py-0.5 text-[10.5px] font-semibold text-warning">
                         <Lock aria-hidden="true" className="h-2.5 w-2.5" />
                         Fixed questions only
                       </span>
