@@ -50,16 +50,30 @@ func TestAskListRefusesUnauthenticatedAndNonMaintainer(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
 	withMemoryUserDirectory(t, `{"users":[{"id":"viewer","username":"viewer","role":"member","products":["work"]}]}`)
 	activateTestAccounts(t, "viewer")
-	for _, status := range []int{401, 403} {
-		r := httptest.NewRequest(http.MethodGet, "/api/org-agents/project/helper/asks", nil)
-		r = mux.SetURLVars(r, map[string]string{"project": "project", "agent": "helper"})
-		if status == 403 {
-			r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: "viewer"}))
+	for _, suffix := range []string{"", "?thread_id=other"} {
+		for _, status := range []int{401, 403} {
+			r := httptest.NewRequest(http.MethodGet, "/api/org-agents/project/helper/asks"+suffix, nil)
+			r = mux.SetURLVars(r, map[string]string{"project": "project", "agent": "helper"})
+			if status == 403 {
+				r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: "viewer"}))
+			}
+			w := httptest.NewRecorder()
+			f.api.handleAskThreads(w, r)
+			if w.Code != status {
+				t.Fatalf("got %d want %d", w.Code, status)
+			}
 		}
-		w := httptest.NewRecorder()
-		f.api.handleAskThreads(w, r)
-		if w.Code != status {
-			t.Fatalf("got %d want %d", w.Code, status)
-		}
+	}
+}
+func TestAskDetailRetainsSyncedAndPendingWithoutPrivateFields(t *testing.T) {
+	c, main := testAskInbox()
+	c.Messages = append(c.Messages, agentMessage{ID: "later", Sequence: 3, MessageType: "request", Text: "password: omitted", Delivery: "pending"})
+	item, ok := askMailboxItem(c, 1, main, "maker", 2)
+	if !ok || len(item.Details) != 2 || item.Details[0].Answer != "Answer only" || item.Details[1].Question != "Question omitted" || item.Details[1].Answer != "" || len(item.Exchanges) != 0 {
+		t.Fatal("detail and sync projections mixed")
+	}
+	raw, _ := json.Marshal(item.Details)
+	if strings.Contains(string(raw), "password") || strings.Contains(string(raw), "inbox") || !strings.Contains(string(raw), "sent_at") {
+		t.Fatal("unexpected detail fields")
 	}
 }
