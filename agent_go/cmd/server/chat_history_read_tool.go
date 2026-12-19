@@ -80,18 +80,29 @@ func (api *StreamingAPI) chatHistoryForRead(userID, sessionID string) ([]llmtype
 // chatHistoryDataForRead is the saved chat file's bytes, undecoded, so a reader that needs only the newest messages
 // (agent status) decodes just those (#9122).
 func (api *StreamingAPI) chatHistoryDataForRead(userID, sessionID string) ([]byte, error) {
+	return api.chatHistoryDataForReadWith(userID, sessionID, readConversationFileDirect)
+}
+
+// chatHistoryHeaderForRead is the saved chat's header only: every field plus the newest messages (up to 40, marked
+// "history_tail" with "history_total"), without reading the append-only history log. A chat still in the old
+// single-file format comes back whole.
+func (api *StreamingAPI) chatHistoryHeaderForRead(userID, sessionID string) ([]byte, error) {
+	return api.chatHistoryDataForReadWith(userID, sessionID, readConversationFileHeaderDirect)
+}
+
+func (api *StreamingAPI) chatHistoryDataForReadWith(userID, sessionID string, read func(string) ([]byte, error)) ([]byte, error) {
 	var data []byte
 	exists := false
 	var err error
 	if remembered, ok := continuityArchives.Load(sessionID); ok {
-		if data, exists, err = readChatHistoryConversationDataFromPath(remembered.(string)); err != nil || !exists {
+		if data, exists, err = readChatHistoryConversationDataFromPathWith(remembered.(string), read); err != nil || !exists {
 			continuityArchives.Delete(sessionID) // deleted or moved since the handoff
 			data, exists, err = nil, false, nil
 		}
 	}
 	if !exists {
 		if path, ok, findErr := api.liveConversationPath(userID, sessionID, ""); findErr == nil && ok && strings.TrimSpace(path) != "" {
-			data, exists, err = readChatHistoryConversationDataFromPath(path)
+			data, exists, err = readChatHistoryConversationDataFromPathWith(path, read)
 		}
 	}
 	if err != nil {

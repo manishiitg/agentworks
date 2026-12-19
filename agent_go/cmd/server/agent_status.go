@@ -299,15 +299,23 @@ func (api *StreamingAPI) addAgentRecent(row map[string]interface{}, owner string
 	}
 	started := time.Now()
 	var items []agentRecentItem
-	data, err := api.chatHistoryDataForRead(owner, record.SessionID)
+	// Read only the chat's header, which keeps the newest messages, and decode just the ones the row shows (#9122). The
+	// whole record (23 MB for a long chat, 140-170 ms a read) is read only when that tail runs out first.
+	read := "header"
+	data, err := api.chatHistoryHeaderForRead(owner, record.SessionID)
 	if err == nil {
-		// Decode only the newest messages the row shows (#9122); messages= is what a whole-chat decode read before.
 		var total, decoded int
-		if items, total, decoded, err = agentRecentItemsFromJSON(data, recent); err == nil {
-			if took := time.Since(started); took >= agentRecentSlowAfter {
-				logAtMostEvery("agent_recent_slow|"+record.SessionID, time.Minute, "[AGENT_STATUS] event=recent_slow session=%s messages=%d decoded=%d bytes=%d ms=%d",
-					record.SessionID, total, decoded, len(data), took.Milliseconds())
+		var complete bool
+		items, total, decoded, complete, err = agentRecentItemsFromJSON(data, recent)
+		if err == nil && !complete {
+			read = "full"
+			if data, err = api.chatHistoryDataForRead(owner, record.SessionID); err == nil {
+				items, total, decoded, _, err = agentRecentItemsFromJSON(data, recent)
 			}
+		}
+		if took := time.Since(started); err == nil && (took >= agentRecentSlowAfter || read == "full") {
+			logAtMostEvery("agent_recent_slow|"+record.SessionID, time.Minute, "[AGENT_STATUS] event=recent_slow session=%s read=%s messages=%d decoded=%d bytes=%d ms=%d",
+				record.SessionID, read, total, decoded, len(data), took.Milliseconds())
 		}
 	}
 	if err != nil && strings.TrimSpace(record.WorkspacePath) != "" {

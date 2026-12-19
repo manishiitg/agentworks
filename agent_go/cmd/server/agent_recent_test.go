@@ -2,10 +2,13 @@ package server
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/manishiitg/coding-agent-loop/workspace/chatlog"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
@@ -46,9 +49,9 @@ func TestAgentRecentItemsPairsToolResultsAndBlanksSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fromFile, total, decoded, err := agentRecentItemsFromJSON(data, 0)
-	if err != nil {
-		t.Fatal(err)
+	fromFile, total, decoded, complete, err := agentRecentItemsFromJSON(data, 0)
+	if err != nil || !complete {
+		t.Fatal(err, complete)
 	}
 	if !reflect.DeepEqual(fromFile, items) {
 		t.Fatalf("items from the saved file = %+v, want %+v", fromFile, items)
@@ -56,7 +59,45 @@ func TestAgentRecentItemsPairsToolResultsAndBlanksSecrets(t *testing.T) {
 	if total != len(history) || decoded >= total {
 		t.Fatalf("decoded %d of %d messages, want only the newest few", decoded, total)
 	}
-	if all, _, decodedAll, _ := agentRecentItemsFromJSON(data, 100); len(all) != 8 || decodedAll != total {
+	if all, _, decodedAll, _, _ := agentRecentItemsFromJSON(data, 100); len(all) != 8 || decodedAll != total {
 		t.Fatalf("asking for more from the file returned %d items after %d decodes, want 8 after %d", len(all), decodedAll, total)
+	}
+
+	// Agent status read a 23 MB chat whole to show five items (health check 19 Dec): the header's recent tail answers
+	// with the same items from a small fraction of the bytes, and says when it ran out so the caller reads the record.
+	long := []llmtypes.MessageContent{}
+	for i := 0; i < 1000; i++ {
+		long = append(long, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeHuman, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: strings.Repeat("older ask ", 100)}}})
+	}
+	long = append(long, history[1:]...)
+	saved, err := json.Marshal(map[string]any{"session_id": "s", "conversation_history": long})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "builder", "conversation", "session-s-conversation.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := chatlog.Save(path, saved); err != nil {
+		t.Fatal(err)
+	}
+	header, err := chatlog.LoadHeader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := chatlog.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(header)*10 > len(full) {
+		t.Fatalf("header is %d bytes of %d: not a small tail", len(header), len(full))
+	}
+	fromHeader, headerTotal, _, headerComplete, err := agentRecentItemsFromJSON(header, 0)
+	fromFull, _, _, _, fullErr := agentRecentItemsFromJSON(full, 0)
+	if err != nil || fullErr != nil || !headerComplete || headerTotal != len(long) || !reflect.DeepEqual(fromHeader, fromFull) {
+		t.Fatalf("header items = %+v (total %d, complete %v, %v), want %+v", fromHeader, headerTotal, headerComplete, err, fromFull)
+	}
+	if _, _, _, more, err := agentRecentItemsFromJSON(header, agentRecentMax); err != nil || more {
+		t.Fatalf("a tail that runs out before %d items must ask for the whole record (complete=%v, %v)", agentRecentMax, more, err)
 	}
 }
