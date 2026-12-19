@@ -316,53 +316,58 @@ func (api *StreamingAPI) personalMCPSearchWork(ctx context.Context, claims *User
 		if err != nil {
 			return personalMCPSearchWorkReply{}, &companyTeamsRefusal{status: http.StatusBadRequest, code: "invalid_arguments", message: err.Error()}
 		}
-		searchAdmitted, err := crewTeamSearchLoadAdmittedTeams(ctx, claims)
-		if err == nil {
-			filtered := make([]crewTeamSearchAdmittedTeam, 0, len(searchAdmitted))
-			for _, item := range searchAdmitted {
-				if _, ok := allowedSet[item.team.ProjectID]; ok {
-					filtered = append(filtered, item)
+		// Reuse already-loaded teams from personalMCPCollectAdmittedProjects without scanning team-folders a second time.
+		loadedTeams := make([]crewTeam, 0, len(admittedProjects))
+		for _, p := range admittedProjects {
+			if p.HasTeam {
+				loadedTeams = append(loadedTeams, p.Team)
+			}
+		}
+		filtered := crewTeamSearchBuildAdmittedTeams(ctx, claims, loadedTeams)
+		var agg crewTeamSearchAllReply
+		api.crewTeamSearchCollectAllTeams(ctx, claims, filtered, params, time.Now().Add(crewTeamSearchColdWait), &agg)
+		for _, team := range agg.ActiveTeams {
+			if truncated {
+				break
+			}
+			if scope == "all" || scope == "chats" {
+				for _, ch := range team.Chats {
+					if len(hits) >= limit {
+						truncated = true
+						break
+					}
+					agentID := strings.TrimSpace(ch.AgentID)
+					if agentID == "" || strings.Contains(agentID, ":") {
+						continue
+					}
+					snippet := personalMCPScrubSecrets(firstNonEmptyTrimmed(ch.Snippet, ch.Reply, ch.Asked))
+					hits = append(hits, personalMCPSearchHit{
+						Kind:        "chat",
+						ProjectID:   team.ProjectID,
+						ProjectName: team.TeamName,
+						ID:          team.ProjectID + ":" + agentID,
+						Title:       firstNonEmptyTrimmed(ch.AgentName, agentID),
+						Person:      ch.Person,
+						At:          ch.At,
+						Snippet:     personalMCPClipText(snippet, 240),
+					})
 				}
 			}
-			var agg crewTeamSearchAllReply
-			api.crewTeamSearchCollectAllTeams(ctx, claims, filtered, params, time.Now().Add(crewTeamSearchColdWait), &agg)
-			for _, team := range agg.ActiveTeams {
-				if scope == "all" || scope == "chats" {
-					for _, ch := range team.Chats {
-						if len(hits) >= limit {
-							truncated = true
-							break
-						}
-						snippet := personalMCPScrubSecrets(firstNonEmptyTrimmed(ch.Snippet, ch.Reply, ch.Asked))
-						id := firstNonEmptyTrimmed(ch.Address, ch.AgentName)
-						hits = append(hits, personalMCPSearchHit{
-							Kind:        "chat",
-							ProjectID:   team.ProjectID,
-							ProjectName: team.TeamName,
-							ID:          team.ProjectID + ":" + id,
-							Title:       firstNonEmptyTrimmed(ch.AgentName, id),
-							Person:      ch.Person,
-							At:          ch.At,
-							Snippet:     personalMCPClipText(snippet, 240),
-						})
+			if !truncated && (scope == "all" || scope == "knowledge") {
+				for _, doc := range team.Digests {
+					if len(hits) >= limit {
+						truncated = true
+						break
 					}
-				}
-				if scope == "all" || scope == "knowledge" {
-					for _, doc := range team.Digests {
-						if len(hits) >= limit {
-							truncated = true
-							break
-						}
-						hits = append(hits, personalMCPSearchHit{
-							Kind:        "knowledge",
-							ProjectID:   team.ProjectID,
-							ProjectName: team.TeamName,
-							ID:          team.ProjectID + ":" + doc.Source,
-							Title:       firstNonEmptyTrimmed(doc.Section, doc.Source),
-							At:          doc.Date,
-							Snippet:     personalMCPClipText(personalMCPScrubSecrets(doc.Text), 240),
-						})
-					}
+					hits = append(hits, personalMCPSearchHit{
+						Kind:        "knowledge",
+						ProjectID:   team.ProjectID,
+						ProjectName: team.TeamName,
+						ID:          team.ProjectID + ":" + doc.Source,
+						Title:       firstNonEmptyTrimmed(doc.Section, doc.Source),
+						At:          doc.Date,
+						Snippet:     personalMCPClipText(personalMCPScrubSecrets(doc.Text), 240),
+					})
 				}
 			}
 		}
@@ -372,6 +377,9 @@ func (api *StreamingAPI) personalMCPSearchWork(ctx context.Context, claims *User
 		qLower := strings.ToLower(query)
 		if crews, err := api.externalCrewsVisible(ctx, claims, ""); err == nil {
 			for _, c := range crews {
+				if len(hits) >= limit {
+					break
+				}
 				cid := fmt.Sprint(c["id"])
 				if teamFilter != "" {
 					if _, ok := allowedSet[cid]; !ok {
@@ -388,12 +396,12 @@ func (api *StreamingAPI) personalMCPSearchWork(ctx context.Context, claims *User
 				}
 				projName := firstNonEmptyTrimmed(manifest.displayTitle(), cid)
 				for _, d := range res.Dashboards {
+					if !strings.Contains(strings.ToLower(d.Title+" "+d.Description+" "+d.ID), qLower) {
+						continue
+					}
 					if len(hits) >= limit {
 						truncated = true
 						break
-					}
-					if !strings.Contains(strings.ToLower(d.Title+" "+d.Description+" "+d.ID), qLower) {
-						continue
 					}
 					hits = append(hits, personalMCPSearchHit{
 						Kind:        "artifact",

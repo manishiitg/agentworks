@@ -10,7 +10,7 @@ import { CommandRow, CopyButton } from './LocalAgentSetupSteps'
 import api, { externalSkillApi, getApiBaseUrl } from '../../services/api'
 import { copyPersonalMcpStarterPrompt, PERSONAL_MCP_CATCHUP_STARTER_PROMPT } from '../../products/work/personalMcpCatchUp'
 
-interface OAuthConnection { id: string; client_name: string; mode?: 'read_act' | 'read_only'; scopes: string[]; expires_at: string; resource?: string; all_workflows?: boolean }
+interface OAuthConnection { id: string; client_name: string; mode?: 'read_act' | 'read_only'; can_switch_mode?: boolean; scopes: string[]; expires_at: string; resource?: string; all_workflows?: boolean }
 
 function JsonBlock({ json, label, hint }: { json: string; label: string; hint: string }) {
   return <div className="space-y-1">
@@ -167,15 +167,15 @@ export function CliMcpSetupContent({ target = 'agentworks', endpoint }: { target
         {target === 'agentworks' && <details className="rounded-md border border-border p-3 text-xs text-muted-foreground"><summary className="cursor-pointer font-medium text-foreground">Optional: the AgentWorks skill for Claude Code</summary><p className="mt-2">The skill teaches Claude Code how to use the workflow tools. Once {serviceName} is connected, ask Claude to install it; it fetches the text through its own connection, so nothing is public and nothing is pasted.</p><div className="mt-2"><CommandRow label="Tell Claude" command="Install the AgentWorks skill: call get_skill and save its content to ~/.claude/skills/agentworks/SKILL.md" /></div><div className="mt-3 flex flex-wrap gap-2"><Button variant="ghost" size="sm" disabled={skillBusy !== null} onClick={() => void copySkill()}><Copy className="mr-1 h-3.5 w-3.5" />Copy skill text</Button></div>{skillMsg && <p className="mt-2">{skillMsg}</p>}</details>}
       </div>
     </SettingsCard>}
-    {connectionLoadError && <p role="alert" className="text-sm text-amber-600">Connected apps are unavailable. Restart or update the AgentWorks server to use browser sign-in.</p>}
+    {connectionLoadError && <p role="alert" className="text-sm text-warning">Connected apps are unavailable. Restart or update the AgentWorks server to use browser sign-in.</p>}
     {connections.length > 0 && <SettingsCard icon={<Plug className="h-4 w-4 text-primary" />} title="Connected apps" description="Revoke access to an AI app when you are done.">
       <div className="space-y-2">{connections.map(item => {
         const isReadOnly = item.mode === 'read_only'
-        const canSwitchMode = target === 'agentworks' && personalMcpCatchup && item.all_workflows !== false && !item.client_name.startsWith('Agent: ')
+        const canSwitchMode = target === 'agentworks' && personalMcpCatchup && item.can_switch_mode === true
         return <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <span className="min-w-0 truncate">{item.client_name}</span>
-            {target === 'agentworks' && personalMcpCatchup && <span className={`shrink-0 rounded-full px-2 py-px text-[11px] font-medium ${isReadOnly ? 'border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300' : 'border border-primary/30 bg-primary/10 text-primary'}`}>{isReadOnly ? 'Strict Read-only' : 'Read & Act'}</span>}
+            {target === 'agentworks' && personalMcpCatchup && <span className={`shrink-0 rounded-full px-2 py-px text-[11px] font-medium ${isReadOnly ? 'border border-warning/40 bg-warning/10 text-warning' : 'border border-primary/30 bg-primary/10 text-primary'}`}>{isReadOnly ? 'Strict Read-only' : 'Read & Act'}</span>}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {canSwitchMode && <Button variant="ghost" size="sm" disabled={togglingId === item.id} onClick={() => void toggleMode(item)}>{isReadOnly ? 'Switch to Read & Act' : 'Switch to Strict Read-only'}</Button>}

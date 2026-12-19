@@ -788,14 +788,15 @@ func mcpOAuthAudit(grant mcpOAuthGrant, event, reason string) {
 }
 
 type mcpOAuthConnection struct {
-	Resource     string    `json:"resource"`
-	ID           string    `json:"id"`
-	ClientName   string    `json:"client_name"`
-	Mode         string    `json:"mode"`
-	Scopes       []string  `json:"scopes"`
-	WorkflowIDs  []string  `json:"workflow_ids"`
-	AllWorkflows bool      `json:"all_workflows"`
-	ExpiresAt    time.Time `json:"expires_at"`
+	Resource      string    `json:"resource"`
+	ID            string    `json:"id"`
+	ClientName    string    `json:"client_name"`
+	Mode          string    `json:"mode"`
+	CanSwitchMode bool      `json:"can_switch_mode"`
+	Scopes        []string  `json:"scopes"`
+	WorkflowIDs   []string  `json:"workflow_ids"`
+	AllWorkflows  bool      `json:"all_workflows"`
+	ExpiresAt     time.Time `json:"expires_at"`
 }
 
 var errMCPOAuthModeImmutable = errors.New("connection mode cannot be toggled for project-bound or agent-bound connections")
@@ -811,7 +812,7 @@ func mcpOAuthConnectionModeForScopes(scopes []string) string {
 }
 
 func (s *mcpOAuthStore) Connections(ctx context.Context, userID string) ([]mcpOAuthConnection, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT t.family_id,CASE WHEN a.agent_name IS NULL THEN c.name ELSE 'Agent: ' || a.agent_name END,t.scopes,MAX(t.expires_at),t.workflow_ids,t.resource FROM tokens t JOIN clients c ON c.id=t.client_id LEFT JOIN agent_connections a ON a.family_id=t.family_id WHERE t.user_id=? AND t.kind='refresh' AND t.revoked_at IS NULL AND t.expires_at>? GROUP BY t.family_id,c.name,a.agent_name,t.scopes,t.workflow_ids,t.resource ORDER BY MAX(t.expires_at) DESC`, userID, time.Now().Unix())
+	rows, err := s.db.QueryContext(ctx, `SELECT t.family_id,CASE WHEN a.agent_name IS NULL THEN c.name ELSE 'Agent: ' || a.agent_name END,a.agent_name IS NULL,t.scopes,MAX(t.expires_at),t.workflow_ids,t.resource FROM tokens t JOIN clients c ON c.id=t.client_id LEFT JOIN agent_connections a ON a.family_id=t.family_id WHERE t.user_id=? AND t.kind='refresh' AND t.revoked_at IS NULL AND t.expires_at>? GROUP BY t.family_id,c.name,a.agent_name,t.scopes,t.workflow_ids,t.resource ORDER BY MAX(t.expires_at) DESC`, userID, time.Now().Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -821,7 +822,8 @@ func (s *mcpOAuthStore) Connections(ctx context.Context, userID string) ([]mcpOA
 		var c mcpOAuthConnection
 		var scopes, bounds string
 		var expiry int64
-		if err := rows.Scan(&c.ID, &c.ClientName, &scopes, &expiry, &bounds, &c.Resource); err != nil {
+		var isPersonalClient bool
+		if err := rows.Scan(&c.ID, &c.ClientName, &isPersonalClient, &scopes, &expiry, &bounds, &c.Resource); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(scopes), &c.Scopes); err != nil {
@@ -833,7 +835,8 @@ func (s *mcpOAuthStore) Connections(ctx context.Context, userID string) ([]mcpOA
 			return nil, err
 		}
 		_, projectBound := projectMCPAudienceForResource(c.Resource)
-		c.AllWorkflows = !projectBound && len(c.WorkflowIDs) == 0 && !strings.HasPrefix(c.ClientName, "Agent: ")
+		c.AllWorkflows = !projectBound && len(c.WorkflowIDs) == 0 && isPersonalClient
+		c.CanSwitchMode = c.AllWorkflows
 		c.ExpiresAt = time.Unix(expiry, 0)
 		connections = append(connections, c)
 	}
@@ -849,7 +852,9 @@ func (s *mcpOAuthStore) SetFamilyMode(ctx context.Context, family, userID string
 		return "", nil, errMCPOAuthModeImmutable
 	}
 	var agentID string
-	if err := s.db.QueryRowContext(ctx, `SELECT agent_id FROM agent_connections WHERE family_id=?`, family).Scan(&agentID); err == nil && agentID != "" {
+	if err := s.db.QueryRowContext(ctx, `SELECT agent_id FROM agent_connections WHERE family_id=?`, family).Scan(&agentID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", nil, err
+	} else if err == nil && agentID != "" {
 		return "", nil, errMCPOAuthModeImmutable
 	}
 	var workflowIDs []string

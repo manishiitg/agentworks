@@ -932,6 +932,7 @@ func crewTeamSearchExtractAgentHits(
 			for _, m := range res.Matches[:min(len(res.Matches), crewTeamSearchMaxHitsPerAgent)] {
 				hits = append(hits, crewTeamSearchChatHit{
 					Person:        target.personName,
+					AgentID:       target.reg.ID,
 					AgentName:     target.agent.Name,
 					ChatShare:     target.shareLabel,
 					Address:       target.addr,
@@ -951,6 +952,7 @@ func crewTeamSearchExtractAgentHits(
 				tv := views[i]
 				hits = append(hits, crewTeamSearchChatHit{
 					Person:        target.personName,
+					AgentID:       target.reg.ID,
 					AgentName:     target.agent.Name,
 					ChatShare:     target.shareLabel,
 					Address:       target.addr,
@@ -1479,13 +1481,24 @@ func crewTeamSearchLoadAdmittedTeams(ctx context.Context, claims *UserClaims) ([
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	var admitted []crewTeamSearchAdmittedTeam
+	teams := make([]crewTeam, 0, len(entries))
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
 		t, readErr := readCrewTeam(entry.Name())
-		if readErr != nil || !crewTeamReachOpen(t, claims.UserID) || !crewTeamClaims(claims, t.ProjectID, false) {
+		if readErr != nil {
+			continue
+		}
+		teams = append(teams, t)
+	}
+	return crewTeamSearchBuildAdmittedTeams(ctx, claims, teams), nil
+}
+
+func crewTeamSearchBuildAdmittedTeams(ctx context.Context, claims *UserClaims, teams []crewTeam) []crewTeamSearchAdmittedTeam {
+	var admitted []crewTeamSearchAdmittedTeam
+	for _, t := range teams {
+		if !crewTeamReachOpen(t, claims.UserID) || !crewTeamClaims(claims, t.ProjectID, false) {
 			continue
 		}
 		people := teamAgentsByPerson(ctx, t, claims.UserID)
@@ -1515,7 +1528,7 @@ func crewTeamSearchLoadAdmittedTeams(ctx context.Context, claims *UserClaims) ([
 		}
 		return admitted[i].team.ProjectID < admitted[j].team.ProjectID
 	})
-	return admitted, nil
+	return admitted
 }
 
 type crewTeamSearchAllTotals struct {

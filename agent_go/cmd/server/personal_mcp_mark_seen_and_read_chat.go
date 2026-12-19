@@ -318,7 +318,12 @@ func (api *StreamingAPI) personalMCPMarkSeen(ctx context.Context, claims *UserCl
 		state, err := readTeamCatchUpUserState(dir, viewer)
 		if err != nil {
 			lock.Unlock()
-			continue
+			log.Printf("[TEAM_CATCH_UP] event=seen_write_failed project=%s user=%s err=%v", teamLogID(projectID), logUsernameForUserID(viewer), err)
+			return personalMCPMarkSeenReply{}, &companyTeamsRefusal{
+				status:  http.StatusInternalServerError,
+				code:    "write_failed",
+				message: "Could not read your seen state. Try again.",
+			}
 		}
 		if state.Seen == nil {
 			state.Seen = map[string]int64{}
@@ -341,10 +346,26 @@ func (api *StreamingAPI) personalMCPMarkSeen(ctx context.Context, claims *UserCl
 		if changed > 0 {
 			state.UpdatedAt = nowStr
 			userPath := teamCatchUpUserFilePath(dir, viewer)
-			if os.MkdirAll(filepath.Dir(userPath), 0o700) == nil && fsutil.WriteJSONAtomic(userPath, state, 0o600) == nil {
-				updatedProjects++
-				updatedPeople += changed
+			if err := os.MkdirAll(filepath.Dir(userPath), 0o700); err != nil {
+				lock.Unlock()
+				log.Printf("[TEAM_CATCH_UP] event=seen_write_failed project=%s user=%s err=%v", teamLogID(projectID), logUsernameForUserID(viewer), err)
+				return personalMCPMarkSeenReply{}, &companyTeamsRefusal{
+					status:  http.StatusInternalServerError,
+					code:    "write_failed",
+					message: "Could not save your seen state. Try again.",
+				}
 			}
+			if err := fsutil.WriteJSONAtomic(userPath, state, 0o600); err != nil {
+				lock.Unlock()
+				log.Printf("[TEAM_CATCH_UP] event=seen_write_failed project=%s user=%s err=%v", teamLogID(projectID), logUsernameForUserID(viewer), err)
+				return personalMCPMarkSeenReply{}, &companyTeamsRefusal{
+					status:  http.StatusInternalServerError,
+					code:    "write_failed",
+					message: "Could not save your seen state. Try again.",
+				}
+			}
+			updatedProjects++
+			updatedPeople += changed
 		}
 		lock.Unlock()
 		log.Printf("[TEAM_CATCH_UP] event=seen_updated project=%s user=%s people=%d changed=%d", teamLogID(projectID), logUsernameForUserID(viewer), len(people), changed)

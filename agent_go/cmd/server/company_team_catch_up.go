@@ -66,7 +66,8 @@ func (api *StreamingAPI) companyTeamCatchUp(ctx context.Context, claims *UserCla
 	if claims != nil {
 		viewer = claims.UserID
 	}
-	if strings.EqualFold(strings.TrimSpace(period), "today") {
+	rawPeriod := strings.TrimSpace(period)
+	if strings.EqualFold(rawPeriod, "today") {
 		period = "day"
 	}
 	period, label, _ := crewTeamOverviewWindow(period)
@@ -108,9 +109,12 @@ func (api *StreamingAPI) companyTeamCatchUp(ctx context.Context, claims *UserCla
 	var picked companyTeam
 	found := false
 	switch {
-	case strings.EqualFold(team, "all") || (team == "" && len(mine) > 1 && personalMCPCatchUpOn()):
+	case (strings.EqualFold(team, "all") || (team == "" && len(mine) > 1)) && personalMCPCatchUpOn():
 		// Multi-Team catch up (#8986): delegate to the unified pure-read aggregator instead of refusing 400 no_team.
-		since := period
+		since := rawPeriod
+		if strings.EqualFold(since, "today") {
+			since = "day"
+		}
 		if since == "" {
 			since = "unread"
 		}
