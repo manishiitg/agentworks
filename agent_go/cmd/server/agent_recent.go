@@ -58,23 +58,31 @@ func agentRecentItems(history []llmtypes.MessageContent, n int) []agentRecentIte
 // agentRecentItemsFromJSON is agentRecentItems over a saved chat file. It splits the history into raw messages and
 // decodes only the newest ones it needs, so agent status no longer decodes a whole long chat per read (#9122).
 // total is the history's message count (what a full decode read before), decoded what this read decoded.
-func agentRecentItemsFromJSON(data []byte, n int) (items []agentRecentItem, total, decoded int, err error) {
+// complete is false when data is a header's recent tail ("history_tail") that ran out before n items were found: the
+// caller then reads the whole record.
+func agentRecentItemsFromJSON(data []byte, n int) (items []agentRecentItem, total, decoded int, complete bool, err error) {
 	var record struct {
 		History []json.RawMessage `json:"conversation_history"`
+		Tail    bool              `json:"history_tail"`
+		Total   int               `json:"history_total"`
 	}
 	if err := json.Unmarshal(data, &record); err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, false, err
+	}
+	total = len(record.History)
+	if record.Tail && record.Total > total {
+		total = record.Total
 	}
 	w := newAgentRecentWalk(n)
 	for i := len(record.History) - 1; i >= 0 && !w.full(); i-- {
 		var message llmtypes.MessageContent
 		if err := json.Unmarshal(record.History[i], &message); err != nil {
-			return nil, len(record.History), decoded, err
+			return nil, total, decoded, false, err
 		}
 		decoded++
 		w.add(message)
 	}
-	return w.items(), len(record.History), decoded, nil
+	return w.items(), total, decoded, w.full() || total <= len(record.History), nil
 }
 
 // agentRecentWalk collects recent items one message at a time, newest first.

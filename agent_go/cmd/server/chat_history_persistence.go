@@ -3706,6 +3706,12 @@ func readChatHistoryConversationHeaderDataFromPath(normalizedPath string) ([]byt
 }
 
 func readChatHistoryConversationDataFromPath(normalizedPath string) ([]byte, bool, error) {
+	return readChatHistoryConversationDataFromPathWith(normalizedPath, readConversationFileDirect)
+}
+
+// readChatHistoryConversationDataFromPathWith reads a local chat file with read (the whole record, or only its header
+// for a reader that needs just the newest messages); a chat not on local disk is read whole from the workspace.
+func readChatHistoryConversationDataFromPathWith(normalizedPath string, read func(string) ([]byte, error)) ([]byte, bool, error) {
 	normalizedPath = chatHistoryStoragePath(normalizedPath)
 	normalizedPath = strings.TrimSpace(filepath.ToSlash(normalizedPath))
 	if normalizedPath == "" {
@@ -3715,7 +3721,7 @@ func readChatHistoryConversationDataFromPath(normalizedPath string) ([]byte, boo
 	if resolveErr != nil {
 		return nil, false, resolveErr
 	}
-	if localData, err := readConversationFileDirect(localPath); err == nil {
+	if localData, err := read(localPath); err == nil {
 		return localData, true, nil
 	} else if !os.IsNotExist(err) {
 		return nil, false, err
