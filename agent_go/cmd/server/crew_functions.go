@@ -512,14 +512,28 @@ type crewFunctionCall struct {
 	Actor       string `json:"actor,omitempty"`
 	RequestedBy string `json:"requested_by,omitempty"`
 	ApprovedBy  string `json:"approved_by,omitempty"`
+	// Approval gate state persisted so a paused call survives restarts and runs at most once (#9151).
+	ApprovalRequired       bool                   `json:"approval_required,omitempty"`
+	ApprovalState          string                 `json:"approval_state,omitempty"`
+	ApprovalCardID         string                 `json:"approval_card_id,omitempty"`
+	ApprovalInboxID        string                 `json:"approval_inbox_id,omitempty"`
+	ApprovalExpiresAt      time.Time              `json:"approval_expires_at,omitempty"`
+	ApprovalMaintainers    []string               `json:"approval_maintainers,omitempty"`
+	ApprovalArgs           map[string]interface{} `json:"approval_args,omitempty"`
+	ApprovalTimeoutSeconds int                    `json:"approval_timeout_seconds,omitempty"`
+	ApprovalDispatched     bool                   `json:"approval_dispatched,omitempty"`
+	CallerSessionID        string                 `json:"caller_session_id,omitempty"`
+	CallerSessionOwner     string                 `json:"caller_session_owner,omitempty"`
+	CallerWorkspacePath    string                 `json:"caller_workspace_path,omitempty"`
 
 	// argsKey identifies the exact arguments, for joining identical calls.
-	argsKey       string
-	target        triggerTarget
-	caller        triggerLinkCaller
-	done          chan struct{}
-	closed        bool
-	admissionHeld bool
+	argsKey            string
+	target             triggerTarget
+	caller             triggerLinkCaller
+	done               chan struct{}
+	closed             bool
+	admissionHeld      bool
+	approvalTimerArmed bool
 	// onLate tells the caller's chat about a late answer.
 	onLate func()
 	// poll is captured at start so a supervisor never reads the package
@@ -587,7 +601,29 @@ func loadSavedCrewFunctionCall(id string) *crewFunctionCall {
 	if json.Unmarshal([]byte(raw), call) != nil || call.ID != id {
 		return nil
 	}
-	call.UserID, call.CallerPath, call.done, call.closed = index.UserID, index.CallerPath, make(chan struct{}), true
+	call.UserID, call.CallerPath, call.done = index.UserID, index.CallerPath, make(chan struct{})
+	if call.Status == crewFunctionStatusAwaitingApproval && call.ApprovalState == functionApprovalPending && !call.ApprovalDispatched {
+		rebuildSavedFunctionCallTarget(call)
+		crewFunctionCalls.Lock()
+		if existing := crewFunctionCalls.m[id]; existing != nil {
+			crewFunctionCalls.Unlock()
+			return existing
+		}
+		crewFunctionCalls.m[id] = call
+		crewFunctionCalls.Unlock()
+		if !call.ApprovalExpiresAt.IsZero() && !time.Now().UTC().Before(call.ApprovalExpiresAt) {
+			if runningServerAPI != nil {
+				runningServerAPI.expireFunctionApprovalCall(call)
+			} else {
+				var nilAPI *StreamingAPI
+				nilAPI.expireFunctionApprovalCall(call)
+			}
+		} else if runningServerAPI != nil {
+			runningServerAPI.armFunctionApprovalExpiry(call)
+		}
+		return call
+	}
+	call.closed = true
 	close(call.done)
 	if !call.terminalLocked() || (call.TimedOut && !call.Late) {
 		call.Status = "failed"
@@ -740,6 +776,16 @@ func (c *crewFunctionCall) snapshot() map[string]interface{} {
 	}
 	if c.Late {
 		out["late"] = true
+	}
+	if c.Status == crewFunctionStatusAwaitingApproval {
+		out["approval_state"] = c.ApprovalState
+		if c.ApprovalCardID != "" {
+			out["approval_card_id"] = c.ApprovalCardID
+		}
+		if !c.ApprovalExpiresAt.IsZero() {
+			out["approval_expires_at"] = c.ApprovalExpiresAt.Format(time.RFC3339)
+		}
+		out["note"] = "Waiting for a maintainer to approve this function via Needs you before it runs."
 	}
 	if c.Joined > 0 {
 		out["joined"] = c.Joined
@@ -951,9 +997,13 @@ func (api *StreamingAPI) startCrewFunctionCall(ctx context.Context, userID strin
 	}
 	if call != nil {
 		attr := attributionForCrewFunctionCall(call)
-		log.Printf("[CREW_FUNCTION] event=call_admitted call=%s function=%q caller_kind=%s caller=%s target_kind=%s target=%s user=%s actor=%s requested_by=%s approved_by=%s run_mode=%t",
-			call.ID, fn.Name, caller.Stamp.Type, caller.Stamp.ID, target.Kind, target.stampID(), logUsernameForUserID(userID), attr.Actor, attributionPersonLogLabel(attr.RequestedBy), attributionPersonLogLabel(attr.ApprovedBy), call.RunMode)
-		logFunctionRunEvent(call, "started", "")
+		if call.Status == crewFunctionStatusAwaitingApproval {
+			log.Printf("[CREW_FUNCTION] event=call_awaiting_approval call=%s function=%q caller_kind=%s caller=%s target_kind=%s target=%s user=%s actor=%s requested_by=%s card=%s",
+				call.ID, fn.Name, caller.Stamp.Type, caller.Stamp.ID, target.Kind, target.stampID(), logUsernameForUserID(userID), attr.Actor, attributionPersonLogLabel(attr.RequestedBy), call.ApprovalCardID)
+		} else {
+			log.Printf("[CREW_FUNCTION] event=call_admitted call=%s function=%q caller_kind=%s caller=%s target_kind=%s target=%s user=%s actor=%s requested_by=%s approved_by=%s run_mode=%t",
+				call.ID, fn.Name, caller.Stamp.Type, caller.Stamp.ID, target.Kind, target.stampID(), logUsernameForUserID(userID), attr.Actor, attributionPersonLogLabel(attr.RequestedBy), attributionPersonLogLabel(attr.ApprovedBy), call.RunMode)
+		}
 	}
 	return call, nil
 }
@@ -1074,6 +1124,11 @@ func (api *StreamingAPI) startCrewFunctionCallChecked(ctx context.Context, userI
 		return nil, fmt.Errorf("function %s has no saved identity", fn.Name)
 	}
 
+	callerSessionOwner, callerWorkspacePath := "", ""
+	if callerSession != "" && api != nil {
+		callerSessionOwner = api.mcpSessionPerson(callerSession)
+		callerWorkspacePath = api.projectRootForSession(callerSession)
+	}
 	now := time.Now().UTC()
 	call := &crewFunctionCall{
 		ID: id, Function: fn.Name, UserID: userID,
@@ -1083,6 +1138,7 @@ func (api *StreamingAPI) startCrewFunctionCallChecked(ctx context.Context, userI
 		ResultSchema: fn.ResultSchema, CreatedAt: now, UpdatedAt: now,
 		SubmissionID: submissionID, ArgumentsKey: crewFunctionArgumentsFingerprint(argsKey),
 		CallerChat: callerChat, CallerChatSession: callerChatSession, TargetChat: targetChat, TargetChatSession: targetChatSession,
+		CallerSessionID: callerSession, CallerSessionOwner: callerSessionOwner, CallerWorkspacePath: callerWorkspacePath,
 		target: target, caller: caller, done: make(chan struct{}), poll: triggerTargetPollInterval,
 		argsKey: argsKey,
 		RunMode: crewRunModeFromContext(ctx), admissionHeld: target.Kind == triggerCallerCrew,
@@ -1094,12 +1150,86 @@ func (api *StreamingAPI) startCrewFunctionCallChecked(ctx context.Context, userI
 	}
 	call.ExecutionScope, _ = ctx.Value(structuredFunctionExecutionScopeKey{}).(string)
 	call.Publication = fn.publication
-	fromPath := caller.Path
 
+	needsApproval := false
+	var approvalMaintainers []string
+	if fn.RequireApproval {
+		approvalMaintainers = functionTargetMaintainers(ctx, target)
+		if !callerIsFunctionMaintainer(userID, approvalMaintainers) {
+			if len(approvalMaintainers) == 0 {
+				logFunctionApprovalEvent(call, "denied", "no_active_maintainer")
+				return nil, fmt.Errorf("function %q requires maintainer approval, but no active maintainer is available", fn.Name)
+			}
+			needsApproval = true
+			call.admissionHeld = false
+		}
+	}
+
+	crewFunctionCalls.Lock()
+	if submissionID != "" {
+		if existing, found, err := inMemoryCrewFunctionSubmissionLocked(userID, caller.Stamp, agentProfileRuntimeWorkspace(userID, caller.Path), callerChat, submissionID, target, fn.Name, argsKey); err != nil || found {
+			crewFunctionCalls.Unlock()
+			return existing, err
+		}
+	}
+	if !needsApproval {
+		if err := admitStructuredFunctionLocked(call); err != nil {
+			crewFunctionCalls.Unlock()
+			return nil, err
+		}
+	}
+	crewFunctionCalls.m[id] = call
+	crewFunctionCalls.Unlock()
+	if target.Kind == triggerCallerCrew {
+		go sweepStructuredFunctionOutputs(call.TargetPath)
+	}
+	if submissionID != "" {
+		if err := saveCrewFunctionSubmission(ctx, call, caller.Stamp); err != nil {
+			releaseStructuredFunctionAdmission(call)
+			call.finish("failed", nil, "cannot record submission_id: "+err.Error())
+			return nil, fmt.Errorf("cannot record submission_id: %w", err)
+		}
+	}
+	if needsApproval {
+		if err := api.pauseCrewFunctionForApproval(ctx, call, args, approvalMaintainers, timeout); err != nil {
+			call.finish("failed", nil, "cannot request maintainer approval: "+err.Error())
+			return nil, fmt.Errorf("cannot request maintainer approval: %w", err)
+		}
+		return call, nil
+	}
+	if err := api.dispatchCrewFunctionCallNow(ctx, call, fn, args, timeout); err != nil {
+		if call.settled() {
+			return call, nil
+		}
+		return nil, err
+	}
+	return call, nil
+}
+
+// dispatchCrewFunctionCallNow writes admission/output records, dispatches one
+// admitted function call to its Crew or workflow target, and starts its
+// supervisor. Used both for immediate calls and for approved gated calls.
+func (api *StreamingAPI) dispatchCrewFunctionCallNow(ctx context.Context, call *crewFunctionCall, fn crewFunction, args map[string]interface{}, timeout time.Duration) error {
+	target := call.target
+	caller := call.caller
+	fromPath := caller.Path
+	if target.Kind == triggerCallerCrew {
+		crewFunctionCalls.Lock()
+		if !call.admissionHeld {
+			call.admissionHeld = true
+			if err := admitStructuredFunctionLocked(call); err != nil {
+				call.admissionHeld = false
+				crewFunctionCalls.Unlock()
+				call.finish("failed", nil, err.Error())
+				return err
+			}
+		}
+		crewFunctionCalls.Unlock()
+	}
 	body := map[string]interface{}{
 		"task":    crewFunctionTaskText(call, fn, args),
 		"from":    map[string]interface{}{"kind": caller.Stamp.Type, "name": caller.Label, "workspace_path": fromPath},
-		"payload": map[string]interface{}{"function": fn.Name, "call_id": id, "args": args},
+		"payload": map[string]interface{}{"function": fn.Name, "call_id": call.ID, "args": args},
 	}
 	if call.TabName != "" {
 		body["function_tab"] = call.TabName // read, and removed, by dispatchTargetTrigger
@@ -1111,43 +1241,15 @@ func (api *StreamingAPI) startCrewFunctionCallChecked(ctx context.Context, userI
 		// whoever calls it (PLAT-812). Only the free-text ask stays a Run-mode turn.
 		body["run_as_owner"] = true // read, and removed, by dispatchTargetTrigger
 	}
-	crewFunctionCalls.Lock()
-	if submissionID != "" {
-		if existing, found, err := inMemoryCrewFunctionSubmissionLocked(userID, caller.Stamp, agentProfileRuntimeWorkspace(userID, caller.Path), callerChat, submissionID, target, fn.Name, argsKey); err != nil || found {
-			crewFunctionCalls.Unlock()
-			return existing, err
-		}
-	}
-	if err := admitStructuredFunctionLocked(call); err != nil {
-		crewFunctionCalls.Unlock()
-		return nil, err
-	}
-	crewFunctionCalls.m[id] = call
-	crewFunctionCalls.Unlock()
-	if target.Kind == triggerCallerCrew {
-		go sweepStructuredFunctionOutputs(call.TargetPath)
-	}
 	if err := persistStructuredFunctionAdmission(ctx, call); err != nil {
 		releaseStructuredFunctionAdmission(call)
 		call.finish("failed", nil, "cannot save function admission: "+err.Error())
-		return nil, fmt.Errorf("cannot save function admission: %w", err)
+		return fmt.Errorf("cannot save function admission: %w", err)
 	}
-	if err := writeFileToWorkspace(ctx, call.outputFolder()+"/.output", "Function outputs for "+id+"\n"); err != nil {
+	if err := writeFileToWorkspace(ctx, call.outputFolder()+"/.output", "Function outputs for "+call.ID+"\n"); err != nil {
 		releaseStructuredFunctionAdmission(call)
 		call.finish("failed", nil, "cannot create function output folder: "+err.Error())
-		return call, nil
-	}
-	if submissionID != "" {
-		if err := saveCrewFunctionSubmission(ctx, call, caller.Stamp); err != nil {
-			// Another retry may have joined this in-memory call while the
-			// submission index was being written. Settle it so that retry's
-			// call_id cannot hang or disappear under its feet.
-			releaseStructuredFunctionAdmission(call)
-			call.finish("failed", nil, "cannot record submission_id: "+err.Error())
-			return nil, fmt.Errorf("cannot record submission_id: %w", err)
-		}
-		call.saveIndex()
-		call.persist()
+		return nil
 	}
 	var delivery internalTriggerDeliveryResult
 	var err error
@@ -1155,19 +1257,19 @@ func (api *StreamingAPI) startCrewFunctionCallChecked(ctx context.Context, userI
 		// Inputs are checked here, before anything runs: a missing or unknown
 		// input comes straight back to the caller.
 		_, delivery, err = api.scheduler.dispatchWorkflowFunction(ctx, workflowFunctionCall{
-			WorkflowID: target.Manifest.ID, Function: fn.Name, Caller: caller.Stamp, DeliveryID: id, Args: args,
-			Payload: map[string]interface{}{"call_id": id, "from": body["from"]},
+			WorkflowID: target.Manifest.ID, Function: fn.Name, Caller: caller.Stamp, DeliveryID: call.ID, Args: args,
+			Payload: map[string]interface{}{"call_id": call.ID, "from": body["from"]},
 		})
 		if err != nil {
 			err = crewWorkflowRunError(err)
 		}
 	} else {
-		delivery, err = api.dispatchTargetTrigger(context.WithValue(ctx, declaredFunctionDispatchKey{}, call), userID, caller, target, triggerID, id, crewFunctionEvent, body)
+		delivery, err = api.dispatchTargetTrigger(context.WithValue(ctx, declaredFunctionDispatchKey{}, call), call.UserID, caller, target, call.TriggerID, call.ID, crewFunctionEvent, body)
 	}
 	if err != nil {
 		releaseStructuredFunctionAdmission(call)
 		call.finish("failed", nil, err.Error())
-		return call, nil
+		return nil
 	}
 
 	call.mu.Lock()
@@ -1175,8 +1277,9 @@ func (api *StreamingAPI) startCrewFunctionCallChecked(ctx context.Context, userI
 	call.mu.Unlock()
 	call.saveIndex()
 	call.persist()
+	logFunctionRunEvent(call, "started", "")
 	go api.superviseCrewFunctionCall(call, timeout)
-	return call, nil
+	return nil
 }
 
 // superviseCrewFunctionCall watches the call's trigger run. A workflow run's
@@ -1645,11 +1748,13 @@ func (api *StreamingAPI) registerCrewFunctionToolSet(registrar definitionToolReg
 		}
 		response := call.snapshot()
 		addFunctionCallPending(response, call)
-		response["status"] = "running"
-		if _, joined := response["joined"]; !joined {
-			response["note"] = "Started; the target is working on it. Poll with functions action=status, or ask a project target for an update with ask_function_update. Do not call again for the same work."
-			if options.ExecutionScope != "" {
-				response["note"] = "Started; poll functions action=status until the target finishes. Do not call again for the same work."
+		if response["status"] != crewFunctionStatusAwaitingApproval {
+			response["status"] = "running"
+			if _, joined := response["joined"]; !joined {
+				response["note"] = "Started; the target is working on it. Poll with functions action=status, or ask a project target for an update with ask_function_update. Do not call again for the same work."
+				if options.ExecutionScope != "" {
+					response["note"] = "Started; poll functions action=status until the target finishes. Do not call again for the same work."
+				}
 			}
 		}
 		if notify {

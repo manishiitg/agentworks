@@ -140,6 +140,9 @@ type agentMessage struct {
 	ExpiresAt   time.Time `json:"expires_at,omitempty"`
 	// WorkerQuestion: a worker chat's question to its parent (worker_chats.go); the task waits on the parent.
 	WorkerQuestion bool `json:"worker_question,omitempty"`
+	// FunctionApprovalCallID links a Needs-you approval card to a paused published Function call (#9151).
+	FunctionApprovalCallID string   `json:"function_approval_call_id,omitempty"`
+	RecipientUserIDs       []string `json:"recipient_user_ids,omitempty"`
 
 	// Captured only from authenticated claims. It can narrow, never grant, file access.
 	SenderFileGuard *wf.FolderGuard `json:"sender_file_guard,omitempty"`

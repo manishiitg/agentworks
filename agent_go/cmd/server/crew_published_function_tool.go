@@ -74,7 +74,8 @@ func (api *StreamingAPI) registerCrewPublishedFunctionTools(registrar definition
 			}
 			submissionID, _ := args["submission_id"].(string)
 			// A call outlives this chat turn, so it must not be cancelled with it.
-			call, err := api.startCrewFunctionCall(context.WithoutCancel(ctx), claims.UserID, externalCrewCaller(claims), target, fn, callArgs, externalCrewCallTimeout, submissionID)
+			callCtx := context.WithValue(context.WithoutCancel(ctx), structuredFunctionCallerSessionKey{}, sessionID)
+			call, err := api.startCrewFunctionCall(callCtx, claims.UserID, externalCrewCaller(claims), target, fn, callArgs, externalCrewCallTimeout, submissionID)
 			if err != nil {
 				return "", err
 			}
