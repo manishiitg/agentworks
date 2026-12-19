@@ -2277,6 +2277,13 @@ func (api *StreamingAPI) registerAgentMessagingTools(registrar definitionToolReg
 			}
 			if (agentMessageAskArgs(args) || agentMessageQueueArgs(args)) && id == "" {
 				target, err = crewTeamAskTarget(ctx, crewTeamViewer(ctx, userID), target, stringToolArg(args, "offline"))
+				var choice crewTeamOfflineChoiceNeeded
+				if errors.As(err, &choice) {
+					if out, ok := tryAsleepMacCopyAnswer(ctx, crewTeamViewer(ctx, userID), choice, stringToolArg(args, "message")); ok {
+						raw, mErr := json.Marshal(out)
+						return string(raw), mErr
+					}
+				}
 				if err != nil {
 					return "", err
 				}

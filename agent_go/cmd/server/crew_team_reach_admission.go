@@ -150,6 +150,9 @@ func crewTeamRouteAsk(ctx context.Context, t crewTeam, row crewTeamReachableAgen
 		reason := "away"
 		if offFor >= crewTeamAwayGrace {
 			reason = "caller_wait"
+			if askThreadsEnabled() && !IsLocalMode() {
+				log.Printf("[ASK_ASLEEP_MAC] project=%s agent=%s caller=%s outcome=waited copy_age=skipped reason=caller_wait", t.ProjectID, row.ID, viewer)
+			}
 		}
 		log.Printf("[TEAM_AGENT_REACH] project=%s agent=%s caller=%s event=ask route=source reason=%s offline_for=%s", t.ProjectID, row.ID, viewer, reason, offFor)
 		return nil
