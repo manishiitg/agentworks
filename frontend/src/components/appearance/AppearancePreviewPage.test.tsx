@@ -77,6 +77,7 @@ it('toggles the stub right panel and its html hook', async () => {
     expect(menuItems.length).toBe(3)
     expect(menuItems.every(item => item.tabIndex === 0)).toBe(true)
     expect(host.querySelector('[data-chat-find-scope] .conversation-markdown')).not.toBeNull()
+    expect(host.querySelectorAll('[data-chat-find-scope] .conversation-markdown :not(pre) > code').length).toBeGreaterThanOrEqual(5)
     expect(host.querySelector('[data-testid="transcript-user-bubble"]')).not.toBeNull()
     expect(host.querySelector('[data-theme-control="input"]')).not.toBeNull()
     expect(host.querySelector('[data-theme-control="select"]')).not.toBeNull()

@@ -702,6 +702,7 @@ func (api *StreamingAPI) appearanceResponse(w http.ResponseWriter, r *http.Reque
 			out := map[string]any{"summary": "Preview ready. Open /appearance/preview (add ?mode=light or ?mode=dark) in the browser to check it on sample content; the person's look is unchanged. Read again for last_report.preview.", "preview": label}
 			if preview != nil {
 				if warnings := appearanceThemeWarnings(*preview); len(warnings) > 0 {
+					log.Printf("[APPEARANCE_CSS] event=warnings operation=%s theme=%q count=%d boxed_inline_code=%t", request.Operation, preview.Name, len(warnings), appearanceHasBoxedInlineCode(preview.CSS))
 					out["warnings"] = warnings
 				}
 			}
@@ -720,6 +721,7 @@ func (api *StreamingAPI) appearanceResponse(w http.ResponseWriter, r *http.Reque
 			out := map[string]any{"summary": summary, "current": map[string]any{"name": doc.Current.Name, "mode": doc.Current.Mode, "follow_system": doc.Current.FollowSystem}, "changed_fields": changed}
 			if request.Operation == "apply" || request.Operation == "save" {
 				if warnings := appearanceThemeWarnings(doc.Current); len(warnings) > 0 {
+					log.Printf("[APPEARANCE_CSS] event=warnings operation=%s theme=%q count=%d boxed_inline_code=%t", request.Operation, doc.Current.Name, len(warnings), appearanceHasBoxedInlineCode(doc.Current.CSS))
 					out["warnings"] = warnings
 				}
 			}
