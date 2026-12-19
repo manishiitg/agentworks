@@ -1471,7 +1471,11 @@ func (api *StreamingAPI) registerAgentProfileTools(registrar definitionToolRegis
 			if callerID == "" {
 				callerID = userID
 			}
-			if err := api.registerCrewPublishedFunctionTools(registrar, callerID, sessionID, workspacePath); err != nil {
+			trustedInbox := ""
+			if len(req) > 0 {
+				trustedInbox = strings.TrimSpace(req[0].AgentMessageInbox)
+			}
+			if err := api.registerCrewPublishedFunctionTools(registrar, callerID, sessionID, workspacePath, trustedInbox); err != nil {
 				return err
 			}
 		}

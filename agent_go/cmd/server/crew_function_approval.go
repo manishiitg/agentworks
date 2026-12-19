@@ -21,6 +21,17 @@ const (
 	functionApprovalExpired  = "expired"
 )
 
+// structuredFunctionCallerAskKey carries trusted Ask-thread resume context
+// (receiving inbox + read-only flag) from registerCrewPublishedFunctionTools
+// into startCrewFunctionCall so approval resume stays on the exact receiving
+// execution session and never widens into Builder mode or wakes Main (#9151/#9153).
+type structuredFunctionCallerAskKey struct{}
+
+type structuredFunctionCallerAsk struct {
+	InboxID     string
+	AskReadOnly bool
+}
+
 // functionApprovalResumeHook is an optional seam for tests and future Ask-thread
 // callers to customize how an asker's chat is resumed after a gated Function is
 // approved, denied, or expires. Returning true means the hook handled delivery.
@@ -433,6 +444,93 @@ func formatApprovedFunctionResumeMessage(call *crewFunctionCall, snap map[string
 	return fmt.Sprintf("[Function approval update] %s approved function %q (call %s) and it completed.\n\nResult:\n%s", approver, call.Function, call.ID, body)
 }
 
+// verifyFunctionApprovalAskInbox checks that sessionID is still the receiving
+// execution session bound to inboxID (never the publisher's AskMainSession),
+// returning the session owner if resolved from the mailbox.
+func verifyFunctionApprovalAskInbox(ctx context.Context, inboxID, sessionID string) (owner string, ok bool, reason string) {
+	inboxID = strings.TrimSpace(inboxID)
+	sessionID = strings.TrimSpace(sessionID)
+	if inboxID == "" || sessionID == "" {
+		return "", false, "missing_inbox_or_session"
+	}
+	s, err := readAgentMessageSnapshot(ctx)
+	if err != nil {
+		return "", false, "mailbox_unavailable"
+	}
+	for _, c := range s.Conversations {
+		if c.ID != inboxID {
+			continue
+		}
+		for _, e := range c.Endpoints {
+			if e.ReplyInbox != inboxID {
+				continue
+			}
+			if e.Session != sessionID {
+				return "", false, "inbox_session_mismatch"
+			}
+			if boundAskThread(e) && e.AskMainSession != "" && e.Session == e.AskMainSession {
+				return "", false, "ask_main_session_refused"
+			}
+			return strings.TrimSpace(e.UserID), true, ""
+		}
+		return "", false, "inbox_endpoint_missing"
+	}
+	return "", false, "inbox_not_found"
+}
+
+// buildFunctionApprovalResumeRequest constructs the queued continuation turn
+// for call.CallerSessionID. Ask-origin calls strictly preserve CrewAskReadOnly,
+// PinRunMode, guest/asker attribution, and the trusted ReplyInbox, and fail
+// closed if the receiving inbox no longer binds call.CallerSessionID.
+func (api *StreamingAPI) buildFunctionApprovalResumeRequest(ctx context.Context, call *crewFunctionCall, summary string) (sessionID, owner string, req QueryRequest, failReason string) {
+	call.mu.Lock()
+	sessionID = strings.TrimSpace(call.CallerSessionID)
+	sessionOwner := strings.TrimSpace(call.CallerSessionOwner)
+	workspacePath := strings.TrimSpace(call.CallerWorkspacePath)
+	inboxID := strings.TrimSpace(call.CallerInboxID)
+	askReadOnly := call.CallerAskReadOnly
+	requestedBy := firstNonEmptyTrimmed(call.RequestedBy, call.UserID)
+	userID := strings.TrimSpace(call.UserID)
+	call.mu.Unlock()
+	if sessionID == "" {
+		return "", "", QueryRequest{}, "no_session"
+	}
+	inboxOwner := ""
+	if inboxID != "" {
+		var ok bool
+		inboxOwner, ok, failReason = verifyFunctionApprovalAskInbox(ctx, inboxID, sessionID)
+		if !ok {
+			return sessionID, "", QueryRequest{}, failReason
+		}
+	}
+	if api != nil {
+		owner = firstNonEmptyTrimmed(api.mcpSessionPerson(sessionID), inboxOwner, sessionOwner, userID)
+		workspacePath = firstNonEmptyTrimmed(api.projectRootForSession(sessionID), workspacePath)
+	} else {
+		owner = firstNonEmptyTrimmed(inboxOwner, sessionOwner, userID)
+	}
+	if owner == "" {
+		return sessionID, "", QueryRequest{}, "no_owner"
+	}
+	req = QueryRequest{
+		Query:          summary,
+		SelectedFolder: workspacePath,
+		DeliveryMode:   "queue",
+		TriggeredBy:    "function_approval",
+	}
+	if askReadOnly || inboxID != "" {
+		req.PinRunMode = true
+		req.CrewAskReadOnly = true
+		req.CrewGuestCaller = requestedBy
+		req.AskedBy = requestedBy
+		req.AgentMessageInbox = inboxID
+		req.AgentMessageFromOtherPerson = true
+		req.IsAutoNotification = true
+		req.DisableLiveInputDelivery = true
+	}
+	return sessionID, owner, req, ""
+}
+
 // resumeFunctionApprovalCaller wakes the asker's chat (whether a current shared
 // session or an isolated #9153 Ask thread session) after an approval decision,
 // completion, denial, or expiry. Skips duplicate wakes when an in-process
@@ -443,9 +541,6 @@ func (api *StreamingAPI) resumeFunctionApprovalCaller(call *crewFunctionCall, ou
 	}
 	call.mu.Lock()
 	sessionID := strings.TrimSpace(call.CallerSessionID)
-	sessionOwner := strings.TrimSpace(call.CallerSessionOwner)
-	workspacePath := strings.TrimSpace(call.CallerWorkspacePath)
-	userID := strings.TrimSpace(call.UserID)
 	call.mu.Unlock()
 	if sessionID == "" {
 		return
@@ -462,25 +557,19 @@ func (api *StreamingAPI) resumeFunctionApprovalCaller(call *crewFunctionCall, ou
 	if api == nil {
 		return
 	}
-	owner := firstNonEmptyTrimmed(api.mcpSessionPerson(sessionID), sessionOwner, userID)
-	if owner == "" {
-		return
-	}
-	folder := firstNonEmptyTrimmed(api.projectRootForSession(sessionID), workspacePath)
-	req := QueryRequest{
-		Query:          summary,
-		SelectedFolder: folder,
-		DeliveryMode:   "queue",
-		TriggeredBy:    "function_approval",
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	ctx = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: owner})
-	if _, _, err := api.enqueueConversationTurn(ctx, owner, sessionID, req); err != nil {
-		log.Printf("[ONLINE_AGENT] event=function_approval_resume outcome=failed call=%s session=%s reason=%q", call.ID, sessionID, err.Error())
+	targetSession, owner, req, failReason := api.buildFunctionApprovalResumeRequest(ctx, call, summary)
+	if failReason != "" {
+		log.Printf("[ONLINE_AGENT] event=function_approval_resume outcome=refused call=%s session=%s reason=%s", call.ID, targetSession, failReason)
 		return
 	}
-	log.Printf("[ONLINE_AGENT] event=function_approval_resume outcome=queued call=%s session=%s approval_outcome=%s", call.ID, sessionID, outcome)
+	ctx = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: owner})
+	if _, _, err := api.enqueueConversationTurn(ctx, owner, targetSession, req); err != nil {
+		log.Printf("[ONLINE_AGENT] event=function_approval_resume outcome=failed call=%s session=%s reason=%q", call.ID, targetSession, err.Error())
+		return
+	}
+	log.Printf("[ONLINE_AGENT] event=function_approval_resume outcome=queued call=%s session=%s inbox=%s ask_read_only=%t approval_outcome=%s", call.ID, targetSession, req.AgentMessageInbox, req.CrewAskReadOnly, outcome)
 }
 
 // rebuildSavedFunctionCallTarget reconstructs in-memory target/caller metadata
