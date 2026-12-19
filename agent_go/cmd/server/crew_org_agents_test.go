@@ -222,6 +222,18 @@ func TestOrgSharedBotAskBoundaryQuestionsOnlyAndRevocation(t *testing.T) {
 		t.Fatalf("unexpected GET /api/org-agents payload: %+v", listResp)
 	}
 	botAddr := listResp.Bots[0].Address
+	t.Setenv("AGENTWORKS_ASK_THREADS", "1")
+	for viewer, status := range map[string]int{"owner": 200, "orguser": 403} {
+		r := httptest.NewRequest(http.MethodGet, "/api/org-agents/test/agent/asks", nil)
+		r = mux.SetURLVars(r, map[string]string{"project": proj, "agent": listResp.Bots[0].ID})
+		r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: viewer, Username: viewer}))
+		w := httptest.NewRecorder()
+		f.api.handleAskThreads(w, r)
+		if w.Code != status {
+			t.Fatalf("asks list: %s got %d", viewer, w.Code)
+		}
+	}
+	t.Setenv("AGENTWORKS_ASK_THREADS", "0")
 
 	// 2. listAgentDirectory includes the org bot with scope="organization".
 	dirOut, err := listAgentDirectory(orgCtx, &UserClaims{UserID: "orguser", Username: "orguser"})

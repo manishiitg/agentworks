@@ -1326,6 +1326,9 @@ func (api *StreamingAPI) kickAgentMessagesTo(id string, to int) {
 			if dest.Hosted != nil {
 				if current, err := api.hostedBridgeDeliveryEndpoint(ctx, dest); err == nil {
 					dest.Session = current.Session
+					if startsAskThread(conv.Endpoints[msg.From], current, msg) {
+						dest.Session = ""
+					}
 				}
 			}
 			laneKey := dest.UserID + ":" + dest.Session
