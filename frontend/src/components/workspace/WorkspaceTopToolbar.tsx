@@ -1,4 +1,4 @@
-import { useCallback, useRef, type HTMLAttributes } from 'react'
+import { useCallback, useLayoutEffect, useRef, type CSSProperties, type HTMLAttributes } from 'react'
 import { useProductNavigationToolbarStore } from '../../stores/useProductNavigationToolbarStore'
 import { useAppStore } from '../../stores/useAppStore'
 import { useLLMStore } from '../../stores/useLLMStore'
@@ -6,6 +6,15 @@ import { cn } from '../../lib/utils'
 import { WorkspacePanelToggle } from './WorkspacePanelToggle'
 import { MobileWorkspaceNavigation } from './MobileWorkspaceNavigation'
 import { WORKSPACE_PAGE_GUTTER } from './WorkspacePageContent'
+
+const TOOLBAR_VISIBLE_STYLE: CSSProperties = {
+  transition: 'transform 180ms ease, margin-bottom 180ms ease',
+}
+
+const TOOLBAR_HIDDEN_STYLE: CSSProperties = {
+  transform: 'translateY(-100%)',
+  transition: 'transform 180ms ease, margin-bottom 180ms ease',
+}
 
 /** Shared AgentWorks toolbar row used above chat/workspace split surfaces. */
 export function WorkspaceTopToolbar({ className = '', children, navigationKind = 'workspace', navigationActive = true, ...props }: HTMLAttributes<HTMLDivElement> & { navigationKind?: 'workspace' | 'page'; navigationActive?: boolean }) {
@@ -40,12 +49,33 @@ export function WorkspaceTopToolbar({ className = '', children, navigationKind =
   // A full-screen page's header in the bar replaces the chat tabs (the chat is hidden there) and keeps Back in sight on a phone.
   const pageOpen = useProductNavigationToolbarStore(state => state.pageHeaders > 0)
   const hidden = useProductNavigationToolbarStore(state => state.phoneHeaderHidden) && !pageOpen
+  const toolbarRef = useRef<HTMLDivElement | null>(null)
   const headerHeight = useRef(0)
+  // Measure offsetHeight only when the mobile header actually hides so desktop
+  // renders (where hidden is always false) never trigger synchronous reflows (#9106).
+  useLayoutEffect(() => {
+    const el = toolbarRef.current
+    if (!el) return
+    if (hidden) {
+      const measured = el.offsetHeight || headerHeight.current
+      if (measured > 0) {
+        headerHeight.current = measured
+        el.style.marginBottom = `-${measured}px`
+        if (import.meta.env.DEV) {
+          console.info(`[HEADER_PERF] event=toolbar_height_measure hidden=true height=${measured}`)
+        }
+      }
+    } else if (el.style.marginBottom) {
+      el.style.marginBottom = ''
+    }
+  }, [hidden])
+  const baseStyle = hidden ? TOOLBAR_HIDDEN_STYLE : TOOLBAR_VISIBLE_STYLE
+  const style = props.style ? { ...props.style, ...baseStyle } : baseStyle
   return (
     <div
       {...props}
-      ref={node => { if (node && !hidden) headerHeight.current = node.offsetHeight }}
-      style={{ ...props.style, ...(hidden ? { transform: 'translateY(-100%)', marginBottom: -headerHeight.current } : {}), transition: 'transform 180ms ease, margin-bottom 180ms ease' }}
+      ref={toolbarRef}
+      style={style}
       data-terminal-focus-chrome="toolbar"
       // Above the canvas and resize rail (z-30), below the chat sidebar (z-40)
       // and dialogs (z-50). Dropdowns must receive clicks over the split rail.
