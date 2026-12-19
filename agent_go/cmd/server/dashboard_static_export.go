@@ -132,26 +132,8 @@ func (api *StreamingAPI) captureDashboardStatic(parent context.Context, claims *
 	id := uuid.NewString()
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
-	session := "dashboard-static-" + id
-	common.SetSessionWorkingDir(session, target.Root)
-	common.SetSessionFolderGuard(session, []string{target.Root + "/"}, []string{path.Join(target.Root, "publish/exports", id) + "/"})
-	if parent, _ := ctx.Value(common.ChatSessionIDKey).(string); parent != "" {
-		if config := common.GetSessionShellConfig(parent); config != nil {
-			common.SetSessionFolderGuardBlockedPaths(session, config.BlockedPaths)
-			common.SetSessionFolderGuardBlockedWritePaths(session, config.BlockedWritePaths)
-		}
-	}
-	common.BindSessionBrowserIsolationForSession(session)
-	defer common.ClearSessionShellConfig(session)
-	ctx = context.WithValue(ctx, common.UserIDKey, claims.UserID)
-	ctx = context.WithValue(ctx, common.ChatSessionIDKey, session)
-	ctx = context.WithValue(ctx, common.WorkflowSessionIDKey, session)
-	ctx = context.WithValue(ctx, common.BrowserDownloadsPathKey, target.Root)
-	executor := browser.NewExecutor(browser.NewClient(getWorkspaceAPIURL()), browser.WithBrowserRuntimeConfig(browser.NewBrowserRuntimeConfig("headless", nil)))
-	run := func(command string, args ...string) (string, error) {
-		return executor.HandleAgentBrowser(ctx, map[string]interface{}{"command": command, "args": args, "session": session})
-	}
-	defer func() { _, _ = run("close") }()
+	run, closeBrowser := headlessBrowser(ctx, claims, target.Root, "dashboard-static-"+id, path.Join(target.Root, "publish/exports", id)+"/")
+	defer closeBrowser()
 	previewURL := strings.TrimRight(api.GetCodeExecAPIURL(), "/") + reportPreviewPagePath + "?" + url.Values{
 		"workspace": {target.Root}, "document": {options.Document}, "token": {token}, "theme": {options.Theme}, "width": {fmt.Sprint(options.Width)}, "export": {"1"}, "static": {"1"},
 	}.Encode()
@@ -192,4 +174,30 @@ func (api *StreamingAPI) captureDashboardStatic(parent context.Context, claims *
 		return "", dashboardExportFailure(422, "export_failed", "The dashboard data could not be frozen into a static snapshot. Check its preview and data sources.")
 	}
 	return html, nil
+}
+
+// headlessBrowser is a browser of its own for one server-side render: it reads root and writes only the folders named.
+// The caller always calls the returned close.
+func headlessBrowser(ctx context.Context, claims *UserClaims, root, session string, writes ...string) (run func(command string, args ...string) (string, error), closeBrowser func()) {
+	common.SetSessionWorkingDir(session, root)
+	common.SetSessionFolderGuard(session, []string{root + "/"}, writes)
+	if parent, _ := ctx.Value(common.ChatSessionIDKey).(string); parent != "" {
+		if config := common.GetSessionShellConfig(parent); config != nil {
+			common.SetSessionFolderGuardBlockedPaths(session, config.BlockedPaths)
+			common.SetSessionFolderGuardBlockedWritePaths(session, config.BlockedWritePaths)
+		}
+	}
+	common.BindSessionBrowserIsolationForSession(session)
+	ctx = context.WithValue(ctx, common.UserIDKey, claims.UserID)
+	ctx = context.WithValue(ctx, common.ChatSessionIDKey, session)
+	ctx = context.WithValue(ctx, common.WorkflowSessionIDKey, session)
+	ctx = context.WithValue(ctx, common.BrowserDownloadsPathKey, root)
+	executor := browser.NewExecutor(browser.NewClient(getWorkspaceAPIURL()), browser.WithBrowserRuntimeConfig(browser.NewBrowserRuntimeConfig("headless", nil)))
+	do := func(ctx context.Context, command string, args ...string) (string, error) {
+		return executor.HandleAgentBrowser(ctx, map[string]interface{}{"command": command, "args": args, "session": session})
+	}
+	return func(command string, args ...string) (string, error) { return do(ctx, command, args...) }, func() {
+		_, _ = do(context.WithoutCancel(ctx), "close") // also when the render ran out of time
+		common.ClearSessionShellConfig(session)
+	}
 }

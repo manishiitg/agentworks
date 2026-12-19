@@ -380,9 +380,11 @@ func (api *StreamingAPI) saveDashboardPublicCopy(ctx context.Context, claims *Us
 	}
 	files["index.html"] = strings.ReplaceAll(files["index.html"], relative, `<script src="/p/`+record.Code+`/report-preview.js"></script>`)
 	if got, e := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: target.Root, Action: "get", ID: id}); e == nil && got.Snapshot != nil && got.Snapshot.Image != "" {
-		if data, kind, e := dashboards.ImageOf(*got.Snapshot); e == nil {
-			files["image"], record.ImageType = string(data), kind
-			files["index.html"] = withPreviewImage(files["index.html"], publicImageURL(record.Code))
+		if cover, coverType, e := dashboards.ImageOf(*got.Snapshot); e == nil {
+			if data, kind := previewImage(ctx, claims, target.Root, target.ID, id, cover, coverType); data != nil {
+				files["image"], record.ImageType = string(data), kind
+				files["index.html"] = withPreviewImage(files["index.html"], publicImageURL(record.Code))
+			}
 		}
 	}
 	if err := saveDashboardPublicPage(record, files); err != nil {
