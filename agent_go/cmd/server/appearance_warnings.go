@@ -13,6 +13,11 @@ var (
 	appearanceMenuFocusRe        = regexp.MustCompile(`(?i)\[role\s*=\s*["']?menuitem["']?\]\s*:focus(?:\s|[{,:])`)
 	appearanceStaleRowBtnRe      = regexp.MustCompile(`(?i)\[data-theme-row\s*=\s*["']?agent["']?\]\s*>\s*button`)
 	appearanceSiblingRightPaneRe = regexp.MustCompile(`(?i)\[data-app-main\]\s*\+\s*aside`)
+	appearanceCSSCommentRe       = regexp.MustCompile(`/\*[\s\S]*?\*/`)
+	appearanceCSSAttrRe          = regexp.MustCompile(`\[[^\]]*\]`)
+	appearanceCSSNotPreRe        = regexp.MustCompile(`(?i):not\(\s*pre\s*\)`)
+	appearanceCSSCodeElemRe      = regexp.MustCompile(`(?i)(?:^|[\s>+~(,])code(?:$|[\s>+~),.:#])`)
+	appearanceCSSPreCodeRe       = regexp.MustCompile(`(?i)(?:^|[\s>+~(,])pre(?:[\s>+~]|$)`)
 )
 
 // appearanceThemeWarnings returns non-blocking design warnings for common
@@ -94,8 +99,89 @@ func appearanceThemeWarnings(t appearanceTheme) []string {
 	if appearanceSiblingRightPaneRe.MatchString(t.CSS) {
 		warnings = append(warnings, `CSS targets [data-app-main] + aside, which misses the real floating right workspace panel; style [data-workspace-context-card] or [data-theme-surface="panel"] instead.`)
 	}
+	if appearanceHasBoxedInlineCode(t.CSS) {
+		warnings = append(warnings, `CSS adds a border or outline to inline <code> spans; keep inline code borderless with a subtle translucent tint (e.g. hsl(var(--foreground) / 0.06)) so dense replies stay calm and readable.`)
+	}
 
 	return warnings
+}
+
+func appearanceHasBoxedInlineCode(css string) bool {
+	if !strings.Contains(strings.ToLower(css), "code") {
+		return false
+	}
+	clean := appearanceCSSCommentRe.ReplaceAllString(css, "")
+	for pos := 0; pos < len(clean); {
+		open := strings.IndexByte(clean[pos:], '{')
+		if open < 0 {
+			break
+		}
+		open += pos
+		closeIdx := strings.IndexByte(clean[open+1:], '}')
+		if closeIdx < 0 {
+			break
+		}
+		closeIdx += open + 1
+		// Nested block (e.g. @media { ... { ... } }): advance into the inner rules.
+		if inner := strings.IndexByte(clean[open+1:closeIdx], '{'); inner >= 0 {
+			pos = open + 1
+			continue
+		}
+		headerStart := strings.LastIndexAny(clean[:open], "{};")
+		selectorList := strings.TrimSpace(clean[headerStart+1 : open])
+		body := clean[open+1 : closeIdx]
+		if appearanceSelectorTargetsInlineCode(selectorList) && appearanceDeclDrawsBorder(body) {
+			return true
+		}
+		pos = closeIdx + 1
+	}
+	return false
+}
+
+func appearanceSelectorTargetsInlineCode(selectorList string) bool {
+	for _, raw := range strings.Split(selectorList, ",") {
+		sel := strings.TrimSpace(raw)
+		if sel == "" || strings.HasPrefix(sel, "@") {
+			continue
+		}
+		// Strip attribute brackets so [data-theme-surface="code"] is ignored, and
+		// strip :not(pre) so pre-descendant exclusion does not reject :not(pre) > code.
+		stripped := appearanceCSSAttrRe.ReplaceAllString(sel, "")
+		withoutNotPre := appearanceCSSNotPreRe.ReplaceAllString(stripped, "")
+		if !appearanceCSSCodeElemRe.MatchString(withoutNotPre) {
+			continue
+		}
+		if appearanceCSSPreCodeRe.MatchString(withoutNotPre) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func appearanceDeclDrawsBorder(body string) bool {
+	for _, decl := range strings.Split(body, ";") {
+		prop, val, ok := strings.Cut(decl, ":")
+		if !ok {
+			continue
+		}
+		prop = strings.ToLower(strings.TrimSpace(prop))
+		switch prop {
+		case "border", "border-top", "border-right", "border-bottom", "border-left", "border-width", "outline":
+		default:
+			continue
+		}
+		val = strings.ToLower(strings.TrimSpace(strings.ReplaceAll(val, "!important", "")))
+		if val == "" || val == "0" || val == "0px" || val == "none" || val == "transparent" {
+			continue
+		}
+		fields := strings.Fields(val)
+		if len(fields) > 0 && (fields[0] == "0" || fields[0] == "0px" || fields[0] == "none") {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 func firstNonEmptyAppearanceHex(primary, fallback string) string {

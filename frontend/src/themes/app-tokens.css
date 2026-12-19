@@ -73,8 +73,8 @@
     --overlay: 0 0% 0%;
     --appearance-bold: hsl(var(--foreground));
     --appearance-link: hsl(var(--primary));
-    --appearance-code: hsl(var(--foreground));
-    --appearance-code-background: hsl(var(--muted));
+    --appearance-code: hsl(var(--foreground) / 0.85);
+    --appearance-code-background: hsl(var(--foreground) / 0.055);
     --appearance-selection: hsl(var(--primary) / .2);
   }
   /* Material affects backgrounds only. Never set opacity on a whole panel. */

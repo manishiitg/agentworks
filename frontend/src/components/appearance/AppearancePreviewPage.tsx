@@ -137,7 +137,10 @@ export default function AppearancePreviewPage() {
                 <div data-theme-message-body="" className="conversation-markdown space-y-2 text-sm leading-6">
                   <h3>Weekly summary</h3>
                   <p>Sales were up <strong>12%</strong> on last week. Two things stand out:</p>
-                  <ul className="list-disc pl-5"><li>Returns doubled on Tuesday.</li><li>One region had no orders on Friday.</li></ul>
+                  <ul className="list-disc pl-5">
+                    <li>Returns doubled on Tuesday across <code>orders.sync</code> and <code>?mode=ro</code> checks (<code>404</code> → <code>503</code>).</li>
+                    <li>One region had no orders on Friday after <code>DeadlineExceeded</code> in <code>retryWorker()</code>.</li>
+                  </ul>
                   <p>Here is <a className="text-primary underline" href="#messages">a link</a> and some <code>inline_code()</code>.</p>
                 </div>
               </article>

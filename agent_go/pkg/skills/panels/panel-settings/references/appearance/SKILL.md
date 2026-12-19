@@ -240,6 +240,10 @@ never a noisy rainbow where every box competes for attention.
   - Do not narrow chat with `chat.reading_width_px` unless the person asks.
   - Do not set `working` and `done` to similar hues or put `blur > 0` over a
     shader, script or video background.
+  - Do not put borders or heavy fills on inline `<code>`
+    (`.conversation-markdown :not(pre) > code`). Keep inline code borderless
+    with a subtle translucent tint (~5–7% opacity, e.g.
+    `hsl(var(--foreground) / 0.06)`) so dense technical replies stay calm.
 
 ## Readable, cheap and usable
 
@@ -435,6 +439,8 @@ style those hooks.
   — no inner outline/border around the typing textarea.
 - Chat stays full width (`chat.reading_width_px` omitted) unless the person
   explicitly asked for a narrower reading column.
+- Inline code stays borderless and quiet across dense bullets (check the
+  preview's code-heavy list, not just a single token).
 - Send and Stop visible and readable.
 - `warnings` (from `preview`/`apply`/`save`) and `last_report.dropped` both empty.
 

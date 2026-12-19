@@ -20,7 +20,7 @@ func TestAppearanceThemeWarnings(t *testing.T) {
 				"error":            "#ff667a",
 			},
 		}
-		theme.CSS = `[data-theme-row="agent"][data-theme-agent-selected="true"] { background: hsl(var(--primary) / .14); } [role="menuitem"]:focus-visible { outline: 2px solid #58c4ff; }`
+		theme.CSS = `[data-theme-row="agent"][data-theme-agent-selected="true"] { background: hsl(var(--primary) / .14); } [role="menuitem"]:focus-visible { outline: 2px solid #58c4ff; } .conversation-markdown :not(pre) > code { background: hsl(var(--foreground) / 0.06); border: 0; } [data-theme-surface="code"] { outline: 1px solid hsl(var(--primary) / .3); }`
 		if got := appearanceThemeWarnings(theme); len(got) != 0 {
 			t.Fatalf("expected 0 warnings, got %v", got)
 		}
@@ -46,7 +46,7 @@ func TestAppearanceThemeWarnings(t *testing.T) {
 		theme.Materials = map[string]appearanceMaterial{"panel": {Blur: &blur}}
 		theme.Chat = &appearanceChat{ReadingWidthPX: &reading}
 		theme.Borders = map[string]appearanceBorder{"selected_agent": {WidthPX: &width}}
-		theme.CSS = `[data-theme-surface="menu"] [role="menuitem"]:focus{box-shadow:inset 3px 0 #fff} [data-theme-row="agent"] > button[aria-current="page"]{background:#111} [data-app-main] + aside[data-theme-surface="panel"]{background:#000}`
+		theme.CSS = `[data-theme-surface="menu"] [role="menuitem"]:focus{box-shadow:inset 3px 0 #fff} [data-theme-row="agent"] > button[aria-current="page"]{background:#111} [data-app-main] + aside[data-theme-surface="panel"]{background:#000} .conversation-markdown :not(pre) > code { background: rgba(126,232,250,.13); border: 1px solid rgba(196,181,253,.24); }`
 
 		got := strings.Join(appearanceThemeWarnings(theme), "\n")
 		for _, want := range []string{
@@ -60,9 +60,32 @@ func TestAppearanceThemeWarnings(t *testing.T) {
 			`[role="menuitem"]:focus`,
 			`[data-theme-row="agent"] > button`,
 			`[data-app-main] + aside`,
+			`inline <code> spans`,
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("missing warning containing %q in:\n%s", want, got)
+			}
+		}
+	})
+
+	t.Run("detects boxed inline code CSS without flagging code frames or border:0", func(t *testing.T) {
+		cases := []struct {
+			name string
+			css  string
+			want bool
+		}{
+			{"boxed inline code", `.conversation-markdown :not(pre) > code { border: 1px solid #445; }`, true},
+			{"outlined inline code", `[data-theme-message-body] code { outline: 1px solid #999; }`, true},
+			{"nested media boxed inline code", `@media (prefers-color-scheme: dark) { .conversation-markdown :not(pre) > code { border: 1px solid rgba(255,255,255,.2); } }`, true},
+			{"borderless inline code", `.conversation-markdown :not(pre) > code { background: hsl(var(--foreground) / 0.06); border: 0; }`, false},
+			{"border none inline code", `.conversation-markdown :not(pre) > code { border: none !important; }`, false},
+			{"code frame surface", `[data-theme-surface="code"], [data-theme-surface="terminal"] { border: 1px solid #334; outline: 1px solid #556; }`, false},
+			{"fenced pre code block", `.conversation-markdown pre > code { border: 1px solid #334; }`, false},
+			{"commented out border", `/* .conversation-markdown :not(pre) > code { border: 1px solid #fff; } */`, false},
+		}
+		for _, tc := range cases {
+			if got := appearanceHasBoxedInlineCode(tc.css); got != tc.want {
+				t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 			}
 		}
 	})
