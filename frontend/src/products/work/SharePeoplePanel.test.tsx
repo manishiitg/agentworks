@@ -333,43 +333,32 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     const text = dialog.textContent!
     expect(text.indexOf('Who can use')).toBeLessThan(text.indexOf('Add people'))
 
-    // Search + multi-select Team + Rakesh, default Can ask, one Share button once someone is picked.
-    const findShare = () => [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Share')
-    expect(findShare()).toBeUndefined()
-
-    const candidateButtons = [...dialog.querySelectorAll<HTMLButtonElement>('[data-testid="share-candidate-list"] button')]
-    const teamCandidate = candidateButtons.find(b => b.textContent?.includes('AI Work Team'))!
-    const rakeshCandidate = candidateButtons.find(b => b.textContent?.includes('Rakesh'))!
-    await act(async () => { teamCandidate.click() })
-    await act(async () => { rakeshCandidate.click() })
-    const shareBtn = findShare()!
-    expect(shareBtn.disabled).toBe(false)
-    expect(dialog.querySelector('[data-testid="share-permission-help"]')?.textContent).toContain(
-      'They can ask questions without seeing your chat.',
-    )
-
+    // Each person gets their own level in one click: Rakesh asks, Ayush collaborates.
+    expect(dialog.querySelector('[data-testid="share-permission-help"]')?.textContent).toContain('can’t see this chat')
     mocks.saveTeamAgentAccess.mockResolvedValueOnce({
-      share: true,
-      pair: 'only_me',
-      people: undefined,
+      share: false, pair: 'only_me', people: undefined, ask_people: [{ user_id: 'rakesh', name: 'Rakesh' }],
+    })
+    await act(async () => { dialog.querySelector<HTMLButtonElement>('button[aria-label="Let Rakesh ask"]')!.click() })
+    expect(mocks.saveTeamAgentAccess).toHaveBeenLastCalledWith(
+      { project: 'proj-online', connection: undefined }, 'proj:chat:lead', [{ target: 'person', id: 'rakesh', level: 'ask' }],
+    )
+    mocks.saveTeamAgentAccess.mockResolvedValueOnce({
+      share: false,
+      pair: 'chosen',
+      people: { active: true, scope: 'chosen', people: [{ user_id: 'ayush', name: 'Ayush' }] },
+      pair_access: { default: 'type', people: { ayush: 'type' } },
       ask_people: [{ user_id: 'rakesh', name: 'Rakesh' }],
     })
-    await act(async () => { shareBtn.click() })
-
-    expect(mocks.saveTeamAgentAccess).toHaveBeenCalledWith(
-      { project: 'proj-online', connection: undefined },
-      'proj:chat:lead',
-      [
-        { target: 'team', level: 'ask' },
-        { target: 'person', id: 'rakesh', level: 'ask' },
-      ],
+    await act(async () => { dialog.querySelector<HTMLButtonElement>('button[aria-label="Let Ayush collaborate"]')!.click() })
+    expect(mocks.saveTeamAgentAccess).toHaveBeenLastCalledWith(
+      { project: 'proj-online', connection: undefined }, 'proj:chat:lead', [{ target: 'person', id: 'ayush', level: 'collaborate' }],
     )
     expect(mocks.saveTeamAgentRule).not.toHaveBeenCalled()
 
     // Inline rows appear in Who can use it with confirmation notice.
-    expect(dialog.querySelector('[data-testid="share-access-row-team"]')?.textContent).toContain('Can ask')
     expect(dialog.querySelector('[data-testid="share-access-row-person:rakesh"]')?.textContent).toContain('Can ask')
-    expect(dialog.querySelector('[role="status"]')?.textContent).toContain('Shared with AI Work Team, Rakesh · Can ask')
+    expect(dialog.querySelector('[data-testid="share-access-row-person:ayush"]')?.textContent).toContain('Can collaborate')
+    expect(dialog.querySelector('[role="status"]')?.textContent).toContain('Ayush · Can collaborate')
   })
 
   it('edits existing rows inline, discloses history exposure, and marks Remove direct access when Team still applies (#9008)', async () => {
@@ -462,24 +451,20 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     expect(legacyBanner.textContent).not.toContain('No timer')
 
     // Editing another recipient preserves existing timer without sending pair_timer.
-    const ayushBtn = [...dialog.querySelectorAll<HTMLButtonElement>('[data-testid="share-candidate-list"] button')].find(b =>
-      b.textContent?.includes('Ayush'),
-    )!
-    await act(async () => { ayushBtn.click() })
     mocks.saveTeamAgentAccess.mockResolvedValueOnce({
       share: true,
       pair: 'chosen',
-      people: { active: true, scope: 'chosen', people: [{ user_id: 'rakesh', name: 'Rakesh' }] },
-      pair_access: { default: 'type', people: { rakesh: 'type' } },
+      people: { active: true, scope: 'chosen', people: [{ user_id: 'rakesh', name: 'Rakesh' }, { user_id: 'ayush', name: 'Ayush' }] },
+      pair_access: { default: 'type', people: { rakesh: 'type', ayush: 'type' } },
       pair_expires_at: expiresAt,
-      ask_people: [{ user_id: 'ayush', name: 'Ayush' }],
     })
-    const shareBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Share')!
-    await act(async () => { shareBtn.click() })
+    // The Team can already ask, so only Collaborate is left to add for one person.
+    expect(dialog.querySelector('button[aria-label="Let Ayush ask"]')).toBeNull()
+    await act(async () => { dialog.querySelector<HTMLButtonElement>('button[aria-label="Let Ayush collaborate"]')!.click() })
     expect(mocks.saveTeamAgentAccess).toHaveBeenCalledWith(
       { project: 'proj-online', connection: undefined },
       'proj:chat:lead',
-      [{ target: 'person', id: 'ayush', level: 'ask' }],
+      [{ target: 'person', id: 'ayush', level: 'collaborate' }],
     )
     expect(mocks.saveTeamAgentRule).not.toHaveBeenCalled()
     expect(dialog.querySelector('[data-testid="legacy-share-timer"]')).toBeTruthy()
@@ -515,27 +500,14 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Sam')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    const samRow = [...dialog.querySelectorAll<HTMLButtonElement>('[data-testid="share-candidate-list"] button')].find(b =>
-      b.textContent?.includes('Sam'),
-    )!
-    await act(async () => { samRow.click() })
-
     // External recipients can only ask.
-    const permBtn = dialog.querySelector<HTMLButtonElement>('button[aria-label="Permission for selected recipients"]')!
-    await act(async () => { permBtn.click() })
-    const menu = document.querySelector('[data-share-menu="true"]')!
-    const collabOpt = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(b =>
-      b.textContent?.includes('Can collaborate'),
-    )!
-    expect(menu.textContent).not.toContain('Can view')
-    expect(collabOpt.disabled).toBe(true)
+    expect(dialog.querySelector('button[aria-label="Let Sam collaborate"]')).toBeNull()
 
-    // Save error keeps Sam selected and shows alert.
+    // A save error shows an alert and keeps Sam in the list.
     mocks.saveTeamAgentAccess.mockRejectedValueOnce(new Error('Couldn’t save'))
-    const shareBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Share')!
-    await act(async () => { shareBtn.click() })
+    await act(async () => { dialog.querySelector<HTMLButtonElement>('button[aria-label="Let Sam ask"]')!.click() })
     expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t save')
-    expect(dialog.querySelector('button[aria-label="Remove Sam"]')).toBeTruthy()
+    expect(dialog.querySelector('button[aria-label="Let Sam ask"]')).toBeTruthy()
 
     // Places tab stays intact and does not grant people access.
     const placesTab = [...dialog.querySelectorAll<HTMLButtonElement>('[aria-label="Share options"] button')].find(b =>
@@ -687,42 +659,33 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     await openSharePopover(state)
     const dialog = document.querySelector('[role="dialog"]')!
 
-    // Pick Ayush and switch footer permission to Can collaborate (Can ask is disabled under whole-Team full chat).
-    const ayushCandidate = [...dialog.querySelectorAll<HTMLButtonElement>('[data-testid="share-candidate-list"] button')].find(b =>
-      b.textContent?.includes('Ayush'),
-    )!
-    await act(async () => { ayushCandidate.click() })
-    expect([...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Share')?.disabled).toBe(true)
+    // The Team already reads this chat, so Ask is not offered for one person.
+    expect(dialog.querySelector('button[aria-label="Let Ayush ask"]')).toBeNull()
     expect(mocks.saveTeamAgentAccess).not.toHaveBeenCalled()
-    await act(async () => {
-      dialog.querySelector<HTMLButtonElement>('button[aria-label="Permission for selected recipients"]')!.click()
-    })
-    const draftMenu = document.querySelector('[data-share-menu="true"]')!
-    const draftAskOpt = [...draftMenu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(b =>
-      b.textContent?.includes('Can ask'),
-    )!
-    const collabOpt = [...draftMenu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(b =>
-      b.textContent?.includes('Can collaborate'),
-    )!
-    expect(draftMenu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(2)
-    expect(draftMenu.textContent).not.toContain('Can view')
-    expect(draftAskOpt.disabled).toBe(true)
-    await act(async () => { collabOpt.click() })
-    expect(dialog.querySelector('[data-testid="share-permission-help"]')?.textContent).toContain(
-      'They can read past and future messages and reply.',
-    )
 
     mocks.saveTeamAgentAccess.mockResolvedValueOnce({
       pair: 'whole_team',
       pair_access: { default: 'view', people: { ayush: 'type' } },
     })
-    const shareBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Share')!
-    await act(async () => { shareBtn.click() })
+    await act(async () => { dialog.querySelector<HTMLButtonElement>('button[aria-label="Let Ayush collaborate"]')!.click() })
     expect(mocks.saveTeamAgentAccess).toHaveBeenLastCalledWith(
       { project: 'proj-online', connection: undefined },
       'proj:chat:lead',
       [{ target: 'person', id: 'ayush', level: 'collaborate' }],
     )
+  })
+
+  it('limits a collaborating Team to a few people in one click (#9057)', async () => {
+    mocks.crewSharePage.mockResolvedValue(makeSharePage('proj:chat:lead', { pair: 'whole_team', pair_access: { default: 'type' } }))
+    await openSharePopover(makeTeamState())
+    const dialog = document.querySelector('[role="dialog"]')!
+    mocks.saveTeamAgentAccess.mockResolvedValueOnce({ share: true, pair: 'only_me' })
+    await act(async () => { buttonIn(dialog, 'Let only some people collaborate').click() })
+    expect(mocks.saveTeamAgentAccess).toHaveBeenLastCalledWith(
+      { project: 'proj-online', connection: undefined }, 'proj:chat:lead', [{ target: 'team', level: 'ask' }],
+    )
+    expect(dialog.querySelector('[data-testid="share-limit-team"]')).toBeNull()
+    expect(dialog.querySelector('button[aria-label="Let Ayush collaborate"]')).toBeTruthy()
   })
 
   it('shows Checking expiry and triggers teamChanged once a legacy pair_expires_at passes (#9007)', async () => {

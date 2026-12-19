@@ -340,10 +340,7 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     await act(async () => button('People').click())
     expect(mocks.saveTeamAgentAccess).not.toHaveBeenCalled()
     mocks.saveTeamAgentAccess.mockResolvedValueOnce({ share: true, pair: 'only_me' })
-    const teamRow = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="share-candidate-list"] button'))
-      .find(row => row.textContent?.includes('Engineering'))!
-    await act(async () => teamRow.click())
-    await act(async () => button('Share').click())
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Let Engineering ask"]')!.click())
     expect(mocks.saveTeamAgentAccess).toHaveBeenLastCalledWith(
       { project: 'proj', connection: undefined },
       'agent-rel',
@@ -357,17 +354,9 @@ describe('SharePlacesPanel in TeamBox (#8529)', () => {
     expect(document.body.textContent).not.toContain('30 min')
     expect(document.body.textContent).not.toContain('1 hour')
     expect(document.body.textContent).not.toContain('+30m')
-    const teamRow = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="share-candidate-list"] button'))
-      .find(row => row.textContent?.includes('Engineering'))!
-    await act(async () => teamRow.click())
-    const permBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Permission for selected recipients"]')!
-    await act(async () => permBtn.click())
-    const collabOpt = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-share-menu="true"] [role="menuitemradio"]'))
-      .find(item => item.textContent?.includes('Can collaborate'))!
-    await act(async () => collabOpt.click())
-    expect(document.body.textContent).toContain('They can read past and future messages and reply.')
+    expect(document.body.textContent).toContain('they read this whole chat and reply in it')
     mocks.saveTeamAgentAccess.mockResolvedValueOnce({ pair: 'whole_team', pair_access: { default: 'type' } })
-    await act(async () => button('Share').click())
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Let Engineering collaborate"]')!.click())
     expect(mocks.saveTeamAgentAccess).toHaveBeenLastCalledWith(
       { project: 'proj', connection: undefined },
       'agent-rel',

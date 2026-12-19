@@ -128,9 +128,7 @@ function RecipientAvatar({
   )
 }
 
-type OpenMenuState =
-  | { kind: 'draft'; anchor: HTMLButtonElement }
-  | { kind: 'row'; row: ShareAccessRow; anchor: HTMLButtonElement }
+type OpenMenuState = { row: ShareAccessRow; anchor: HTMLButtonElement }
 
 interface MenuOption {
   level: GrantLevel | 'none'
@@ -169,8 +167,6 @@ export function SharePeoplePanel({
   onOpenPlaces,
 }: SharePeoplePanelProps) {
   const [query, setQuery] = useState('')
-  const [pickedKeys, setPickedKeys] = useState<string[]>([])
-  const [draftLevel, setDraftLevel] = useState<GrantLevel>('ask')
   const [notice, setNotice] = useState('')
   const [orgTargets, setOrgTargets] = useState<OrgAgentTargetsResponse | null>(null)
   const [orgLoading, setOrgLoading] = useState(false)
@@ -228,31 +224,15 @@ export function SharePeoplePanel({
     [teamOn, teamName, teammates, canOrgShare, orgTargets, directKeys, meId, teamLevel, outsidersCanPair],
   )
 
-  const candidateByKey = useMemo(() => {
-    const map = new Map<string, ShareRecipient>()
-    for (const candidate of allCandidates) map.set(candidate.key, candidate)
-    return map
-  }, [allCandidates])
-
-  const pickedRecipients = useMemo(
-    () => pickedKeys.map(key => candidateByKey.get(key)).filter((item): item is ShareRecipient => Boolean(item)),
-    [pickedKeys, candidateByKey],
-  )
-
-  // Drop stale picked keys if a recipient already gained direct access.
-  useEffect(() => {
-    setPickedKeys(prev => {
-      const next = prev.filter(key => candidateByKey.has(key))
-      return next.length === prev.length ? prev : next
-    })
-  }, [candidateByKey])
-
   const teamHasFullChat = teamLevel === 'view' || teamLevel === 'collaborate'
-  const pickedSupportsFullChat = pickedRecipients.every(item => item.supportsFullChat)
-  const pickedHasPerson = pickedRecipients.some(item => item.target === 'person')
-  const draftAskBlocked = pickedHasPerson && teamHasFullChat
-  const effectiveDraftLevel = pickedSupportsFullChat ? draftLevel : 'ask'
-  const needsChoice = draftAskBlocked && effectiveDraftLevel === 'ask'
+  const teamRow = directRows.find(row => row.target === 'team')
+  // The Team already lets a person ask, so only collaborating is left to add.
+  const levelsFor = (item: ShareRecipient): GrantLevel[] => {
+    const levels: GrantLevel[] = []
+    if (item.target !== 'person' || teamLevel === null) levels.push('ask')
+    if (item.supportsFullChat) levels.push('collaborate')
+    return levels
+  }
 
   const trimmedQuery = query.trim().toLowerCase()
   const visibleCandidates = useMemo(() => {
@@ -261,20 +241,13 @@ export function SharePeoplePanel({
           `${item.name} ${item.subtitle || ''}`.toLowerCase().includes(trimmedQuery),
         )
       : allCandidates
-    return trimmedQuery ? matched : matched.slice(0, 5)
+    return trimmedQuery ? matched : matched.slice(0, 20)
   }, [allCandidates, trimmedQuery])
+
+  const nothingToAdd = allCandidates.length === 0 && directRows.length > 0 && !query && !orgLoading && !orgError && teammates.length > 0
 
   const mirroredSet = useMemo(() => new Set(mirroredViewers || []), [mirroredViewers])
   const locked = busy || !cardRead
-
-  const togglePick = (key: string) => {
-    setNotice('')
-    setPickedKeys(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]))
-    if (trimmedQuery) {
-      setQuery('')
-      searchInputRef.current?.focus()
-    }
-  }
 
   const closeMenu = useCallback((restoreFocus = false) => {
     setMenu(current => {
@@ -337,20 +310,16 @@ export function SharePeoplePanel({
     }
   }, [menu, closeMenu])
 
-  const handleShare = async () => {
-    if (locked || needsChoice || pickedRecipients.length === 0) return
-    const changes = buildShareChangesForRecipients(pickedRecipients, effectiveDraftLevel)
-    const names = pickedRecipients.map(item => item.name)
-    const addedCollaboratorNames =
-      effectiveDraftLevel === 'collaborate'
-        ? pickedRecipients.filter(item => item.target === 'person').map(item => item.name)
-        : undefined
-    const ok = await onApplyChanges(changes, addedCollaboratorNames)
+  const handleAdd = async (recipient: ShareRecipient, level: GrantLevel) => {
+    if (locked) return
+    const ok = await onApplyChanges(
+      buildShareChangesForRecipients([recipient], level),
+      level === 'collaborate' && recipient.target === 'person' ? [recipient.name] : undefined,
+    )
     if (!ok) return
-    setPickedKeys([])
-    setDraftLevel('ask')
     setQuery('')
-    setNotice(`Shared with ${names.join(', ')} · ${SHARE_LEVEL_META[effectiveDraftLevel].label}`)
+    setNotice(`${recipient.name} · ${SHARE_LEVEL_META[level].label}`)
+    searchInputRef.current?.focus()
   }
 
   const handleRowLevelChange = async (row: ShareAccessRow, nextLevel: MenuOption['level']) => {
@@ -386,23 +355,6 @@ export function SharePeoplePanel({
 
   const menuOptions: MenuOption[] = useMemo(() => {
     if (!menu) return []
-    if (menu.kind === 'draft') {
-      return LEVELS.map(level => {
-        const blockedByOrg = !pickedSupportsFullChat && level !== 'ask'
-        const blockedByTeam = draftAskBlocked && level === 'ask'
-        return {
-          level,
-          label: SHARE_LEVEL_META[level].label,
-          subtitle: blockedByOrg
-            ? 'External organization recipients can only ask this agent.'
-            : blockedByTeam
-              ? 'Lower Team access first to limit this person to Ask.'
-              : SHARE_LEVEL_META[level].help,
-          selected: !blockedByTeam && effectiveDraftLevel === level,
-          disabled: blockedByOrg || blockedByTeam,
-        }
-      })
-    }
     const { row } = menu
     const teamStillApplies = row.target === 'person' && teamLevel !== null
     const inheritedStillApplies = Boolean(row.inheritedRole)
@@ -440,7 +392,7 @@ export function SharePeoplePanel({
       destructive: true,
     })
     return options
-  }, [menu, pickedSupportsFullChat, draftAskBlocked, effectiveDraftLevel, teamLevel, teamHasFullChat])
+  }, [menu, teamLevel, teamHasFullChat])
 
   return (
     <section aria-label={`Share ${agentName}`} className="flex flex-col text-xs text-foreground">
@@ -483,12 +435,12 @@ export function SharePeoplePanel({
                     type="button"
                     disabled={locked}
                     aria-haspopup="menu"
-                    aria-expanded={menu?.kind === 'row' && menu.row.key === row.key}
+                    aria-expanded={menu?.row.key === row.key}
                     aria-label={`Change access for ${row.name}`}
                     onClick={event => {
                       const btn = event.currentTarget
                       setMenu(prev =>
-                        prev?.kind === 'row' && prev.row.key === row.key ? null : { kind: 'row', row, anchor: btn },
+                        prev?.row.key === row.key ? null : { row, anchor: btn },
                       )
                     }}
                     className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
@@ -580,7 +532,20 @@ export function SharePeoplePanel({
         </p>
       ) : (
         <div className="mt-4 border-t border-border pt-3.5">
-          <h3 className="mb-2 text-sm font-semibold">Add people</h3>
+          <h3 className="mb-1 text-sm font-semibold">Add people</h3>
+          {teamRow && teamLevel === 'collaborate' && (
+            <div data-testid="share-limit-team" className="mb-2 text-xs text-muted-foreground">
+              Everyone in {teamRow.name} can collaborate.{' '}
+              <button type="button" disabled={locked} onClick={() => void handleRowLevelChange(teamRow, 'ask')} className="font-medium text-primary hover:underline disabled:opacity-50">
+                Let only some people collaborate
+              </button>
+              <span className="mt-0.5 block text-[11px]">The Team can still ask. Then choose who collaborates.</span>
+            </div>
+          )}
+          {!nothingToAdd && <>
+          <p data-testid="share-permission-help" className="mb-2 text-[11px] text-muted-foreground">
+            <b className="font-medium text-foreground">Ask:</b> they ask questions and can’t see this chat. <b className="font-medium text-foreground">Collaborate:</b> they read this whole chat and reply in it.
+          </p>
           <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/40">
             <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <input
@@ -593,10 +558,7 @@ export function SharePeoplePanel({
               value={query}
               onChange={event => setQuery(event.target.value)}
               onKeyDown={event => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  if (visibleCandidates[0]) togglePick(visibleCandidates[0].key)
-                } else if (event.key === 'Escape' && query) {
+                if (event.key === 'Escape' && query) {
                   event.preventDefault()
                   event.stopPropagation()
                   setQuery('')
@@ -619,62 +581,36 @@ export function SharePeoplePanel({
             )}
           </div>
 
-          {pickedRecipients.length > 0 && (
-            <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Selected recipients">
-              {pickedRecipients.map(recipient => (
-                <button
-                  key={recipient.key}
-                  type="button"
-                  disabled={locked}
-                  aria-label={`Remove ${recipient.name}`}
-                  onClick={() => togglePick(recipient.key)}
-                  className="inline-flex max-w-full items-center gap-1 rounded-lg bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/15 disabled:opacity-50"
-                >
-                  <span className="truncate">{recipient.name}</span>
-                  <X aria-hidden="true" className="size-3 shrink-0" />
-                </button>
-              ))}
-            </div>
-          )}
-
           <div
             data-testid="share-candidate-list"
             className="my-2 -mx-1 max-h-52 overflow-y-auto px-1"
           >
             {visibleCandidates.length > 0 ? (
-              visibleCandidates.map(candidate => {
-                const selected = pickedKeys.includes(candidate.key)
-                return (
-                  <button
-                    key={candidate.key}
-                    type="button"
-                    disabled={locked}
-                    aria-pressed={selected}
-                    onClick={() => togglePick(candidate.key)}
-                    className={`flex min-h-12 w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors disabled:opacity-50 ${
-                      selected ? 'bg-primary/10' : 'hover:bg-muted'
-                    }`}
-                  >
-                    <RecipientAvatar recipient={candidate} connection={target?.connection} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-foreground">{candidate.name}</span>
-                      {candidate.subtitle && (
-                        <span className="block truncate text-xs text-muted-foreground">{candidate.subtitle}</span>
-                      )}
-                    </span>
-                    <span
-                      aria-hidden="true"
-                      className={`grid size-5 shrink-0 place-items-center rounded-full border transition-colors ${
-                        selected
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-muted-foreground/60 text-transparent'
-                      }`}
+              visibleCandidates.map(candidate => (
+                <div key={candidate.key} data-testid={`share-candidate-${candidate.key}`} className="flex min-h-11 items-center gap-2.5 px-1 py-1">
+                  <RecipientAvatar recipient={candidate} connection={target?.connection} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-foreground">{candidate.name}</span>
+                    {candidate.subtitle && (
+                      <span className="block truncate text-[11px] text-muted-foreground">{candidate.subtitle}</span>
+                    )}
+                  </span>
+                  {levelsFor(candidate).map(level => (
+                    <button
+                      key={level}
+                      type="button"
+                      disabled={locked}
+                      aria-label={`Let ${candidate.name} ${level === 'ask' ? 'ask' : 'collaborate'}`}
+                      title={SHARE_LEVEL_META[level].help}
+                      onClick={() => void handleAdd(candidate, level)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border px-2 py-1.5 text-xs font-medium text-foreground hover:border-primary hover:bg-primary/10 hover:text-primary disabled:opacity-50"
                     >
-                      {selected && <Check className="size-3 stroke-[2.5]" />}
-                    </span>
-                  </button>
-                )
-              })
+                      <LevelIcon level={level} className="size-3.5 shrink-0" />
+                      {level === 'ask' ? 'Ask' : 'Collaborate'}
+                    </button>
+                  ))}
+                </div>
+              ))
             ) : orgLoading ? (
               <p className="px-2 py-3 text-xs text-muted-foreground">Finding people…</p>
             ) : (
@@ -707,42 +643,6 @@ export function SharePeoplePanel({
             </div>
           )}
 
-          {/* How they can use it matters once someone is picked. */}
-          {pickedRecipients.length > 0 && <>
-          <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
-            <button
-              type="button"
-              disabled={locked}
-              aria-haspopup="menu"
-              aria-expanded={menu?.kind === 'draft'}
-              aria-label="Permission for selected recipients"
-              onClick={event => {
-                const btn = event.currentTarget
-                setMenu(prev => (prev?.kind === 'draft' ? null : { kind: 'draft', anchor: btn }))
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-2 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
-            >
-              {!needsChoice && <LevelIcon level={effectiveDraftLevel} className="size-3.5 shrink-0" />}
-              <span>{needsChoice ? 'Choose access' : SHARE_LEVEL_META[effectiveDraftLevel].label}</span>
-              <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-            </button>
-            <button
-              type="button"
-              disabled={locked || needsChoice || pickedRecipients.length === 0}
-              onClick={() => void handleShare()}
-              className="inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {busy ? 'Sharing…' : 'Share'}
-            </button>
-          </div>
-          <p data-testid="share-permission-help" className="mt-2 text-xs text-muted-foreground">
-            {needsChoice
-              ? pickedSupportsFullChat
-                ? 'They already have Team access. Choose Can collaborate to let them reply.'
-                : 'Share separately with people outside this Team. They can only ask.'
-              : SHARE_LEVEL_META[effectiveDraftLevel].help}
-            {!needsChoice && !pickedSupportsFullChat && pickedRecipients.length > 0 && ' External organization recipients can only ask this agent.'}
-          </p>
           </>}
         </div>
       )}
@@ -760,7 +660,7 @@ export function SharePeoplePanel({
             role="menu"
             data-share-menu="true"
             data-workspace-collapse-ignore="true"
-            aria-label={menu.kind === 'draft' ? 'Choose access' : `Access options for ${menu.row.name}`}
+            aria-label={`Access options for ${menu.row.name}`}
             className="fixed z-[120] max-h-[80vh] w-[min(320px,calc(100vw-24px))] overflow-y-auto rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
           >
             {menuOptions.map(opt => (
@@ -770,14 +670,7 @@ export function SharePeoplePanel({
                 role="menuitemradio"
                 aria-checked={opt.selected}
                 disabled={opt.disabled || locked}
-                onClick={() => {
-                  if (menu.kind === 'draft') {
-                    if (opt.level !== 'none') setDraftLevel(opt.level)
-                    closeMenu(true)
-                  } else {
-                    void handleRowLevelChange(menu.row, opt.level)
-                  }
-                }}
+                onClick={() => void handleRowLevelChange(menu.row, opt.level)}
                 className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                   opt.destructive
                     ? 'mt-1 border-t border-border pt-2.5 text-destructive hover:bg-muted'
