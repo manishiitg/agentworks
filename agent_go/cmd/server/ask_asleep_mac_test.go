@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
@@ -62,6 +63,9 @@ func TestTryAsleepMacCopyAnswer(t *testing.T) {
 		},
 	}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	if err := crewroot.WriteSync(project, crewroot.SyncBinding{Mode: "relay", Side: "server", Editing: "local", PairID: "offline-mac-pair", PeerProjectID: "source-mac"}); err != nil {
 		t.Fatal(err)
 	}
 
