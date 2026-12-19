@@ -58,7 +58,18 @@ export interface SharePeoplePanelProps {
   loadOrgTargets?: () => Promise<OrgAgentTargetsResponse>
   /** Online Agents v1 (#9057), from the server's Team tab view. */
   outsidersCanPair?: boolean
+  /** Connected places where this agent answers people, by name. */
+  placeNames?: string[]
+  onOpenPlaces?: () => void
 }
+
+// What each level means, on every row (owner, 19 Dec: "its not clear where and how this agent is shared").
+const LEVEL_LINE: Record<SharePermissionLevel, string> = {
+  ask: 'Asks questions, can’t see this chat',
+  view: 'Reads this chat, can’t reply',
+  collaborate: 'Reads this chat and replies in it',
+}
+const TARGET_LINE: Partial<Record<ShareAccessRow['target'], string>> = { team: 'Everyone in this Team' }
 
 // View-only grants are made in chat. Existing grants still need an honest status.
 type GrantLevel = Exclude<SharePermissionLevel, 'view'>
@@ -154,6 +165,8 @@ export function SharePeoplePanel({
   onInvite,
   loadOrgTargets,
   outsidersCanPair = false,
+  placeNames = [],
+  onOpenPlaces,
 }: SharePeoplePanelProps) {
   const [query, setQuery] = useState('')
   const [pickedKeys, setPickedKeys] = useState<string[]>([])
@@ -431,16 +444,120 @@ export function SharePeoplePanel({
 
   return (
     <section aria-label={`Share ${agentName}`} className="flex flex-col text-xs text-foreground">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="truncate text-base font-semibold tracking-tight">Share {agentName}</h2>
-      </div>
+      <div>
+        <h2 className="mb-1.5 truncate text-sm font-semibold">Who can use {agentName}</h2>
+        {directRows.length === 0 && inheritedRows.length === 0 && placeNames.length === 0 ? (
+          <p className="text-xs text-muted-foreground">Only you.</p>
+        ) : (
+          <>
+          <div className="flex flex-col gap-1">
+            {directRows.map(row => (
+              <div
+                key={row.key}
+                data-testid={`share-access-row-${row.key}`}
+                className="flex min-h-11 items-center gap-2.5 py-1"
+              >
+                <RecipientAvatar recipient={row} connection={target?.connection} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="truncate text-sm font-medium text-foreground">{row.name}</span>
+                    {row.target === 'person' && row.id && mirroredSet.has(row.id) && (
+                      <span
+                        data-testid={`pair-mirrored-badge-${row.id}`}
+                        title="Showing this chat on their claude.ai"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-success/40 bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success"
+                      >
+                        <Smartphone className="size-2.5 shrink-0" aria-hidden="true" />
+                        On claude.ai
+                      </span>
+                    )}
+                  </div>
+                  <span className="block text-[11px] text-muted-foreground">
+                    {[TARGET_LINE[row.target] || row.subtitle, row.inheritedRole ? `${row.inheritedRole} · also has project view access` : '', LEVEL_LINE[row.level]]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </div>
+                {canChange ? (
+                  <button
+                    type="button"
+                    disabled={locked}
+                    aria-haspopup="menu"
+                    aria-expanded={menu?.kind === 'row' && menu.row.key === row.key}
+                    aria-label={`Change access for ${row.name}`}
+                    onClick={event => {
+                      const btn = event.currentTarget
+                      setMenu(prev =>
+                        prev?.kind === 'row' && prev.row.key === row.key ? null : { kind: 'row', row, anchor: btn },
+                      )
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                  >
+                    <span>{SHARE_LEVEL_META[row.level].label}</span>
+                    <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                  </button>
+                ) : (
+                  <span className="shrink-0 text-xs text-muted-foreground">{SHARE_LEVEL_META[row.level].label}</span>
+                )}
+              </div>
+            ))}
 
-      <PairingAvailability agent={agent} target={target} />
+            {inheritedRows.map(row => (
+              <div
+                key={`inherited:${row.user_id}`}
+                data-testid={`share-inherited-row-${row.user_id}`}
+                className="flex min-h-11 items-center gap-2.5 py-1"
+              >
+                <Avatar
+                  name={row.name}
+                  avatar_url={row.avatar_url}
+                  avatar_icon={row.avatar_icon}
+                  avatar_color={row.avatar_color}
+                  connection={target?.connection}
+                  className="size-8 shrink-0 text-xs"
+                />
+                <div className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-foreground">{row.name}</span>
+                  <span className="block truncate text-[11px] text-muted-foreground">
+                    {row.role} · Inherited project access
+                  </span>
+                </div>
+                <span className="shrink-0 text-xs text-muted-foreground">Can view</span>
+              </div>
+            ))}
+
+            {placeNames.length > 0 && (
+              <div data-testid="share-places-row" className="flex min-h-11 items-center gap-2.5 py-1">
+                <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
+                  <MessageSquare className="size-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-foreground">{placeNames.join(', ')}</span>
+                  <span className="block text-[11px] text-muted-foreground">Connected place · Nobody there can see this chat</span>
+                </div>
+                {onOpenPlaces && (
+                  <button type="button" onClick={onOpenPlaces} className="shrink-0 rounded-lg px-2 py-1.5 text-xs font-medium text-primary hover:bg-muted">
+                    Open Places
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          {(directRows.length > 0 || inheritedRows.length > 0) && <>
+          {/* Owner, 18 Dec: an agent answers people from everything it can read, including its Brain through the
+              owner's GitHub access. Expected, not limited per asker; say it plainly. */}
+          <p data-testid="share-answers-from-note" className="mt-1 text-[11px] text-muted-foreground">
+            People here get answers from this agent's files and Brain, including repositories only you can open on GitHub.
+          </p>
+          </>}
+          </>
+        )}
+      </div>
 
       {legacyTime && (
         <div
           data-testid="legacy-share-timer"
-          className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs"
+          className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs"
         >
           <Clock3 aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="font-medium">Full chat · {legacyTime}</span>
@@ -458,11 +575,12 @@ export function SharePeoplePanel({
       )}
 
       {!canChange ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="mt-3 text-xs text-muted-foreground">
           {fixedLine || 'Only the owner can change access. Ask them to add someone.'}
         </p>
       ) : (
-        <>
+        <div className="mt-4 border-t border-border pt-3.5">
+          <h3 className="mb-2 text-sm font-semibold">Add people</h3>
           <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/40">
             <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <input
@@ -562,10 +680,10 @@ export function SharePeoplePanel({
             ) : (
               <div className="px-2 py-3 text-xs text-muted-foreground">
                 {trimmedQuery
-                  ? 'No new matches. Check existing access below.'
+                  ? 'No new matches. They may already be listed above.'
                   : allCandidates.length === 0 && directRows.length === 0 && teammates.length === 0
                     ? 'No teammates here yet.'
-                    : 'Everyone here already has access.'}
+                    : 'Everyone in the Team is already covered above.'}
                 {teammates.length === 0 && onInvite && (
                   <button
                     type="button"
@@ -589,6 +707,8 @@ export function SharePeoplePanel({
             </div>
           )}
 
+          {/* How they can use it matters once someone is picked. */}
+          {pickedRecipients.length > 0 && <>
           <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
             <button
               type="button"
@@ -623,105 +743,15 @@ export function SharePeoplePanel({
               : SHARE_LEVEL_META[effectiveDraftLevel].help}
             {!needsChoice && !pickedSupportsFullChat && pickedRecipients.length > 0 && ' External organization recipients can only ask this agent.'}
           </p>
-        </>
+          </>}
+        </div>
       )}
 
       <div role="status" aria-live="polite" className={notice ? 'mt-2.5 text-xs font-medium text-success' : 'sr-only'}>
         {notice}
       </div>
 
-      <div className="mt-4 border-t border-border pt-3.5">
-        <h3 className="mb-2 text-xs font-semibold text-foreground">Who has access</h3>
-        {directRows.length === 0 && inheritedRows.length === 0 ? (
-          <p className="text-xs text-muted-foreground">Only you can open this chat.</p>
-        ) : (
-          <>
-          {/* Owner, 18 Dec: an agent answers people from everything it can read, including its Brain through the
-              owner's GitHub access. Expected, not limited per asker; say it plainly. */}
-          <p data-testid="share-answers-from-note" className="mb-1 text-xs text-muted-foreground">
-            People here get answers from this agent's files and Brain, including repositories only you can open on GitHub.
-          </p>
-          <div className="flex flex-col gap-1">
-            {directRows.map(row => (
-              <div
-                key={row.key}
-                data-testid={`share-access-row-${row.key}`}
-                className="flex min-h-11 items-center gap-2.5 py-1"
-              >
-                <RecipientAvatar recipient={row} connection={target?.connection} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="truncate text-sm font-medium text-foreground">{row.name}</span>
-                    {row.target === 'person' && row.id && mirroredSet.has(row.id) && (
-                      <span
-                        data-testid={`pair-mirrored-badge-${row.id}`}
-                        title="Showing this chat on their claude.ai"
-                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-success/40 bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success"
-                      >
-                        <Smartphone className="size-2.5 shrink-0" aria-hidden="true" />
-                        On claude.ai
-                      </span>
-                    )}
-                  </div>
-                  {(row.subtitle || row.inheritedRole) && (
-                    <span className="block truncate text-[11px] text-muted-foreground">
-                      {[row.subtitle, row.inheritedRole ? `${row.inheritedRole} · also has project view access` : '']
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                  )}
-                </div>
-                {canChange ? (
-                  <button
-                    type="button"
-                    disabled={locked}
-                    aria-haspopup="menu"
-                    aria-expanded={menu?.kind === 'row' && menu.row.key === row.key}
-                    aria-label={`Change access for ${row.name}`}
-                    onClick={event => {
-                      const btn = event.currentTarget
-                      setMenu(prev =>
-                        prev?.kind === 'row' && prev.row.key === row.key ? null : { kind: 'row', row, anchor: btn },
-                      )
-                    }}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
-                  >
-                    <span>{SHARE_LEVEL_META[row.level].label}</span>
-                    <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
-                  </button>
-                ) : (
-                  <span className="shrink-0 text-xs text-muted-foreground">{SHARE_LEVEL_META[row.level].label}</span>
-                )}
-              </div>
-            ))}
-
-            {inheritedRows.map(row => (
-              <div
-                key={`inherited:${row.user_id}`}
-                data-testid={`share-inherited-row-${row.user_id}`}
-                className="flex min-h-11 items-center gap-2.5 py-1"
-              >
-                <Avatar
-                  name={row.name}
-                  avatar_url={row.avatar_url}
-                  avatar_icon={row.avatar_icon}
-                  avatar_color={row.avatar_color}
-                  connection={target?.connection}
-                  className="size-8 shrink-0 text-xs"
-                />
-                <div className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-foreground">{row.name}</span>
-                  <span className="block truncate text-[11px] text-muted-foreground">
-                    {row.role} · Inherited project access
-                  </span>
-                </div>
-                <span className="shrink-0 text-xs text-muted-foreground">Can view</span>
-              </div>
-            ))}
-          </div>
-          </>
-        )}
-      </div>
+      <div className="mt-3 [&>p]:mb-0"><PairingAvailability agent={agent} target={target} /></div>
 
       {menu &&
         createPortal(

@@ -95,7 +95,7 @@ export function AgentFunctionList({ functions }: { functions: CrewFunction[] }) 
  * server keeps each rule on the agent's Team record; functions show for an online agent only.
  */
 export function SharePermissionsPanel({
-  agentName, people, general, personLines, questions, questionRules, functions, functionsFailed, online, canChange, fixedLine, busy, onSave, onChangeQuestions,
+  agentName, people, general, personLines, questions, questionRules, functions, functionsFailed, online, canChange, fixedLine, busy, onSave, onChangeQuestions, onWrite,
 }: {
   agentName: string
   /** Everyone who can have a line of their own: teammates and people this agent is shared with. */
@@ -112,6 +112,8 @@ export function SharePermissionsPanel({
   busy: boolean
   onSave: (body: { when_others_ask?: string; when_asks?: Record<string, string> }) => Promise<boolean>
   onChangeQuestions: () => void
+  /** The agent writes the first version from its own work. */
+  onWrite: () => void
 }) {
   const [adding, setAdding] = useState('')
   const withLine = new Set(personLines.map(line => line.user_id))
@@ -126,6 +128,11 @@ export function SharePermissionsPanel({
       {!canChange && <p className="text-muted-foreground">{fixedLine || 'Only the owner can change these.'}</p>}
 
       <div>
+        {canChange && !general.trim() && (
+          <button type="button" disabled={busy} className="float-right font-medium text-primary hover:underline disabled:opacity-50" onClick={onWrite}>
+            Write it for me
+          </button>
+        )}
         <RuleText
           label="When others ask"
           value={general}

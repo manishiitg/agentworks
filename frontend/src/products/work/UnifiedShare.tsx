@@ -33,12 +33,14 @@ export function placeSummary(places: CrewSharePlace[] = []) {
 const SHARE_TABS = ['People', 'Places', 'Permissions'] as const
 export type ShareTab = (typeof SHARE_TABS)[number]
 
-export function UnifiedShare({ people, places, permissions, preference, onTabChange, close }: {
-  people: ReactNode
+export function UnifiedShare({ people, places, permissions, ask, preference, close }: {
+  /** Gets the tab switch, so who can use the agent can point to its places. */
+  people: (open: (tab: ShareTab) => void) => ReactNode
   places: ReactNode
   permissions: ReactNode
+  /** Telling the agent in words, under every tab. */
+  ask?: (tab: ShareTab) => ReactNode
   preference?: string
-  onTabChange?: (tab: ShareTab) => void
   close: () => void
 }) {
   const [tab, select] = useState<ShareTab>(() => {
@@ -48,9 +50,10 @@ export function UnifiedShare({ people, places, permissions, preference, onTabCha
     } catch { /* optional */ }
     return 'People'
   })
-  useEffect(() => {
-    onTabChange?.(tab)
-  }, [tab, onTabChange])
+  const open = (name: ShareTab) => {
+    select(name)
+    try { if (preference) localStorage.setItem(preference, name) } catch { /* optional */ }
+  }
   return (
     <div className="flex min-h-0 flex-col text-xs [container-type:inline-size] [overflow-wrap:anywhere]">
       <div className="mb-3 flex shrink-0 items-center gap-4 border-b border-border">
@@ -61,10 +64,7 @@ export function UnifiedShare({ people, places, permissions, preference, onTabCha
               type="button"
               aria-pressed={tab === name}
               className="border-b-2 border-transparent px-1 pb-2 text-sm font-medium text-muted-foreground aria-pressed:border-primary aria-pressed:text-foreground"
-              onClick={() => {
-                select(name)
-                try { if (preference) localStorage.setItem(preference, name) } catch { /* optional */ }
-              }}
+              onClick={() => open(name)}
             >
               {name}
             </button>
@@ -80,7 +80,7 @@ export function UnifiedShare({ people, places, permissions, preference, onTabCha
         </button>
       </div>
       <div hidden={tab !== 'People'} className="min-h-0 overflow-y-auto overscroll-contain">
-        {people}
+        {people(open)}
       </div>
       <div hidden={tab !== 'Places'} className="min-h-0 overflow-y-auto overscroll-contain">
         <p className="mb-3 text-muted-foreground">
@@ -91,6 +91,7 @@ export function UnifiedShare({ people, places, permissions, preference, onTabCha
       <div hidden={tab !== 'Permissions'} className="min-h-0 overflow-y-auto overscroll-contain">
         {permissions}
       </div>
+      {ask?.(tab)}
     </div>
   )
 }

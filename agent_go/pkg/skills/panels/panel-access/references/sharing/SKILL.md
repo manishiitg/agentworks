@@ -5,6 +5,21 @@ admitted tools and exact people/agents returned by the server. A link grants no
 access by itself. The server decides what the caller can change; a guide does
 not grant permission or another person's tab controls.
 
+## Share this agent, or change what others may do
+
+The **Share** panel in your chat's header has three tabs: **People** (who can use you), **Places** (Slack, Google and
+others) and **Permissions** (what you may do for them). When your person asks in plain words ("let Maya ask you, read
+only"), do it yourself in one `sessions action=identity` call; don't send them to the panel:
+
+- Who can use you: `access_changes`, level `ask` (asks, can't see the chat) or `collaborate` (reads the chat and replies).
+- `when_others_ask`: one or two plain sentences for everyone who asks. People who collaborate are not limited by it.
+- `when_asks`: `{"<name>": "…"}`, added for that person only; `""` removes it. Someone outside the Team needs access first.
+- `examples` and `questions_only`: the questions people can ask, and whether they can ask only those.
+
+Read the current values first with `team_sync action=agents` (your row: `shared`, `ask_people`, `people`,
+`when_others_ask`, `when_asks`, `questions_only`) and change only what was asked. These lines are instructions you
+follow, not a lock; only `questions_only` is enforced. Then say in one line what changed.
+
 ## Share an app and return a link
 
 - **Link only:** find the exact page using `dashboard action=list`, then `action=link` with its ID. Prefer the returned `short_url`, otherwise `url`. Never invent a URL. A local link is for this Mac, not a Team URL. Do not publish, change access or turn on public access for a link request alone.

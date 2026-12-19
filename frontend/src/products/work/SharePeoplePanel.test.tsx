@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useChatStore } from '../../stores/useChatStore'
 import { TeamBox } from './TeamBox'
 import { buildShareAccessState, buildShareCandidates, buildShareChangesForRecipients, buildShareStatusItems } from './shareAccessModel'
 import type { CrewSharePage, TeamTabAgent, TeamTabState, TeamTabView } from './teamApi'
@@ -320,7 +321,7 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     // #9008: no two-column split, no Advanced form, no Via chat wizard.
     expect(dialog.textContent).not.toContain('Advanced')
     expect(dialog.textContent).not.toContain('Via chat')
-    expect(dialog.textContent).toContain('Share Launch planner')
+    expect(dialog.textContent).toContain('Who can use Launch planner')
 
     // Honest inherited project access row shown even when private.
     const inheritedRow = dialog.querySelector('[data-testid="share-inherited-row-coowner-1"]')!
@@ -328,19 +329,24 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     expect(inheritedRow.textContent).toContain('Co-owner · Inherited project access')
     expect(inheritedRow.textContent).toContain('Can view')
 
-    // Search + multi-select Team + Rakesh, default Can ask, one Share button.
-    const shareBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Share')!
-    expect(shareBtn.disabled).toBe(true)
-    expect(dialog.querySelector('[data-testid="share-permission-help"]')?.textContent).toContain(
-      'They can ask questions without seeing your chat.',
-    )
+    // Who can use it comes first, its places included; adding people comes second.
+    const text = dialog.textContent!
+    expect(text.indexOf('Who can use')).toBeLessThan(text.indexOf('Add people'))
+
+    // Search + multi-select Team + Rakesh, default Can ask, one Share button once someone is picked.
+    const findShare = () => [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Share')
+    expect(findShare()).toBeUndefined()
 
     const candidateButtons = [...dialog.querySelectorAll<HTMLButtonElement>('[data-testid="share-candidate-list"] button')]
     const teamCandidate = candidateButtons.find(b => b.textContent?.includes('AI Work Team'))!
     const rakeshCandidate = candidateButtons.find(b => b.textContent?.includes('Rakesh'))!
     await act(async () => { teamCandidate.click() })
     await act(async () => { rakeshCandidate.click() })
+    const shareBtn = findShare()!
     expect(shareBtn.disabled).toBe(false)
+    expect(dialog.querySelector('[data-testid="share-permission-help"]')?.textContent).toContain(
+      'They can ask questions without seeing your chat.',
+    )
 
     mocks.saveTeamAgentAccess.mockResolvedValueOnce({
       share: true,
@@ -360,7 +366,7 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     )
     expect(mocks.saveTeamAgentRule).not.toHaveBeenCalled()
 
-    // Inline rows appear in Who has access with confirmation notice.
+    // Inline rows appear in Who can use it with confirmation notice.
     expect(dialog.querySelector('[data-testid="share-access-row-team"]')?.textContent).toContain('Can ask')
     expect(dialog.querySelector('[data-testid="share-access-row-person:rakesh"]')?.textContent).toContain('Can ask')
     expect(dialog.querySelector('[role="status"]')?.textContent).toContain('Shared with AI Work Team, Rakesh · Can ask')
@@ -585,6 +591,39 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     await act(async () => { buttonIn(panel, 'Save').click() })
     expect(panel.querySelector('textarea')!.value).toBe('Read only')
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t save')
+  })
+
+  it('lists connected places with who can use the agent, and opens them (#9057)', async () => {
+    const page = makeSharePage('proj:chat:lead')
+    page.agents[0].ask!.places![0].enabled = true
+    mocks.crewSharePage.mockResolvedValue(page)
+    await openSharePopover(makeTeamState())
+    const row = document.querySelector('[data-testid="share-places-row"]')!
+    expect(row.textContent).toContain('Slack')
+    await act(async () => { buttonIn(row, 'Open Places').click() })
+    const places = [...document.querySelectorAll('[aria-label="Share options"] button')].find(b => b.textContent === 'Places')!
+    expect(places.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('sends plain words to the agent’s own chat from any tab (#9057)', async () => {
+    const before = useChatStore.getState().chatTabs
+    useChatStore.setState({ chatTabs: { 'tab-1': { tabId: 'tab-1', sessionId: 'sess-1', config: {}, metadata: {} } as never } })
+    try {
+      mocks.crewSharePage.mockResolvedValue(makeSharePage('proj:chat:lead'))
+      await openSharePopover(makeTeamState())
+      const form = document.querySelector<HTMLFormElement>('[role="dialog"] form')!
+      const input = form.querySelector('input')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Let Rakesh ask, read only')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+      const queued = useChatStore.getState().getTabConfig('tab-1')?.queuedMessages || []
+      expect(queued[0]).toContain('Let Rakesh ask, read only')
+      expect(document.querySelector('[role="dialog"]')).toBeNull()
+    } finally {
+      useChatStore.setState({ chatTabs: before })
+    }
   })
 
   it('shows functions in Permissions for an online agent (#9057)', async () => {

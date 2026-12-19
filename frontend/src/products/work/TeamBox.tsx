@@ -15,7 +15,8 @@ import { openCrewAccess } from './MacSharedAgents'
 import { SharePeoplePanel } from './SharePeoplePanel'
 import { buildShareStatusItems, type ShareAccessChange } from './shareAccessModel'
 import { AgentFunctionList, SharePermissionsPanel } from './SharePermissionsPanel'
-import { UnifiedShare, placeSummary, useShareTime, type ShareTab } from './UnifiedShare'
+import { ShareAskAgent, WRITE_PERMISSIONS_PROMPT } from './ShareAskAgent'
+import { UnifiedShare, placeSummary, useShareTime } from './UnifiedShare'
 import { PairAccessControls, PairingAvailability } from './PairAccessControls'
 import { isPairAccessEnabled, type PairAccessInput, type PairAccessPayload } from './pairAccess'
 import { SharePlacesPanel, type PendingPlaceAction, type SharePlaceAction } from './SharePlacesPanel'
@@ -214,7 +215,6 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   // Team) and Share (Share with Team: one switch, the whole Team and their agents).
   const audience = agent?.audience || 'only_me'
   const unified = Boolean(mine && view?.unified_share)
-  const [unifiedTab, setUnifiedTab] = useState<ShareTab>('People')
   const paired = audience !== 'only_me'
   const chosen = (mine ? agent?.people : agent?.pair?.people) || []
   const chosenIDs = new Set(chosen.map(person => person.user_id))
@@ -328,7 +328,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const hasPlaces = Boolean(sharePlaces && sharePlaces.length > 0)
   const showShareChip = unified || sharePlacesEnabled || hasPlaces
   const compact = mine && open === 'team'
-  const teamPanelMaxWidth = unified ? (unifiedTab === 'Places' && hasPlaces ? 760 : 500) : hasPlaces ? 760 : 400
+  const teamPanelMaxWidth = unified ? 520 : hasPlaces ? 760 : 400
   // Anchor the Share/Team menu to its chip, keeping it within the chat.
   useLayoutEffect(() => {
     const chip = anchor.current
@@ -847,8 +847,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
       key={scope}
       close={close}
       preference={preferenceKey && 'unified-share:' + preferenceKey}
-      onTabChange={setUnifiedTab}
-      people={
+      people={openTab => (
         <SharePeoplePanel
           agentName={agent?.name || 'Agent'}
           agent={agent}
@@ -872,8 +871,10 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
           onApplyChanges={applyShareAccess}
           onEndLegacySession={endLegacySession}
           onInvite={() => { setOpenPanel(null); openCrewAccess(projectId, '', 'team', 'people') }}
+          placeNames={placeSummary(sharePlaces)}
+          onOpenPlaces={() => openTab('Places')}
         />
-      }
+      )}
       places={hasPlaces && (
         <SharePlacesPanel
           externalOnly
@@ -903,8 +904,10 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
           busy={busy}
           onSave={async body => Boolean(await save(body))}
           onChangeQuestions={() => prepareCard('Show me the questions people can ask you and help me change them. Use sessions action=identity to save only examples. Keep all rules, sharing and pairing unchanged.')}
+          onWrite={() => prepareCard(WRITE_PERMISSIONS_PROMPT)}
         />
       }
+      ask={tab => canChange && <ShareAskAgent agentName={agent?.name || 'this agent'} tab={tab} busy={busy} onSend={prepareCard} />}
     />
   )
 
