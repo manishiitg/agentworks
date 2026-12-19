@@ -53,6 +53,7 @@ vi.mock('./teamApi', () => ({ useTeamTab: () => f.team }))
 vi.mock('./useTeamSetupsList', () => ({ useTeamSetupsList: () => ({ data: undefined }) }))
 vi.mock('./ActivitySection', () => ({ CrewActivitySection: () => null }))
 vi.mock('./CrewTeamPanel', () => ({ CrewTeamPanel: () => null }))
+vi.mock('./OnlineAgentsSection', () => ({ OnlineAgentsSection: () => null }))
 vi.mock('./TeamTab', () => ({ TeamTab: ({ brainPanelAvailable }: { brainPanelAvailable?: boolean }) => <div data-testid="mock-team-tab" data-brain-panel-available={String(brainPanelAvailable)}>Team roster</div> }))
 vi.mock('../../components/workspace/ChatContextSection', () => ({ ChatContextSection: () => null }))
 vi.mock('../../components/workspace/ChatChangesRow', () => ({

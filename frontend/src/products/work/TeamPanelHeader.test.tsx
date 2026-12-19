@@ -13,7 +13,7 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
  try {
   await act(async()=>root.render(<TeamPanelHeader expanded={false} view={view} onPersonSelect={select}/>))
   expect(host.textContent).toContain('Design workspace')
-  expect(host.querySelector('[aria-label="Show My own face"]')).toBeNull()
+  expect(host.querySelector('[aria-label="Show My own face\'s agents"]')).toBeNull()
   expect(host.querySelector('[title]')?.getAttribute('title')).not.toContain('My own face')
   expect(host.textContent).toContain('+4');expect(host.textContent).not.toContain('2 working');expect(host.textContent).not.toContain('7 people')
   const stack=host.querySelector('[role="group"][aria-label="Team people"]')!
@@ -25,7 +25,7 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
   expect(stack.querySelectorAll('[aria-label="Mac online"]')).toHaveLength(1)
   await act(async()=>stack.querySelector('button')!.click());expect(select).toHaveBeenLastCalledWith('person-0')
   await act(async()=>stack.querySelector<HTMLButtonElement>('[aria-label="More Team people"]')!.click())
-  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Show Teammate 6"]')!.click());expect(select).toHaveBeenLastCalledWith('person-6')
+  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Show Teammate 6\'s agents"]')!.click());expect(select).toHaveBeenLastCalledWith('person-6')
   expect(host.querySelector('[title]')?.getAttribute('title')).toContain('Teammate 6')
   expect(host.textContent).not.toContain('Teammate')
   // Owner, 2026-11-17: the Team name opens the Team tab; the count still folds the section.

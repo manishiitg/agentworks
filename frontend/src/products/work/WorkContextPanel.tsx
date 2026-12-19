@@ -36,6 +36,7 @@ import { consumeSetupOpen, openCrewAccess } from './MacSharedAgents'
 import { getAccountScopedStorageKey } from '../../utils/chatIdentity'
 import { useSetupPromptHidden } from '../../components/workspace/SetupPrompt'
 import { WorkContextSubmenu, type WorkContextHiddenSetup, type WorkContextMoreItem } from './WorkContextSubmenu'
+import { OnlineAgentsSection } from './OnlineAgentsSection'
 import { crewTeamTitle, TEAM_SETUP_LINE, WorkContextAccessFooter } from './WorkContextAccessFooter'
 import { WorkContextToolsStrip, type WorkContextToolItem } from './WorkContextToolsStrip'
 import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
@@ -444,7 +445,8 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   const showAccessFooter = teamActive || (!restrictedContext && teamAccessItems.length > 0 && !(noTeamYet && teamHidden && teamAccessItems.every(item => item.id === 'mcp:team')))
   const brainPanelAvailable = Boolean(ownMain && !restrictedContext && !macElsewhere && byId.has('mcp:brain') && access?.role !== 'user')
 
-  const teamMenu = showAccessFooter && <WorkContextAccessFooter
+  // Without a Team block, online agents still show here: they are nowhere in the left menu (#9057).
+  const teamMenu = !showAccessFooter ? !restrictedContext && <OnlineAgentsSection /> : <WorkContextAccessFooter
       projectId={mainProjectId}
       scope={teamScope}
       access={access}
