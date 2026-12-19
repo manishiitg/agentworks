@@ -351,6 +351,7 @@ func testLinkedAskReply(t *testing.T, f *externalToolsFixture, ctx, otherCtx con
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	// From inside a Crew, another Team's agents are reachable only when that Team's Crew is linked (owner, 19 Nov).
 	f.write(t, callerState+"/workflow.json", `{"id":"calling","label":"Calling Team","created_by":"other","workflow_context_paths":["`+externalCommandCrewRoot+`"]}`)
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}}
 	team.Agents = crewTeamAgentFixtures("team", map[string]map[string]bool{"owner": {coach.ConversationKey: true, private.ConversationKey: false}})
 	for id, row := range team.Agents {
@@ -528,6 +529,7 @@ func testLinkedAskReply(t *testing.T, f *externalToolsFixture, ctx, otherCtx con
 		t.Fatal(err)
 	}
 	// Membership loss removes discovery and invalidates existing reply contacts.
+	stopCrewUsersForTest(t, externalCommandCrewRoot)
 	team.People = nil
 	if err := writeCrewTeam(team); err != nil {
 		t.Fatal(err)
@@ -546,6 +548,7 @@ func testLinkedAskReply(t *testing.T, f *externalToolsFixture, ctx, otherCtx con
 	}
 
 	// An offline source is never rerouted.
+	shareCrewUsersForTest(t, externalCommandCrewRoot, "other")
 	team.Name = "Example"
 	team.People = []crewTeamPerson{{UserID: "other"}}
 	if err := writeCrewTeam(team); err != nil {
