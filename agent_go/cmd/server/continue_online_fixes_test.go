@@ -83,23 +83,27 @@ type refusingSpace struct {
 
 func (s refusingSpace) write(ctx context.Context, path, content string) error {
 	if path == s.refuse {
-		return errors.New("Users cannot change the project's instructions")
+		return errors.New("Users cannot change the project's skills")
 	}
 	return s.memorySpace.write(ctx, path, content)
 }
 
-// A User of the Team's online project may not change its instructions; the move still installs the agent's memory.
+// A skill the online project refuses is reported; the move still installs the agent's memory.
 func TestSetupInstallContinuesPastRefusedFile(t *testing.T) {
 	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
 	files := t.TempDir()
-	for name, body := range map[string]string{"PROJECT_INSTRUCTIONS.md": "Ship small PRs.\n", "MEMORY.md": "Release day is Friday.\n"} {
-		if err := os.WriteFile(filepath.Join(files, name), []byte(body), 0o600); err != nil {
+	for name, body := range map[string]string{"skills/release/SKILL.md": "release steps\n", "MEMORY.md": "Release day is Friday.\n"} {
+		path := filepath.Join(files, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	plan := &continueOnlinePlan{Chat: "Release helper", Skipped: []string{}}
 	continueOnlineCollectFiles(plan, crewroot.Roots{Files: files})
-	space := refusingSpace{memorySpace: memorySpace{}, refuse: "PROJECT_INSTRUCTIONS.md"}
+	space := refusingSpace{memorySpace: memorySpace{}, refuse: "skills/release/SKILL.md"}
 	installed, _, err := installSetupInSpace(context.Background(), space, plan.Chat, plan.Setup)
 	if err == nil || space.memorySpace["MEMORY.md"] != "Release day is Friday.\n" || len(installed) != 1 {
 		t.Fatalf("installed=%v err=%v space=%v, want MEMORY.md installed and the refusal reported", installed, err, space.memorySpace)

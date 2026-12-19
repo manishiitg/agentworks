@@ -864,6 +864,10 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 			plan.Files = append(plan.Files, file)
 		}
 	}
+	if githubOnly {
+		collectOnlineSetup(plan, roots)
+		return
+	}
 	// The project's own instructions, memory and skills, for the online agent to read.
 	setup := []string{}
 	for _, name := range []string{"PROJECT_INSTRUCTIONS.md", "AGENTS.md", "MEMORY.md"} {
@@ -880,16 +884,13 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 			continue
 		}
 		rel := filepath.Base(path)
-		if rel == "AGENTS.md" && !githubOnly {
+		if rel == "AGENTS.md" {
 			rel = "AGENTS.mac.md" // an AGENTS.md is an instruction file the server keeps private; this copy is for reading
 		}
 		if strings.HasSuffix(path, "SKILL.md") {
 			rel = "skills/" + filepath.Base(filepath.Dir(path)) + "/SKILL.md"
 		}
 		to := "from-mac/setup/" + rel
-		if githubOnly {
-			to = rel // v1 §8: installed at its real path in the space (installSetupInSpace)
-		}
 		if used[to] || total+info.Size() > continueOnlineTotalLimit || len(plan.Files)+len(plan.Setup) >= continueOnlineMaxFiles {
 			continue
 		}
@@ -1277,12 +1278,17 @@ func continueOnlineFirstMessage(plan *continueOnlinePlan, branches []continueOnl
 	var b strings.Builder
 	fmt.Fprintf(&b, "Continued from the person's Mac: this chat carries on %q from the Mac project %q. The conversation above came from there.\n\nHandoff note from the agent on the Mac:\n%s\n", plan.Chat, plan.macName, strings.TrimSpace(plan.Note))
 	continueOnlineCheckoutInstructions(&b, branches)
-	files, setup := []string{}, false
+	files, setup, rules, skills := []string{}, false, []string{}, []string{}
 	for _, path := range copied {
-		if strings.HasPrefix(path, "from-mac/setup/") {
+		switch skill := setupSkill(path); {
+		case strings.HasPrefix(path, setupCopies) && strings.HasSuffix(path, ".mac.md") && filepath.Dir(path)+"/" != setupCopies: // collectOnlineSetup's copies
+			rules = append(rules, path)
+		case strings.HasPrefix(path, setupCopies):
 			setup = true
-		} else {
+		case skill == "":
 			files = append(files, path)
+		case !slices.Contains(skills, skill):
+			skills = append(skills, skill)
 		}
 	}
 	if len(files) > 0 {
@@ -1291,6 +1297,10 @@ func continueOnlineFirstMessage(plan *continueOnlinePlan, branches []continueOnl
 	if setup {
 		b.WriteString("\nThe Mac project's instructions, memory and skills are in from-mac/setup/. Read them and follow what applies here.\n")
 	}
+	if len(skills) > 0 {
+		b.WriteString("\nSkills installed here with their files: " + strings.Join(skills, ", ") + "\n")
+	}
+	b.WriteString(onlineInstructionsTask(plan.Chat, rules))
 	if also := alsoFirstMessageLines(plan); len(also) > 0 {
 		b.WriteString("\nAlso moved from the Mac through this project's Vault (put back at every turn):\n- " + strings.Join(also, "\n- ") + "\n")
 	}

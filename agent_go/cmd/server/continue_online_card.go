@@ -57,6 +57,9 @@ func continueOnlineAgentView(plan *continueOnlinePlan) map[string]any {
 	lines := func(list []continueOnlineFile) []string {
 		out := []string{}
 		for _, f := range list {
+			if skill := setupSkill(f.To); skill != "" && f.To != "skills/"+skill+"/SKILL.md" {
+				continue // a skill is one line for all its files
+			}
 			line := f.Path + " -> " + f.To
 			if f.Dropped {
 				line += " (stays: " + f.Reason + ")"
@@ -841,9 +844,9 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	copied, problems := []string{}, []string{}
 	files := []continueOnlineFile{}
 	installSetup := featureflags.On("online_agents_v1") && !plan.Machine // v1 §8: installed, not copied
-	setup := plan.Setup
+	setup, install := plan.Setup, []continueOnlineFile{}
 	if installSetup {
-		setup = nil
+		setup, install = splitOnlineSetup(plan.Setup) // instructions go as copies to read; memory and skills are installed
 	}
 	for _, f := range append(append([]continueOnlineFile{}, plan.Files...), setup...) {
 		if !f.Dropped {
@@ -876,14 +879,16 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		}
 		finish(n, text)
 	}
-	if brains := projectBrainRepos(ctx, plan.macRoot); installSetup && (len(plan.Setup) > 0 || len(brains) > 0) {
+	if brains := projectBrainRepos(ctx, plan.macRoot); installSetup && (len(install) > 0 || len(brains) > 0) {
 		if stopped() {
 			return
 		}
 		n := step("Installing the agent's setup")
-		installed, kept, err := installSetupInSpace(ctx, serverSpaceFiles{owner: userID, project: plan.ProjectID, conn: conn}, plan.Chat, plan.Setup)
+		installed, kept, err := installSetupInSpace(ctx, serverSpaceFiles{owner: userID, project: plan.ProjectID, conn: conn}, plan.Chat, install)
+		failed := ""
 		if err != nil {
-			problems = append(problems, "setup: "+err.Error())
+			failed = strings.ReplaceAll(err.Error(), "\n", "; ")
+			problems = append(problems, "setup: "+failed)
 		}
 		copied = append(copied, installed...)
 		for _, k := range kept {
@@ -893,8 +898,20 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			_, err := callServerTool(ctx, userID, conn, "brain_repos", map[string]any{"crew_id": plan.ProjectID, "action": "add", "repo": repo})
 			return err
 		})
-		logOnlineAgent("setup", "project", plan.macProject, "agent", plan.sourceKey, "installed", len(installed), "kept", len(kept), "brain_repos", len(added), "brain_wanted", len(brains), "outcome", map[bool]string{true: "failed", false: "done"}[err != nil])
-		finish(n, "Installed "+continueOnlineCount(len(installed), "setup file")+" and "+continueOnlineCount(len(added), "Brain repo"))
+		logOnlineAgent("setup", "project", plan.macProject, "agent", plan.sourceKey, "instruction_copies", len(setup), "installed", len(installed), "kept", len(kept), "brain_repos", len(added), "brain_wanted", len(brains), "outcome", map[bool]string{true: "failed", false: "done"}[err != nil])
+		// The person sees what did not move, not only the online agent.
+		text := "Installed " + continueOnlineCount(len(installed), "setup file") + " and " + continueOnlineCount(len(added), "Brain repo")
+		if len(kept) > 0 {
+			text += "; the project already had its own " + strings.Join(kept, ", ") + ", so it kept that"
+		}
+		if failed != "" {
+			text += "; could not move " + failed
+		}
+		update(func() {
+			if plan.Status == "moving" && n < len(plan.Steps) {
+				plan.Steps[n].State, plan.Steps[n].Text = map[bool]string{true: "failed", false: "done"}[failed != ""], text
+			}
+		})
 	}
 	history := plan.history
 	for len(history) > 1 {
