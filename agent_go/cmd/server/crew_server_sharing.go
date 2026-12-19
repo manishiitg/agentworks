@@ -16,11 +16,17 @@ import (
 // any linked Mac Teams that have the project in their Users.
 
 func crewServerProjectBuilder(project, user string) bool {
+	return crewServerProjectBuilderWithTeamSet(project, user, nil)
+}
+
+// crewServerProjectBuilderWithTeamSet answers crewServerProjectBuilder from a request-scoped Team snapshot, so a loop
+// over many projects or agents does not rescan every Team folder per check (#9121). The snapshot answers for any user.
+func crewServerProjectBuilderWithTeamSet(project, user string, teamSet *crewCallerTeamProjectSet) bool {
 	if IsLocalMode() || strings.TrimSpace(project) == "" || strings.TrimSpace(user) == "" || !crewLivesOnServer(project) || !crewTeamAccountActive(user) {
 		return false
 	}
 	root := crewProjectRootByID(project)
-	return root != "" && crewSeatBuilder(root, user)
+	return root != "" && crewSeatBuilderWithTeamSet(root, user, teamSet)
 }
 
 // crewServerProjectHasPerson says whether user is an active member of this online project
