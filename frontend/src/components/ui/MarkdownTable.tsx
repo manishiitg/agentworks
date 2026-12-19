@@ -33,7 +33,9 @@ export function MarkdownTable({ children }: { children: ReactNode }) {
             {status === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
             <span className="sr-only" aria-live="polite">{status === 'copied' ? 'Copied' : status === 'failed' ? 'Try again' : 'Copy'}</span>
           </button>
-          <table ref={table} className="w-full table-auto border-collapse whitespace-normal [&_:is(th,td,a)]:[overflow-wrap:anywhere] [&_thead_th:last-child]:pr-12">{children}</table>
+          {/* Phones: a column keeps whole words and a readable minimum width, and the table scrolls sideways in its own
+              box, instead of squeezing every column until words split letter by letter. Links may still break. */}
+          <table ref={table} className="w-full table-auto border-collapse whitespace-normal [&_:is(th,td,a)]:[overflow-wrap:anywhere] [&_thead_th:last-child]:pr-12 max-md:[&_:is(th,td)]:[overflow-wrap:break-word] max-md:[&_:is(th,td)]:min-w-[7.5rem] max-md:[&_:is(th,td)]:max-w-[16rem] max-md:[&_:is(th,td)]:px-3 max-md:[&_:is(th,td)]:py-2 max-md:[&_th]:normal-case max-md:[&_th]:tracking-normal">{children}</table>
         </div>
       </div>
     </div>

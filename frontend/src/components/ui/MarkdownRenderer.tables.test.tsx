@@ -39,6 +39,9 @@ it('lets the message width constrain markdown cells and keeps the original value
     expect(table.parentElement?.parentElement?.classList.contains('overflow-x-auto')).toBe(true)
     expect(table.classList.contains('whitespace-normal')).toBe(true)
     expect(table.classList.contains('[&_:is(th,td,a)]:[overflow-wrap:anywhere]')).toBe(true)
+    // On phones words stay whole and columns keep a minimum width; the table scrolls instead of splitting words.
+    expect(table.classList.contains('max-md:[&_:is(th,td)]:[overflow-wrap:break-word]')).toBe(true)
+    expect(table.classList.contains('max-md:[&_:is(th,td)]:min-w-[7.5rem]')).toBe(true)
     const button = host.querySelector<HTMLButtonElement>('button[aria-label="Copy table"]')!
     expect(button.parentElement).toBe(table.parentElement)
     await act(async () => button.click())
