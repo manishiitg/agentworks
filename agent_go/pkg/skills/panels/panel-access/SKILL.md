@@ -2,7 +2,7 @@
 name: panel-access
 description: "Share projects, Bots, Team (kit, asks, Needs-you, fast teammate work lookups), accounts, secrets, MCP connections, and agents."
 metadata:
-  version: 2.0.3
+  version: 2.0.4
   panel-tools:
     work:
     - share

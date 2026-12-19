@@ -39,7 +39,11 @@ func grantResult(w http.ResponseWriter, c *UserClaims, q artifactGrantRequest, s
 		return
 	}
 	logOnChange("artifact_grant:"+actor+":"+q.Mode, "[ARTIFACT_SHARE] event=managed actor=%q mode=%q project=%q page=%q access=%q count=%d", actor, q.Mode, q.Project, q.Page, q.Access, len(shares))
-	externalJSON(w, map[string]any{"shares": shares, "revoked": q.Mode == "revoke"})
+	out := map[string]any{"shares": shares, "revoked": q.Mode == "revoke"}
+	if _, team := crewTeamCopyHere(q.Project); team && len(shares) > 0 && q.Mode != "revoke" {
+		out["note"] = "These are separate fixed copies, not the Team's link. When giving links, call dashboard action=link and put its Team link first; name a public one as public."
+	}
+	externalJSON(w, out)
 }
 func (api *StreamingAPI) receiveArtifactGrant(w http.ResponseWriter, r *http.Request) {
 	c := GetUserFromContext(r.Context())
