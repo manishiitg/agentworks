@@ -2,13 +2,22 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
+	"net/url"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/gorilla/mux"
+	storeEvents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/featureflags"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
+	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
 // Collaborator right-side view (#9151 slice B, AI Teammates v2 §1):
@@ -57,11 +66,36 @@ func logCollaboratorViewRefusal(project, agent, viewer, surface, reason string, 
 	logOnlineAgent("collaborator_view", kv...)
 }
 
-// crewCollaboratorRestricted reports whether viewer is a non-maintainer (neither owner
-// nor co-owner) accessing an online Space under online_agents_v1, where Space internals
-// (Files, Secrets, MCPs, Skills, Schedules, Share settings, other agents, workers) must
-// be refused by the server (#9151). Co-owners, owners, local/Mac projects, and servers
-// without online_agents_v1 return false.
+// crewProjectHasDirectAccess reports whether viewer already has access to project
+// through the project's People or Team (owner, co-owner, Users, company Team, linked
+// Mac Team, or team.json membership), independent of per-agent pairing (#9151).
+func crewProjectHasDirectAccess(project, viewer string) bool {
+	project = strings.TrimSpace(project)
+	viewer = strings.TrimSpace(viewer)
+	if project == "" || viewer == "" {
+		return false
+	}
+	if crewServerProjectBuilder(project, viewer) {
+		return true
+	}
+	if root := crewProjectRootByID(project); root != "" && crewRoleOf(root, viewer) != crewRoleNone {
+		return true
+	}
+	if crewServerProjectHasPerson(project, viewer) {
+		return true
+	}
+	if t, err := readCrewTeam(project); err == nil && t.On && t.member(viewer) {
+		return true
+	}
+	return false
+}
+
+// crewCollaboratorRestricted reports whether viewer's access to this online project
+// comes from pairing alone (NOT through the project's People or Team) under
+// online_agents_v1 (#9151). Anyone with direct People or Team access keeps everything
+// they had before #9172, even when also paired on an agent: for them, the simpler
+// Collaborator right pane is a display choice from /collaborator-view, not a server
+// refusal.
 func crewCollaboratorRestricted(project, viewer string) bool {
 	project = strings.TrimSpace(project)
 	viewer = strings.TrimSpace(viewer)
@@ -71,7 +105,11 @@ func crewCollaboratorRestricted(project, viewer string) bool {
 	if !crewLivesOnServer(project) {
 		return false
 	}
-	return !crewServerProjectBuilder(project, viewer)
+	if crewProjectHasDirectAccess(project, viewer) {
+		return false
+	}
+	_, paired := crewCollaboratorPairedAgents(project, viewer)
+	return len(paired) > 0
 }
 
 // crewProjectIDForWorkspace resolves the canonical project ID for a Crew workspace root.
@@ -336,4 +374,285 @@ func (api *StreamingAPI) handleCrewCollaboratorView(w http.ResponseWriter, r *ht
 		Panels:           panels,
 		ArtifactsApps:    items,
 	})
+}
+
+var (
+	chatPublicFileURLRe = regexp.MustCompile(`(?i)(?:https?://[^\s)"'\]<>]+)?(?:/api/public)?/file\?[^\s)"'\]<>]+`)
+	chatMarkdownLinkRe  = regexp.MustCompile(`\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
+)
+
+// crewCollaboratorChatFileAllowed reports whether crewRelative under crewRoot is
+// referenced in a user-facing message (attachment, inline image, or agent file link)
+// of a paired chat viewer currently has read access to in project (#9151).
+func (api *StreamingAPI) crewCollaboratorChatFileAllowed(ctx context.Context, project, crewRoot, crewRelative, viewer string) bool {
+	if api == nil || api.eventStore == nil {
+		return false
+	}
+	cleanTarget, err := wf.CleanRelative(crewRelative)
+	if err != nil || cleanTarget == "" || cleanTarget == "." {
+		return false
+	}
+	_, paired := crewCollaboratorPairedAgents(project, viewer)
+	if len(paired) == 0 {
+		return false
+	}
+	canonicalRoot := canonicalCrewWorkspaceRoot(crewRoot)
+	store := defaultProductConversationRegistryStore()
+	seenSessions := map[string]bool{}
+	for _, a := range paired {
+		makers := []string{strings.TrimSpace(a.OwnerID)}
+		if m := strings.TrimSpace(crewTeamProjectMaker(a.OwnerID)); m != "" && m != makers[0] {
+			makers = append(makers, m)
+		}
+		for _, maker := range makers {
+			if maker == "" {
+				continue
+			}
+			rec, ok, lookupErr := store.lookupEntry(ctx, maker, crewProfileID, a.ChatKey)
+			if lookupErr != nil || !ok || strings.TrimSpace(rec.SessionID) == "" {
+				continue
+			}
+			if canonicalCrewWorkspaceRoot(rec.WorkspacePath) != canonicalRoot {
+				continue
+			}
+			sid := strings.TrimSpace(rec.SessionID)
+			if seenSessions[sid] {
+				continue
+			}
+			seenSessions[sid] = true
+			if api.crewSessionReferencesFile(sid, crewRoot, cleanTarget) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (api *StreamingAPI) crewSessionReferencesFile(sessionID, crewRoot, cleanTarget string) bool {
+	if api == nil || api.eventStore == nil || sessionID == "" {
+		return false
+	}
+	// Check active / in-memory events first (covers newly attached or streamed turns).
+	active := api.eventStore.GetEvents(sessionID, storeEvents.GetEventsOptions{SinceIndex: -1, IncludeStreaming: true}).Events
+	for i := len(active) - 1; i >= 0; i-- {
+		if crewChatEventReferencesFile(active[i], crewRoot, cleanTarget) {
+			return true
+		}
+	}
+	// Walk durable SQLite chat pages for older turns not currently in memory.
+	const (
+		pageSize = 500
+		maxPages = 50
+	)
+	var beforeSeq int64
+	for pageNum := 0; pageNum < maxPages; pageNum++ {
+		page, err := api.eventStore.ReadDurableChatPage(sessionID, storeEvents.DurableEventPageOptions{
+			Limit:          pageSize,
+			BeforeSequence: beforeSeq,
+		})
+		if err != nil || !page.Exists || len(page.Events) == 0 {
+			break
+		}
+		for i := len(page.Events) - 1; i >= 0; i-- {
+			if crewChatEventReferencesFile(page.Events[i], crewRoot, cleanTarget) {
+				return true
+			}
+		}
+		if !page.HasOlder || page.OldestSequence <= 1 || (beforeSeq > 0 && page.OldestSequence >= beforeSeq) {
+			break
+		}
+		beforeSeq = page.OldestSequence
+	}
+	return false
+}
+
+func crewChatEventPayload(ev storeEvents.Event) map[string]any {
+	if ev.Data == nil || ev.Data.Data == nil {
+		return nil
+	}
+	raw, err := json.Marshal(ev.Data.Data)
+	if err != nil {
+		return nil
+	}
+	var out map[string]any
+	if json.Unmarshal(raw, &out) != nil {
+		return nil
+	}
+	if nested, ok := out["data"].(map[string]any); ok {
+		for k, v := range nested {
+			if _, exists := out[k]; !exists {
+				out[k] = v
+			}
+		}
+	}
+	return out
+}
+
+func crewChatEventReferencesFile(ev storeEvents.Event, crewRoot, cleanTarget string) bool {
+	// Only inspect user-facing messages and replies — never raw tool execution stdout.
+	assistantUpdateOnly := false
+	switch ev.Type {
+	case "user_message", "unified_completion", "conversation_end", "agent_end", "orchestrator_end", "llm_generation_end", "product_interaction":
+	case "conversation_thinking":
+		assistantUpdateOnly = true
+	default:
+		return false
+	}
+	payload := crewChatEventPayload(ev)
+	if len(payload) == 0 {
+		return false
+	}
+	meta, _ := payload["metadata"].(map[string]any)
+	if assistantUpdateOnly {
+		if pres, _ := meta["presentation"].(string); pres != "assistant_update" {
+			return false
+		}
+		if s, _ := payload["thinking"].(string); s != "" && crewTextReferencesFile(s, crewRoot, cleanTarget) {
+			return true
+		}
+		return false
+	}
+	if attachments, ok := meta["attachments"].([]any); ok {
+		for _, item := range attachments {
+			switch v := item.(type) {
+			case string:
+				if normalizeChatFileRef(v, crewRoot) == cleanTarget {
+					return true
+				}
+			case map[string]any:
+				if p, _ := v["path"].(string); normalizeChatFileRef(p, crewRoot) == cleanTarget {
+					return true
+				}
+			}
+		}
+	}
+	for _, key := range []string{"content", "final_result", "result", "message", "response", "final_response", "text"} {
+		if s, _ := payload[key].(string); s != "" && crewTextReferencesFile(s, crewRoot, cleanTarget) {
+			return true
+		}
+	}
+	return false
+}
+
+func crewTextReferencesFile(text, crewRoot, cleanTarget string) bool {
+	if text == "" {
+		return false
+	}
+	// 1. [Files in context]: attachment lines.
+	if strings.Contains(text, filesInContextMarker) {
+		for _, att := range userMessageAttachments(text) {
+			if normalizeChatFileRef(att["path"], crewRoot) == cleanTarget {
+				return true
+			}
+		}
+	}
+	// 2. Authenticated /file?path=<base64> or /api/public/file?path=<base64> links.
+	if strings.Contains(text, "/file?") {
+		for _, rawURL := range chatPublicFileURLRe.FindAllString(text, -1) {
+			if normalizeChatFileRef(rawURL, crewRoot) == cleanTarget {
+				return true
+			}
+		}
+	}
+	// 3. Markdown image / file links: ![alt](target) or [label](target).
+	if strings.Contains(text, "](") {
+		for _, m := range chatMarkdownLinkRe.FindAllStringSubmatch(text, -1) {
+			if len(m) >= 2 && normalizeChatFileRef(m[1], crewRoot) == cleanTarget {
+				return true
+			}
+		}
+	}
+	// 4. Explicit workspace-prefixed paths (Crew/<id>/<rel>).
+	prefix := strings.TrimSuffix(crewRoot, "/") + "/"
+	search := text
+	for {
+		idx := strings.Index(search, prefix)
+		if idx < 0 {
+			break
+		}
+		rest := search[idx:]
+		end := strings.IndexAny(rest, " \t\n\r\"'`),;]>")
+		tok := rest
+		if end >= 0 {
+			tok = rest[:end]
+		}
+		if normalizeChatFileRef(tok, crewRoot) == cleanTarget || normalizeChatFileRef(strings.TrimRight(tok, ".,:;!?"), crewRoot) == cleanTarget {
+			return true
+		}
+		advance := len(prefix)
+		if end > advance {
+			advance = end
+		}
+		if advance >= len(rest) {
+			break
+		}
+		search = rest[advance:]
+	}
+	return false
+}
+
+func normalizeChatFileRef(raw, crewRoot string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.Trim(s, "<>\"'`")
+	if s == "" {
+		return ""
+	}
+	// Unwrap /file?path=<base64> or /api/public/file?path=<base64> URLs.
+	if idx := strings.Index(s, "/file?"); idx >= 0 {
+		if parsed, err := url.Parse(s[idx:]); err == nil {
+			encoded := strings.TrimSpace(parsed.Query().Get("path"))
+			if encoded != "" {
+				decoded, decErr := base64.StdEncoding.DecodeString(encoded)
+				if decErr != nil {
+					decoded, decErr = base64.RawURLEncoding.DecodeString(encoded)
+				}
+				if decErr != nil {
+					decoded, decErr = base64.URLEncoding.DecodeString(encoded)
+				}
+				if decErr == nil && len(decoded) > 0 {
+					return normalizeChatFileRef(string(decoded), crewRoot)
+				}
+			}
+		}
+		return ""
+	}
+	// Ignore external http(s) links that are not /file?.
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "mailto:") || strings.HasPrefix(lower, "data:") {
+		return ""
+	}
+	s = strings.TrimPrefix(s, "file://")
+	if q := strings.IndexAny(s, "?#"); q >= 0 {
+		s = s[:q]
+	}
+	if unescaped, err := url.PathUnescape(s); err == nil {
+		s = unescaped
+	}
+	if filepath.IsAbs(s) {
+		docs := fsutil.WorkspaceDocsRoot()
+		if mapped, _, bound, err := crewroot.Reverse(docs, s); bound && err == nil {
+			s = mapped
+		} else if crewroot.Within(docs, s) {
+			rel, relErr := filepath.Rel(docs, s)
+			if relErr != nil {
+				return ""
+			}
+			s = filepath.ToSlash(rel)
+		} else {
+			return ""
+		}
+	}
+	s = filepath.ToSlash(strings.TrimSpace(s))
+	s = strings.TrimPrefix(s, "./")
+	prefix := strings.TrimSuffix(filepath.ToSlash(crewRoot), "/") + "/"
+	if strings.HasPrefix(s, prefix) {
+		s = strings.TrimPrefix(s, prefix)
+	} else if strings.HasPrefix(s, "Crew/") || strings.HasPrefix(s, "Workflow/") || strings.HasPrefix(s, "_users/") {
+		return ""
+	}
+	clean, err := wf.CleanRelative(s)
+	if err != nil || clean == "" || clean == "." {
+		return ""
+	}
+	return clean
 }
