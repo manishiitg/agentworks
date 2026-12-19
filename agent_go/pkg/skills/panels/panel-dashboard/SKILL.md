@@ -2,7 +2,7 @@
 name: panel-dashboard
 description: "Build and share Apps, Artifacts, callable functions, publishing, and backups."
 metadata:
-  version: 2.3.9
+  version: 2.3.10
   panel-tools:
     work:
     - functions
@@ -57,7 +57,7 @@ Design for the content and the person's brief. A single authored palette is fine
 
 ## Every page is named, described and pictured
 
-Every `dashboard` create or update needs a short `title`, a one-sentence `description` and an `icon` (one fitting emoji, or an SVG/PNG file in the page for a brand mark); an App also needs a cover `image` (a 1200×630 PNG, JPEG or SVG file in the page, or a data:image URL, that shows what the App is: its name and a glance of its main view). Without them nothing is saved, and the reply names what to add. They show in the browser tab, the Artifacts list, the left menu, the Company page's Apps cards and link previews, so write them for someone who has never seen the page. Updating an older page that lacks them: add them in the same call.
+Every `dashboard` create or update needs a short `title`, a one-sentence `description` and an `icon` (one fitting emoji, or an SVG/PNG file in the page for a brand mark); an App also needs a cover `image` (a 1200×630 PNG, JPEG or SVG file in the page, or a data:image URL, that shows what the App is: its name and a glance of its main view; keep the important part in the middle 630×630, since chat apps crop link previews to it). Without them nothing is saved, and the reply names what to add. They show in the browser tab, the Artifacts list, the left menu, the Company page's Apps cards and link previews, so write them for someone who has never seen the page. Updating an older page that lacks them: add them in the same call.
 
 ## Finished documents and mockups are Artifacts
 

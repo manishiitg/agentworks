@@ -24,7 +24,7 @@ import (
 
 const (
 	cardWidth, cardHeight = 1200, 630
-	cardMargin            = 80
+	cardText              = cardHeight - 2*30 // chat apps crop the picture to its middle square, so the text stays inside it
 )
 
 var cardFonts = sync.OnceValues(func() (bold, regular *sfnt.Font) {
@@ -42,9 +42,9 @@ func pageCard(title, description string) []byte {
 	fill(img.Bounds(), color.RGBA{0xf6, 0xf2, 0xea, 0xff})
 	fill(image.Rect(0, 0, cardWidth, 12), color.RGBA{0x0b, 0x7d, 0x85, 0xff})
 	bold, regular := cardFonts()
-	blocks := []cardText{
-		newCardText(bold, 76, 90, 3, color.RGBA{0x1f, 0x1b, 0x16, 0xff}, title),
-		newCardText(regular, 36, 52, 3, color.RGBA{0x5f, 0x57, 0x4e, 0xff}, description),
+	blocks := []cardBlock{
+		newCardBlock(bold, []float64{72, 60, 48, 40}, 4, color.RGBA{0x1f, 0x1b, 0x16, 0xff}, title),
+		newCardBlock(regular, []float64{30}, 4, color.RGBA{0x5f, 0x57, 0x4e, 0xff}, description),
 	}
 	height := 0
 	for _, b := range blocks {
@@ -55,7 +55,7 @@ func pageCard(title, description string) []byte {
 	for _, b := range blocks {
 		for _, line := range b.lines {
 			y += b.leading
-			d := font.Drawer{Dst: img, Src: image.NewUniform(b.color), Face: b.face, Dot: fixed.P(cardMargin, y-b.leading/4)}
+			d := font.Drawer{Dst: img, Src: image.NewUniform(b.color), Face: b.face, Dot: fixed.P((cardWidth-font.MeasureString(b.face, line).Ceil())/2, y-b.leading/4)}
 			d.DrawString(line)
 		}
 		y += gap
@@ -65,20 +65,17 @@ func pageCard(title, description string) []byte {
 	return out.Bytes()
 }
 
-type cardText struct {
+type cardBlock struct {
 	face    font.Face
 	leading int
 	color   color.Color
 	lines   []string
 }
 
-func newCardText(f *sfnt.Font, size float64, leading, most int, c color.Color, text string) cardText {
-	face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingFull})
-	if err != nil {
-		return cardText{}
-	}
+// newCardBlock sets text at the first of sizes where all of it fits in most lines, else at the last one, cut short.
+func newCardBlock(f *sfnt.Font, sizes []float64, most int, c color.Color, text string) cardBlock {
 	var buf sfnt.Buffer
-	text = strings.Map(func(r rune) rune {
+	words := strings.Fields(strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) {
 			return ' '
 		}
@@ -86,13 +83,25 @@ func newCardText(f *sfnt.Font, size float64, leading, most int, c color.Color, t
 			return -1
 		}
 		return r
-	}, text)
-	return cardText{face, leading, c, cardLines(face, strings.Fields(text), most)}
+	}, text))
+	block := cardBlock{color: c}
+	for _, size := range sizes {
+		face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingFull})
+		if err != nil {
+			return cardBlock{}
+		}
+		whole := false
+		block.face, block.leading = face, int(size*1.25)
+		if block.lines, whole = cardLines(face, words, most); whole {
+			break
+		}
+	}
+	return block
 }
 
-// cardLines wraps words to the card's width; text past the last line ends in an ellipsis.
-func cardLines(face font.Face, words []string, most int) []string {
-	fits := func(s string) bool { return font.MeasureString(face, s).Ceil() <= cardWidth-2*cardMargin }
+// cardLines wraps words to the card's text width; whole is false when some had to be cut, ending in an ellipsis.
+func cardLines(face font.Face, words []string, most int) (lines []string, whole bool) {
+	fits := func(s string) bool { return font.MeasureString(face, s).Ceil() <= cardText }
 	cut := func(s string) string {
 		letters := []rune(s)
 		for len(letters) > 0 && !fits(string(letters)+"…") {
@@ -100,7 +109,7 @@ func cardLines(face font.Face, words []string, most int) []string {
 		}
 		return strings.TrimSpace(string(letters)) + "…"
 	}
-	lines := []string{}
+	whole = true
 	for _, word := range words {
 		if last := len(lines) - 1; last >= 0 {
 			if joined := lines[last] + " " + word; fits(joined) {
@@ -108,13 +117,13 @@ func cardLines(face font.Face, words []string, most int) []string {
 				continue
 			} else if len(lines) == most {
 				lines[last] = cut(joined)
-				return lines
+				return lines, false
 			}
 		}
 		if !fits(word) {
-			word = cut(word)
+			word, whole = cut(word), false
 		}
 		lines = append(lines, word)
 	}
-	return lines
+	return lines, whole
 }

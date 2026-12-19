@@ -81,8 +81,26 @@ func TestPublicPageAlwaysHasAPreviewImage(t *testing.T) {
 			t.Fatalf("%.20q: %v", title, err)
 		}
 	}
+	// Chat apps crop to the middle square: nothing is drawn outside it, below the coloured bar.
+	card, err := png.Decode(bytes.NewReader(pageCard("Lunch places compared v2", strings.Repeat("a long description ", 20))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inked := 0
+	for y := 12; y < cardHeight; y++ {
+		for x := 0; x < cardWidth; x++ {
+			if card.At(x, y) != card.At(0, cardHeight-1) {
+				if inked++; x < (cardWidth-cardHeight)/2 || x >= (cardWidth+cardHeight)/2 {
+					t.Fatalf("text at %d,%d is cropped away", x, y)
+				}
+			}
+		}
+	}
+	if inked == 0 {
+		t.Fatal("the card has no text")
+	}
 	if out := os.Getenv("PAGE_CARD_OUT"); out != "" {
 		_ = os.WriteFile(out, pageCard("Lunch places compared v2", "Side-by-side comparison of three made-up lunch spots on price, speed, food and fit (test data only)."), 0o600)
-		_ = os.WriteFile(out+"2", pageCard(strings.Repeat("A long page title that goes on 🥗 ", 8), strings.Repeat("And a long description to go with it. ", 12)), 0o600)
+		_ = os.WriteFile(out+"2", pageCard("Recommendations for internationalization of our quarterly operations reporting 🥗", strings.Repeat("And a long description to go with it. ", 12)), 0o600)
 	}
 }
