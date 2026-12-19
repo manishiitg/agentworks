@@ -446,7 +446,7 @@ export const WorkContextPanel = memo(function WorkContextPanel({ workspacePath, 
   const showAccessFooter = teamActive || (!restrictedContext && teamAccessItems.length > 0 && !(noTeamYet && teamHidden && teamAccessItems.every(item => item.id === 'mcp:team')))
   const brainPanelAvailable = Boolean(ownMain && !restrictedContext && !macElsewhere && byId.has('mcp:brain') && access?.role !== 'user')
 
-  // Without a Team block, online agents still show here: they are nowhere in the left menu (#9057).
+  // Without a Team block, AI Teammates still show here (#9057).
   const teamMenu = !showAccessFooter ? !restrictedContext && <OnlineAgentsSection /> : <WorkContextAccessFooter
       projectId={mainProjectId}
       scope={teamScope}

@@ -199,10 +199,10 @@ export function buildGroupsFromMentionPicker(
   }
 
   const teamAgentItems = (payload.team_agents || [])
-    .filter(item => matches(item, 'Shared agents'))
+    .filter(item => matches(item, 'AI Teammates'))
     .map(item => toRef(item, 'team'))
   if (teamAgentItems.length > 0) {
-    groups.push({ key: 'team_agents', title: 'Shared agents', items: teamAgentItems })
+    groups.push({ key: 'team_agents', title: 'AI Teammates', items: teamAgentItems })
   }
 
   // The person's own online agents from their other projects come in the same list, marked own_agent.

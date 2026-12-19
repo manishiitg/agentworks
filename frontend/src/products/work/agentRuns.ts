@@ -71,6 +71,18 @@ export function useAgentRuns(session: string | undefined, projectId: string | un
   return { list, failed, refresh }
 }
 
+const PANEL_HIDDEN_KEY = 'agentworks:what-it-runs-hidden'
+/** Whether the person hid "What it runs" from the right panel (owner, 19 Dec). It stays in the agent's card, where it can
+ * be shown again. */
+export const useRunsPanelHidden = create<{ hidden: boolean; setHidden: (hidden: boolean) => void }>(set => ({
+  hidden: (() => { try { return localStorage.getItem(PANEL_HIDDEN_KEY) === '1' } catch { return false } })(),
+  setHidden: hidden => {
+    try { localStorage.setItem(PANEL_HIDDEN_KEY, hidden ? '1' : '0') } catch { /* this screen only */ }
+    console.info('[AGENT_RUNS] event=panel_visibility', { hidden })
+    set({ hidden })
+  },
+}))
+
 export function useAgentRunFixing(session: string, run: AgentRun): boolean {
   return useAgentRunsStore(state => runKey(session, run) in state.fixing)
 }

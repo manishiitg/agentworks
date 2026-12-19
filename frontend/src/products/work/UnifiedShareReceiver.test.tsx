@@ -182,7 +182,6 @@ describe('Unified Share receiver UX (#8903, #9006)', () => {
             agents={agents}
             scope="crew-scope"
             target={{ project: 'crew', connection: 'srv-1' }}
-            openOwn={vi.fn()}
             onOpenTeammate={openFullSpy}
             unifiedShare
             pinScope={pinScope}
@@ -195,7 +194,7 @@ describe('Unified Share receiver UX (#8903, #9006)', () => {
     try {
       // Day 1 (0 own chats): auto-expands Agents with all 4 accessible teammate rows (each once, deduplicating dual-1).
       await renderRoutes([namedAskNoPurpose, viewOnlyNoAddress, dualFullAndAsk, { ...dualFullAndAsk }, inheritedCoOwner], true)
-      const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Agents (4)"]')!
+      const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="AI Teammates (4)"]')!
       expect(toggle.getAttribute('aria-expanded')).toBe('true')
       const rows = host.querySelectorAll('[data-testid="team-agent-row"]')
       expect(rows).toHaveLength(4)
@@ -244,7 +243,7 @@ describe('Unified Share receiver UX (#8903, #9006)', () => {
 
       // Once viewer creates an own chat, Agents collapses automatically with count.
       await renderRoutes([ownChat, namedAskNoPurpose, viewOnlyNoAddress, dualFullAndAsk, inheritedCoOwner], false)
-      expect(host.querySelector<HTMLButtonElement>('button[aria-label="Agents (4)"]')?.getAttribute('aria-expanded')).toBe('false')
+      expect(host.querySelector<HTMLButtonElement>('button[aria-label="AI Teammates (4)"]')?.getAttribute('aria-expanded')).toBe('false')
 
       // Dual-access expiry: dual-1 falls back from Read & reply -> Ask while staying pinned; full revocation prunes pin.
       await renderRoutes([ownChat, { ...dualFullAndAsk, pair_expires_at: pastExpiry }], false)
@@ -454,7 +453,7 @@ describe('Unified Share receiver UX (#8903, #9006)', () => {
     }
   })
 
-  it('SidebarPinnedOrgAgents: renders org-scoped pins under Pinned agents (no Shared with you heading), hidden when empty, with unpin + Direct Ask launch', async () => {
+  it('SidebarPinnedOrgAgents: renders org-scoped pins under Pinned AI Teammates (no Shared with you heading), hidden when empty, with unpin + Direct Ask launch', async () => {
     const host = document.createElement('div')
     const root = createRoot(host)
     const openSpy = vi.spyOn(terminalSelection, 'openAskAgent').mockImplementation(() => {})
@@ -478,7 +477,7 @@ describe('Unified Share receiver UX (#8903, #9006)', () => {
         })
       })
       const section = host.querySelector('[data-testid="sidebar-pinned-org-agents"]')!
-      expect(section.textContent).toContain('Pinned agents')
+      expect(section.textContent).toContain('Pinned AI Teammates')
       expect(section.textContent).not.toContain('Shared with you')
       expect(section.textContent).toContain('IT Helpdesk')
 
