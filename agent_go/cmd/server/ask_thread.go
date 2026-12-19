@@ -46,6 +46,10 @@ func startsAskThread(source, dest agentMessageEndpoint, m agentMessage) bool {
 // subsequent deliveries use the normal per-session queue.
 func askLaneDestination(c agentConversation, m agentMessage) agentMessageEndpoint {
 	d := c.Endpoints[1-m.From]
+	if boundAskThread(d) && !askThreadsEnabled() {
+		d.Session = d.AskMainSession
+		d.ChatKey = d.PublishedAgent
+	}
 	if !boundAskThread(d) && startsAskThread(c.Endpoints[m.From], d, m) {
 		d.Session = ""
 	}

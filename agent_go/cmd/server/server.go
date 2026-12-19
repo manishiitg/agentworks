@@ -1790,6 +1790,21 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(principalContext)
+	// Query JSON cannot carry TeammateBtw. Reapply the zero-tool guard
+	// from the private sync context on the exact target only.
+	if d, _ := r.Context().Value(askDigestKey{}).(*askDigest); d != nil {
+		if d.session != r.Header.Get("X-Session-ID") || d.key != req.AgentProfileConversationKey || d.owner != GetUserIDFromContext(r.Context()) {
+			logQueryAdmissionRefusal(w, r, "ask_sync_binding")
+			http.Error(w, "Ask target changed", http.StatusForbidden)
+			return
+		}
+		req.TeammateBtw = true
+		req.PlanMode = true
+		req.EnabledServers = []string{mcpclient.NoServers}
+		req.LaptopConnection = nil
+		req.SelectedGlobalSecrets = nil
+		req.DisableLiveInputDelivery = true
+	}
 	req.oauthRedirectURI = deriveOAuthRedirectURI(r)
 	if err := api.bindSlackInvocation(r.Context(), &req, r.Header.Get("X-Session-ID")); err != nil {
 		logQueryAdmissionRefusal(w, r, "slack_invocation")

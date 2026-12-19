@@ -205,15 +205,21 @@ func (api *StreamingAPI) runAskSync(ctx context.Context, actor string, agent org
 		}
 		return 0, nil
 	}
-	var data [][]askExcerpt
+	type quoted struct {
+		Caller    string
+		Exchanges []askExcerpt
+	}
+	var data []quoted
 	for _, it := range batch {
-		data = append(data, it.Exchanges)
+		data = append(data, quoted{it.Row.Caller, it.Exchanges})
 	}
 	b, err := json.Marshal(data)
 	if err != nil || len(b) > 65536 {
 		return fail("batch_too_large")
 	}
 	d := &askDigest{owner: agent.MakerID, key: agent.ChatKey, session: main.SessionID, data: string(b)}
+	ctx = internalBotRequestContext(context.WithValue(ctx, UserContextKey, (*UserClaims)(nil)), agent.MakerID)
+	ctx = context.WithValue(ctx, teammateBtwTurnKey{}, teammateBtwTurnInfo{AskerID: actor})
 	ctx = context.WithValue(ctx, askDigestKey{}, d)
 	err = commitAskBatch(path, st, batch, func() error {
 		profile, e := api.agentProfiles.Resolve(crewProfileID, 0, agent.MakerID)
