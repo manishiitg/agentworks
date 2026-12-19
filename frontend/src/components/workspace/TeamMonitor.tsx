@@ -8,7 +8,7 @@ import { useChatStore } from '../../stores/useChatStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { Avatar, type AvatarFields } from '../ui/Avatar'
 import { CodingCliIcon, CodingCliIcons, UsedAppChips } from '../chat/CodingCliIcon'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { GitFork, Sparkles, Users } from 'lucide-react'
 import { copyPersonalMcpStarterPrompt, openPersonalMcpEndpoint } from '../../products/work/personalMcpCatchUp'
@@ -166,7 +166,7 @@ export function TeamMonitor() {
  const seenPairKeysRef=useRef<Set<string>|null>(null)
  const [position,setPosition]=useState({left:0,top:0}),[ownPosition,setOwnPosition]=useState({left:0,top:0}),[pairPosition,setPairPosition]=useState({left:0,top:0})
  const closeOwn=useCallback(()=>setOwnOpen(false),[])
- useEffect(()=>useChatStore.subscribe?.(state=>{const nextSig=readActiveTabSig(state);setActiveTabState(current=>current.sig===nextSig?current:{id:state.activeTabId||'',sig:nextSig})}),[])
+ useEffect(()=>useChatStore.subscribe?.(state=>{const nextSig=readActiveTabSig(state);startTransition(()=>{setActiveTabState(current=>current.sig===nextSig?current:{id:state.activeTabId||'',sig:nextSig})})}),[])
  const teams=useMemo(()=>{
   const found=new Map<string,MonitorTeam>()
   for(const source of sources)for(const crew of source.crews){

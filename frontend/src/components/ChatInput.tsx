@@ -504,7 +504,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     setWorkspaceMinimized: state.setWorkspaceMinimized,
   })))
   const selectedModeCategory = useModeStore(state => state.selectedModeCategory)
-  const storeActiveTabId = useChatStore(state => state.activeTabId)
+  const storeActiveTabId = useChatStore(state => scopedTabId === undefined ? state.activeTabId : null)
   const activeTabId = scopedTabId === null ? null : (scopedTabId ?? storeActiveTabId)
   const forkFeedback = useChatForkFeedback(activeTabId)
   // Use the scoped tab as the mode source when ChatInput is embedded. The global

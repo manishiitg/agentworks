@@ -37,6 +37,10 @@ function finishTabSwitchProfile(
   )
   if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
     window.requestAnimationFrame(() => {
+      const clickToRafMs = Math.max(0, perfNow() - startedAt)
+      console.info(
+        `[TAB_SWITCH_PERF] event=click_paint post_flush_ms=${(postFlushMs ?? handlerMs).toFixed(1)} click_to_raf_ms=${clickToRafMs.toFixed(1)} target_events=${targetEvents}`,
+      )
       recordTabSwitchProfile({
         overlayMs,
         pushStateMs,
@@ -44,7 +48,7 @@ function finishTabSwitchProfile(
         notifyMs,
         handlerMs,
         postFlushMs,
-        clickToRafMs: Math.max(0, perfNow() - startedAt),
+        clickToRafMs,
         targetEvents,
       })
     })

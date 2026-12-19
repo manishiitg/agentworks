@@ -39,7 +39,7 @@ import { useProductUrlView } from '../../hooks/useProductUrlView'
 import { replaceProductSelection } from '../../utils/productUrlNavigation'
 import { writeWorkspaceViewPreference } from '../../utils/workspaceViewPreference'
 import { isBrowserReload, resolveWorkInitialView } from './workInitialView'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Pin, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import ChatArea from '../../components/ChatArea'
@@ -2729,6 +2729,44 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     />
   ), [canCreateProjects, creating, openCreateProject, product, select, selected, sessions])
 
+  const tabSelection = useMemo(
+    () => ({ projectId: selected?.id ?? '', tabId: tabId ?? '' }),
+    [selected?.id, tabId],
+  )
+  const deferredTabSelection = useDeferredValue(tabSelection)
+  // Defer same-project tab switches for heavy panes (ChatArea + right-pane
+  // WorkWorkspacePane) so discrete sidebar clicks flush only the urgent
+  // sidebar highlight and header synchronously before paint; cross-project
+  // switches stay synchronous so project context and tabId never mix (#8300).
+  const deferredChatTabId = (
+    deferredTabSelection.projectId === (selected?.id ?? '') && deferredTabSelection.tabId && tabId
+      ? deferredTabSelection.tabId
+      : tabId
+  )
+  const canImportChatOnEmpty = Boolean(
+    selected && importAvailability?.projectId === selected.id && (importAvailability.chats || !!importAvailability.otherChats),
+  )
+  const chatEmptyLandingContent = useMemo(
+    () => (selected && deferredChatTabId
+      ? <ChatEmptyState tabId={deferredChatTabId} projectName={selected.title} canImportChat={canImportChatOnEmpty} />
+      : undefined),
+    [selected, deferredChatTabId, canImportChatOnEmpty],
+  )
+  const workspacePropsWorkspacePath = paneProject?.workspacePath ?? selected?.workspacePath
+  const workspacePropsView = workPresentationView(workspaceView)
+  const workspacePaneProps = useMemo(
+    () => ({
+      'data-tour': 'crew-workspace',
+      'data-ui-workspace': workspacePropsWorkspacePath,
+      'data-ui-view': workspacePropsView,
+    }) as React.HTMLAttributes<HTMLElement>,
+    [workspacePropsWorkspacePath, workspacePropsView],
+  )
+  const chatPaneProps = useMemo(
+    () => ({ 'data-tour': 'crew-chat' } as React.HTMLAttributes<HTMLElement>),
+    [],
+  )
+
   const error = sessionsError || chatError
 
   return (
@@ -2925,19 +2963,19 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     <ConversationImageRoot.Provider value={paneProject?.filesPath || paneProject?.workspacePath || selected.filesPath || selected.workspacePath}>
                     {!chatPrivateLine && <div data-work-chat-column data-teammate-transcript={teammateIdentity ? true : undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden">
                     {teammateIdentity?.online === false && !teammateIdentity.hidden && teammateIdentity.ask.target && teammateIdentity.agentId ? <TeammateChatBackup target={teammateIdentity.ask.target} agentId={teammateIdentity.agentId} /> : worksElsewhere ? <CrewWorksElsewhere projectId={selected.id} /> : <ChatArea
-                      tabId={tabId}
+                      tabId={deferredChatTabId}
                       compact
-                      landingContent={<ChatEmptyState tabId={tabId} projectName={selected.title} canImportChat={importAvailability?.projectId === selected.id && (importAvailability.chats || !!importAvailability.otherChats)} />}
+                      landingContent={chatEmptyLandingContent}
                       showProductSteerAction
                       // Code only, and only its owner: New chat replaces this project's conversation in the same
                       // tab (the server rotates the project's session), never a second, parallel chat.
-                      showNewChatAction={!isWorkSessionRun(selected) && tabId === canonicalTabId}
+                      showNewChatAction={!isWorkSessionRun(selected) && deferredChatTabId === canonicalTabId}
                     />}
                     </div>}
                     </ConversationImageRoot.Provider>
                     </ChatFilePaths.Provider>
                     </BrainCitationProjectContext.Provider>
-                    <TeamAgentAsk key={tabId} tabId={tabId} note={chatPrivateLine || undefined} />
+                    {teammateIdentity && <TeamAgentAsk key={tabId} tabId={tabId} note={chatPrivateLine || undefined} />}
                   </div>
                 ) : (
                   <div className={projectReady && !welcome ? 'h-full' : 'grid h-full place-items-center p-6 text-center text-sm text-muted-foreground'}>
@@ -2995,8 +3033,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               onOpenChat={handleOpenChat} onOpenWorkspace={handleOpenWorkspace}
               tabs={isShared && terminalConversation ? <TerminalConversationHeader status={projectStatus} selection={terminalConversation} close={closeTerminalConversation} projectName={projectDisplayName} /> : isShared && sidebarToolTab ? activeCenterHeader?.node : workChatTabsNode || <div className="min-w-0 flex-1" />}
               toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={paneProject?.id ?? selected.id} mainProjectId={selected.id} sessionId={activeSessionId || ''} workspacePath={paneProject?.workspacePath ?? selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(paneProject ?? selected)} projectUser={projectUser} showShell={showShell} hideMacOnly={Boolean(activeOnlineProject)} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
-              chatProps={{ 'data-tour': 'crew-chat' } as React.HTMLAttributes<HTMLElement>}
-              workspaceProps={{ 'data-tour': 'crew-workspace', 'data-ui-workspace': paneProject?.workspacePath ?? selected.workspacePath, 'data-ui-view': workPresentationView(workspaceView) } as React.HTMLAttributes<HTMLElement>}
+              chatProps={chatPaneProps}
+              workspaceProps={workspacePaneProps}
               chat={mobileCompanionSurface ? (
                 <>
                   {workChatTabsNode && <div className="hidden" aria-hidden="true">{workChatTabsNode}</div>}
@@ -3040,7 +3078,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                         filesName={panelProject.filesName}
                         projectId={panelProject.id}
                         projectTitle={panelProject.title}
-                        tabId={tabId ?? ''}
+                        tabId={deferredChatTabId ?? ''}
                         canonicalTabId={panelProject.id === selected.id ? (canonicalTabId ?? undefined) : undefined}
                         onOpenChat={handleOpenChat}
                         view={workspaceView}

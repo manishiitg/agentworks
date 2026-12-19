@@ -659,7 +659,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
 
   // Get active tab reactively (works for both chat and workflow modes)
   // Use selector to ensure reactivity when tab config changes
-  const activeTabIdFromStore = useChatStore(state => state.activeTabId)
+  const activeTabIdFromStore = useChatStore(state => tabId === undefined ? state.activeTabId : null)
   // null = explicitly inactive (no tab); undefined = use store's active tab
   const targetTabId = isInactive ? null : (tabId || activeTabIdFromStore)
   // Ignore composer draft-only updates (inputText / composerRevision) so typing
@@ -3993,8 +3993,8 @@ ChatAreaInner.displayName = 'ChatAreaInner'
 
 // Main ChatArea component
 const ChatArea = forwardRef<ChatAreaRef, ChatAreaProps>((props, ref) => {
- const activeTabId = useChatStore(state => state.activeTabId)
  const shared = props.sharedTranscript
+ const activeTabId = useChatStore(state => (!shared && props.tabId === undefined) ? state.activeTabId : null)
  const tabId = shared ? null : props.tabId === undefined ? activeTabId : props.tabId
  return <PerfProfiler id="chat_area"><StepInspectionTabs tabId={tabId ?? null} navigation={props.inspectionNavigation}>
    {shared ? <div className="flex min-h-0 flex-1 flex-col h-full min-w-0" data-testid={TID.AGENT_RUN_STATUS} data-chat-find-scope
