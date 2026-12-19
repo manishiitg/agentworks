@@ -6,6 +6,7 @@ import { Globe } from 'lucide-react'
 
 const capturedTeamTabProps = vi.hoisted(() => ({ brainPanelAvailable: undefined as boolean | undefined }))
 vi.mock('./TeamTab', () => ({ TeamTab: ({ brainPanelAvailable }: { brainPanelAvailable?: boolean }) => { capturedTeamTabProps.brainPanelAvailable = brainPanelAvailable; return <div>Inline tabs</div> } }))
+vi.mock('./OnlineAgentsSection', () => ({ OnlineAgentsSection: () => null }))
 vi.mock('./CrewTeamPanel', () => ({ CrewTeamPanel: () => <div>Team panel</div> }))
 vi.mock('./TeamPanelHeader', () => ({ TeamPanelHeader: ({ menu }: { menu?: ReactNode }) => <div>Team header{menu}</div> }))
 vi.mock('../../components/chat/PendingAgentForks', () => ({ PendingAgentForks: () => null }))

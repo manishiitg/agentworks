@@ -13,7 +13,7 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
  try {
   await act(async()=>root.render(<TeamPanelHeader expanded={false} view={view} onPersonSelect={select}/>))
   expect(host.textContent).toContain('Design workspace')
-  expect(host.querySelector('[aria-label="Show My own face\'s agents"]')).toBeNull()
+  expect(host.querySelector('[aria-label="Show My own face"]')).toBeNull()
   expect(host.querySelector('[title]')?.getAttribute('title')).not.toContain('My own face')
   expect(host.textContent).toContain('+4');expect(host.textContent).not.toContain('2 working');expect(host.textContent).not.toContain('7 people')
   const stack=host.querySelector('[role="group"][aria-label="Team people"]')!
@@ -25,23 +25,19 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
   expect(stack.querySelectorAll('[aria-label="Mac online"]')).toHaveLength(1)
   await act(async()=>stack.querySelector('button')!.click());expect(select).toHaveBeenLastCalledWith('person-0')
   await act(async()=>stack.querySelector<HTMLButtonElement>('[aria-label="More Team people"]')!.click())
-  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Show Teammate 6\'s agents"]')!.click());expect(select).toHaveBeenLastCalledWith('person-6')
+  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Show Teammate 6"]')!.click());expect(select).toHaveBeenLastCalledWith('person-6')
   expect(host.querySelector('[title]')?.getAttribute('title')).toContain('Teammate 6')
   expect(host.textContent).not.toContain('Teammate')
   // Owner, 2026-11-17: the Team name opens the Team tab; the count still folds the section.
-  // Open, the panel itself lists the people, so the header shows no photos (owner, 11 Dec).
   const name=vi.fn(),toggle=vi.fn()
   await act(async()=>root.render(<TeamPanelHeader view={view} onName={name} onToggle={toggle}/>))
-  await act(async()=>host.querySelector<HTMLButtonElement>('[title="Open Design workspace"]')!.click());expect(host.querySelector('[aria-label="Team people"]')).toBeNull();expect(name).toHaveBeenCalledOnce();expect(toggle).not.toHaveBeenCalled()
+  await act(async()=>host.querySelector<HTMLButtonElement>('[title="Open Design workspace"]')!.click());expect(name).toHaveBeenCalledOnce();expect(toggle).not.toHaveBeenCalled()
   await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Collapse Team"]')!.click());expect(toggle).toHaveBeenCalledOnce()
-  // #4929: online project globe icons in the header select the project's agents like a teammate avatar.
-  const onlineView={...view,online_projects:[{id:'project:proj-1',project_id:'proj-1',name:'Server Ops',line:'Online 24/7 on the server'}]}
-  await act(async()=>root.render(<TeamPanelHeader expanded={false} view={onlineView} selectedPerson="project:proj-1" onPersonSelect={select}/>))
-  const globe=host.querySelector<HTMLButtonElement>('[aria-label="Show always-on agents in Server Ops"]')!
-  expect(globe.getAttribute('aria-pressed')).toBe('true')
-  await act(async()=>globe.click());expect(select).toHaveBeenLastCalledWith(undefined)
-  await act(async()=>root.render(<TeamPanelHeader expanded={false} view={onlineView} onPersonSelect={select}/>))
-  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Show always-on agents in Server Ops"]')!.click());expect(select).toHaveBeenLastCalledWith('project:proj-1')
+  // Open too, the header holds the people (owner, 19 Dec), and + opens the People sheet.
+  const add=vi.fn()
+  await act(async()=>root.render(<TeamPanelHeader view={view} onPersonSelect={select} onAddPeople={add}/>))
+  expect(host.querySelector('[role="group"][aria-label="Team people"]')!.children).toHaveLength(4)
+  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Add a person or Team"]')!.click());expect(add).toHaveBeenCalledOnce()
   // Catch up has a visible label and opens the Catch up window.
   const catchUpClick=vi.fn()
   await act(async()=>root.render(<TeamPanelHeader view={view} onCatchUp={catchUpClick}/>))

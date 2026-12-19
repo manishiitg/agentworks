@@ -34,6 +34,7 @@ vi.mock('./teamApi', () => ({
 vi.mock('./CrewWorksElsewhere', () => ({ CrewWhereRow: () => null }))
 vi.mock('../../utils/openAgentTab', () => ({ openAgentTab: vi.fn() }))
 vi.mock('../../services/liveFeed', () => ({ liveFeed: { subscribe: () => () => {}, getStatus:()=> 'live', onStatus:()=>()=>{} } }))
+vi.mock('./OnlineAgentsSection', () => ({ OnlineAgentsSection: () => null }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 // #7594: a project shortcut must not steal the sidebar's people list; Onboarding opens as a sheet with ‹ Back (#8102).
@@ -289,7 +290,7 @@ it('shows permitted role change from expanded People row and reflects updated ro
       <TeamTab
         projectId={project}
         inline={{
-          roster: (_catchUp, list) => (
+          roster: (_catchUp, list, sectionDisplay) => (
             <TeamPanel
               scope={project}
               agents={[]}
@@ -297,6 +298,7 @@ it('shows permitted role change from expanded People row and reflects updated ro
               onPersonSelect={setSelected}
               onAsk={vi.fn()}
               list={list}
+              sectionDisplay={sectionDisplay}
             />
           ),
           select: setSelected,
@@ -321,9 +323,12 @@ it('shows permitted role change from expanded People row and reflects updated ro
       await Promise.resolve()
       await Promise.resolve()
     })
+    // The panel lists no people (owner, 19 Dec); ⚙ › People does.
+    const { openTeamPanelSheet } = await import('./TeamPanelShell')
+    expect(host.querySelector('button[aria-label="People (2)"]')).toBeNull()
+    await act(async () => openTeamPanelSheet('server-team', 'people'))
     const heading = host.querySelector<HTMLButtonElement>('button[aria-label="People (2)"]')!
     expect(heading.textContent).toContain('Owner · You')
-    await clickButton(b => b.getAttribute('aria-label') === 'People (2)', 'People (2)')
     expect(host.querySelector('[data-id="direct-1"]')?.textContent).toContain('Member')
     expect(host.querySelector('[data-id="inherited-1"]')?.textContent).toContain('Member · Engineering')
 
@@ -362,8 +367,8 @@ it('shows permitted role change from expanded People row and reflects updated ro
       await Promise.resolve()
       await Promise.resolve()
     })
+    await act(async () => openTeamPanelSheet('server-team-member', 'people'))
     expect(host.querySelector<HTMLButtonElement>('button[aria-label="People (2)"]')?.textContent).toContain('Member · You')
-    await clickButton(b => b.getAttribute('aria-label') === 'People (2)', 'People (2) member view')
     await clickButton(b => b.getAttribute('data-id') === 'direct-1', 'Alex row as member')
     expect(host.textContent).not.toContain('Make co-owner')
     expect(host.textContent).not.toContain('Make member')
@@ -443,24 +448,22 @@ it('lets each user hide Onboarding and hide/restore sections into ⚙ without di
   const byText = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === label)
   try {
     await act(async () => root.render(<TeamTab projectId="panel" />))
-    // Compact Catch up row + direct Onboarding + People start visible; duplicate Team Brain is retired (#9031).
+    // Compact Catch up row + direct Onboarding start visible; people are in the header and ⚙ (owner, 19 Dec); duplicate Team Brain is retired (#9031).
     expect(host.textContent).toContain('Catch up')
     expect(host.textContent).toContain('Onboarding')
     expect(byText('Onboarding')).toBeTruthy()
     expect(host.textContent).not.toContain('Team Brain')
     expect(byAria('Hide Team Brain')).toBeNull()
-    expect(byAria('People (0)')).toBeTruthy()
+    expect(byAria('People (0)')).toBeNull()
 
     expect(byAria('Minimize Onboarding')).toBeNull()
     expect(host.textContent).not.toContain('Finish setting up')
 
-    // Hiding Onboarding, Catch up, and People removes them from the main panel cleanly.
+    // Hiding Onboarding and Catch up removes them from the main panel cleanly.
     await act(async () => byAria('Hide Onboarding')!.click())
     expect(teamRequest).not.toHaveBeenCalledWith({ project: 'panel' }, '/checklists', 'POST', { action: 'setup_hint_dismiss' })
     await act(async () => byAria('Hide Catch up')!.click())
-    await act(async () => byAria('Hide People')!.click())
     expect(byText('Catch up')).toBeUndefined()
-    expect(byAria('People (0)')).toBeNull()
     expect(host.textContent).toContain('All Team sections are tucked into ⚙.')
     expect(byText('Show all')).toBeTruthy()
 
@@ -494,12 +497,11 @@ it('hides duplicate Team Brain when Brain panel is available, keeps legacy deep 
     agents: [],
     reachable: [],
   } as unknown as Parameters<typeof availableTeamPanelSections>[0]
-  expect(availableTeamPanelSections(viewFixture).map(item => item.key)).toEqual(['catch_up', 'onboarding', 'people'])
+  expect(availableTeamPanelSections(viewFixture).map(item => item.key)).toEqual(['catch_up', 'onboarding'])
   expect(availableTeamPanelSections(viewFixture, undefined, { includeBrain: true }).map(item => item.key)).toEqual([
     'catch_up',
     'onboarding',
     'brain',
-    'people',
   ])
 
   const scopeKey = teamPanelPrefsScope('panel', { project: 'panel' })
