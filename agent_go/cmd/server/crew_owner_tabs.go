@@ -312,6 +312,9 @@ func crewConversationTabAccess(ctx context.Context, caller string, profile agent
 
 // crewSessionTabView grants observation, never session control or messaging.
 func (api *StreamingAPI) crewSessionTabView(r *http.Request, session string) bool {
+	if privateAskSession(session) {
+		return false
+	}
 	return api.crewSessionTabPeer(r, session) && api.crewSessionChatPrivate(r, session) == nil
 }
 

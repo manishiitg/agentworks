@@ -467,6 +467,9 @@ func truncateUTF8Bytes(value string, maxBytes int) string {
 }
 
 func ReadChatHistoryResumeSnapshot(userID, sessionID, workspacePath string) (json.RawMessage, bool, error) {
+	if privateAskSession(sessionID) {
+		return nil, false, errChatHistoryConversationNotFound
+	}
 	conversationPath, found, err := FindChatHistoryConversationPathForSession(userID, sessionID, workspacePath)
 	if err != nil || !found {
 		return nil, false, err
@@ -3538,6 +3541,15 @@ func StatChatHistoryConversation(userID, sessionID, workspacePath string) (strin
 }
 
 func readChatHistoryConversation(userID, sessionID, workspacePath string, readDirect func(string) ([]byte, error)) (json.RawMessage, error) {
+	if privateAskSession(sessionID) {
+		return nil, errChatHistoryConversationNotFound
+	}
+	return readStoredChatHistoryConversation(userID, sessionID, workspacePath, readDirect)
+}
+
+// Raw storage is also needed for the bound Slack Ask projection. All general
+// transcript, fork, handoff and export callers must use the reader above.
+func readStoredChatHistoryConversation(userID, sessionID, workspacePath string, readDirect func(string) ([]byte, error)) (json.RawMessage, error) {
 	if userID == "" {
 		userID = "default"
 	}

@@ -91,6 +91,9 @@ func (api *StreamingAPI) chatHistoryHeaderForRead(userID, sessionID string) ([]b
 }
 
 func (api *StreamingAPI) chatHistoryDataForReadWith(userID, sessionID string, read func(string) ([]byte, error)) ([]byte, error) {
+	if privateAskSession(sessionID) {
+		return nil, errChatHistoryConversationNotFound
+	}
 	var data []byte
 	exists := false
 	var err error

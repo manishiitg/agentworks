@@ -305,7 +305,7 @@ func slackAskItems(ctx context.Context, owner string, main ProductConversationRe
 		var doc struct {
 			Events []codeChatEventRecord `json:"ui_events"`
 		}
-		if raw, e := ReadChatHistoryConversationHeader(owner, l.Session, side.WorkspacePath); e == nil {
+		if raw, e := readStoredChatHistoryConversation(owner, l.Session, side.WorkspacePath, readConversationFileHeaderDirect); e == nil {
 			_ = json.Unmarshal(raw, &doc)
 		}
 		out = append(out, slackAskItem(l, doc.Events, checkpoint[l.Key]))
