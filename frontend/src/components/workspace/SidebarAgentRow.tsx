@@ -3,7 +3,7 @@ import { ChevronRight, MoreHorizontal } from 'lucide-react'
 import { AgentActionsMenu, type CrewAgentRow } from '../chat/AgentCard'
 import { AgentMark } from '../chat/AgentIcon'
 import { type AgentMenuState } from '../chat/agentMenuState'
-import { menuItem, sidebarContainsActiveRowClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
+import { menuItem, sidebarContainsActiveRowClass, sidebarHoverRowClass, sidebarRowRadiusClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
 import { AgentRowLine, agentRowThemeProps } from './SidebarAgentRowLine'
 import { type SessionPendingDrafts } from './SidebarWatchMarks'
 import { type SessionActiveWatches } from '../../utils/slackWaits'
@@ -175,7 +175,7 @@ export function AgentRow({
     ? sidebarSelectedRowClass
     : containsActive
       ? `${sidebarContainsActiveRowClass} hover:bg-card`
-      : 'hover:bg-muted'
+      : sidebarHoverRowClass
   const resolveMode = (clientY: number, rect: { top: number; height: number }): RowDropMode => {
     const nest = draggingGroup ? groupNestCheck : nestCheck
     return rowDropMode(clientY, rect, {
@@ -187,7 +187,7 @@ export function AgentRow({
     })
   }
   // Top/bottom edges insert above or below (unified top-level seam or local indented line); middle nests (#4152, #5917, #6915).
-  return <div ref={box} data-sidebar-agent-row={targetKey} {...agentRowThemeProps(state, active)} className={`group relative rounded-md transition-opacity ${isBeingDragged ? 'opacity-40' : ''} ${rowSurface} ${dropClass}`}
+  return <div ref={box} data-sidebar-agent-row={targetKey} {...agentRowThemeProps(state, active)} className={`group relative ${sidebarRowRadiusClass} transition-opacity ${isBeingDragged ? 'opacity-40' : ''} ${rowSurface} ${dropClass}`}
     draggable={!!dragKey} onDragStart={dragKey ? event => { event.dataTransfer.setData('application/x-agentworks-chat-key', dragKey); event.dataTransfer.setData('text/plain', dragKey); event.dataTransfer.effectAllowed = 'move'; setMenu(false); onDrag(dragKey) } : undefined} onDragEnd={() => { onDrag(null); setDropState({ mode: null }) }}
     onDragOver={canDrop ? event => {
       const nest = draggingGroup ? groupNestCheck : nestCheck

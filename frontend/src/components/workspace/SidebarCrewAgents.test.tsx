@@ -843,7 +843,7 @@ it('keeps active selection visible in loaded mode for the selected project and m
   expect(activeLoadedRow.textContent).toBe('Two')
   expect(host.querySelectorAll(selectedThemeRow)).toHaveLength(1)
   expect(activeLoadedRow.closest(selectedThemeRow)).not.toBeNull()
-  expect(activeLoadedRow.closest('[data-sidebar-agent-row]')?.className).toContain('bg-card')
+  expect(activeLoadedRow.closest('[data-sidebar-agent-row]')?.className).toContain('--aw-row-active-bg')
 
   // When the active chat lives inside a collapsed Archived section, the Archived toggle shows an active cue.
   f.hidden = new Set(['b'])

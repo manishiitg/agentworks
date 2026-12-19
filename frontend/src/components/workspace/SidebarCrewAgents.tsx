@@ -36,7 +36,7 @@ import { sidebarPageUnavailableReason, useSidebarPageRegistrations } from '../..
 import { useDeveloperMode } from '../../products/work/useDeveloperTools'
 import { groupNames, useAgentGroups, useAgentGroupsStore } from './agentGroups'
 import { moveSidebarRow, sidebarAgentId, sidebarGroupId, sidebarRowsInOrder, useSidebarAgentOrder } from './sidebarAgentOrder'
-import { menuItem, nameInput, sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarAgentRowClass, sidebarContainsActiveRowClass, sidebarGroupHeaderClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
+import { menuItem, nameInput, sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarAgentRowClass, sidebarContainsActiveRowClass, sidebarGroupHeaderClass, sidebarHoverRowClass, sidebarRowRadiusClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
 import { AgentRowLine, agentRowThemeProps } from './SidebarAgentRowLine'
 import { useProjectActiveWatches, useProjectPendingDrafts, type SessionPendingDrafts } from './SidebarWatchMarks'
 import type { SessionActiveWatches } from '../../utils/slackWaits'
@@ -1227,7 +1227,7 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
         timer ? `${timer} left` : '',
         purpose,
       ].filter(Boolean).join('\n')
-      return <div key={`pin:${pin.id}`} data-testid="sidebar-pinned-agent" data-id={pin.id} data-access={access} className={`group relative flex min-w-0 items-center rounded-md ${active ? sidebarSelectedRowClass : 'hover:bg-muted'}`}>
+      return <div key={`pin:${pin.id}`} data-testid="sidebar-pinned-agent" data-id={pin.id} data-access={access} className={`group relative flex min-w-0 items-center ${sidebarRowRadiusClass} ${active ? sidebarSelectedRowClass : sidebarHoverRowClass}`}>
         <button
           type="button"
           role="listitem"

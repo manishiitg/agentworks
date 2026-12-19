@@ -88,13 +88,12 @@
     --aw-inline-code-fg: var(--appearance-code);
     --aw-inline-code-bg: var(--appearance-code-background);
     --aw-inline-code-radius: 0.25rem;
-    --aw-code-block-bg: hsl(var(--card));
+    /* --aw-code-block-bg, --aw-blockquote-border, and --aw-prose-line-height are left unset by default
+       so Default Light/Dark keep their dynamic scaled/code-surface fallbacks while :root overrides win cleanly. */
     --aw-code-block-border: hsl(var(--border));
-    --aw-blockquote-border: hsl(var(--border));
-    --aw-prose-line-height: 1.75rem;
     --aw-composer-radius: 0.75rem;
     --aw-composer-shadow: 0 1px 2px hsl(var(--shadow-color) / 0.06);
-    --aw-send-radius: 0.5rem;
+    --aw-send-radius: 0.375rem;
   }
   .dark:not(.force-light) {
     --aw-inline-code-fg: hsl(var(--foreground) / 0.76);

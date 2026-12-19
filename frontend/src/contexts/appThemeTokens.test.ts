@@ -236,3 +236,43 @@ it('emits scoped sidebar, editorial chat, and composer variant rules', () => {
   expect(css).toContain('[data-theme-composer-dock]')
   expect(css).toContain('--aw-send-radius:9999px')
 })
+
+// #9139: chat/code typography must not lock themes behind !important, and --aw-* slots must be wired directly into components.
+it('keeps chat/code typography free of !important and wires --aw-* variable slots directly', () => {
+  const indexCss = readFileSync('src/index.css', 'utf8')
+  const tokensCss = readFileSync('src/themes/app-tokens.css', 'utf8')
+  const sidebarLayout = readFileSync('src/components/workspace/sidebarAgentLayout.ts', 'utf8')
+  const composer = readFileSync('src/components/chat/ChatComposer.tsx', 'utf8')
+  const sendMode = readFileSync('src/components/chat/ChatSendModeButton.tsx', 'utf8')
+  const transcript = readFileSync('src/components/TerminalEventTranscript.tsx', 'utf8')
+  const codeBlock = readFileSync('src/components/ui/SyntaxHighlightedCode.tsx', 'utf8')
+  const markdown = readFileSync('src/components/ui/MarkdownRenderer.tsx', 'utf8')
+
+  // Drop desktop typography !important while keeping the mobile <768px iOS auto-zoom guard.
+  expect(indexCss).not.toMatch(/font-family:[^;]*!important/)
+  expect(indexCss).not.toMatch(/line-height:[^;]*!important/)
+  const fontSizeImportants = [...indexCss.matchAll(/font-size:[^;]*!important/g)].map(m => m[0])
+  expect(fontSizeImportants).toHaveLength(1)
+  expect(fontSizeImportants[0]).toContain('max(16px')
+  expect(indexCss).toContain('line-height: var(--aw-prose-line-height, calc(var(--app-font-size, 14px) * 1.72 * var(--chat-scale, 1)))')
+
+  // Optional tokens stay unset on :root so Default keeps its dynamic scaled/code-surface fallbacks.
+  expect(tokensCss).not.toMatch(/^\s*--aw-prose-line-height\s*:/m)
+  expect(tokensCss).not.toMatch(/^\s*--aw-code-block-bg\s*:/m)
+  expect(tokensCss).not.toMatch(/^\s*--aw-blockquote-border\s*:/m)
+
+  // Components consume --aw-* directly so :root overrides are not beaten by Tailwind utilities or inline styles.
+  expect(sidebarLayout).toContain('--aw-row-active-bg')
+  expect(sidebarLayout).toContain('--aw-row-active-ring')
+  expect(sidebarLayout).toContain('--aw-row-hover-bg')
+  expect(sidebarLayout).toContain('--aw-row-radius')
+  expect(composer).toContain('--aw-composer-radius')
+  expect(composer).toContain('--aw-composer-shadow')
+  expect(composer).toContain('--aw-send-radius')
+  expect(composer).not.toContain('md:!text-sm')
+  expect(sendMode).toContain('--aw-send-radius')
+  expect(transcript).not.toContain('[&_p]:!leading-')
+  expect(codeBlock).toContain('var(--aw-code-block-bg')
+  expect(markdown).toContain('--aw-code-block-border')
+  expect(markdown).toContain('--aw-blockquote-border')
+})

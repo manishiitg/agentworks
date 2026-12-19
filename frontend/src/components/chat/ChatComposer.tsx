@@ -9,7 +9,7 @@ import { TID } from '../../testids'
 
 /** Shared composer presentation. Crew and Code use the default variant. */
 export const PRODUCT_COMPOSER_BAND_CLASS = 'border-t border-border bg-background py-1.5 shadow-[0_-8px_24px_rgba(15,23,42,0.08)]'
-export const PRODUCT_COMPOSER_CARD_CLASS = 'relative space-y-0.5 rounded-2xl border border-border bg-surface-composer px-1.5 py-0.5 shadow-sm transition-colors duration-150 focus-within:border-ring max-md:rounded-[26px] max-md:border-input max-md:px-2 max-md:py-1'
+export const PRODUCT_COMPOSER_CARD_CLASS = 'relative space-y-0.5 rounded-[var(--aw-composer-radius,1rem)] border border-border bg-surface-composer px-1.5 py-0.5 [box-shadow:var(--aw-composer-shadow)] transition-colors duration-150 focus-within:border-ring max-md:rounded-[26px] max-md:border-input max-md:px-2 max-md:py-1'
 
 export function ChatComposerBand({ product = false, className, ...props }: HTMLAttributes<HTMLDivElement> & { product?: boolean }) {
   return <div
@@ -39,7 +39,7 @@ export function ChatComposerCard({ product = false, composerState = 'idle', clas
     data-theme-composer-state={composerState}
     className={cn(product
       ? PRODUCT_COMPOSER_CARD_CLASS
-      : 'relative space-y-1 rounded-xl border border-border bg-surface-composer p-1.5 shadow-sm transition focus-within:border-ring', className)}
+      : 'relative space-y-1 rounded-[var(--aw-composer-radius,0.75rem)] border border-border bg-surface-composer p-1.5 [box-shadow:var(--aw-composer-shadow)] transition focus-within:border-ring', className)}
     {...props}
   />
 }
@@ -57,7 +57,7 @@ export const ChatComposerTextarea = forwardRef<HTMLTextAreaElement, React.Compon
     autoComplete="off"
     autoCorrect="on"
     enterKeyHint="send"
-    className={cn('!text-base placeholder:!text-base md:!text-sm md:placeholder:!text-sm', product ? '!min-h-[32px] max-h-[100px] !border-0 !bg-transparent !px-1.5 !py-1 text-sm text-foreground !shadow-none focus-visible:!outline-none focus-visible:!ring-0 placeholder:text-sm placeholder:text-muted-foreground resize-none overflow-y-auto leading-[1.3]' : '!min-h-[36px] max-h-[100px] !border-0 !bg-transparent !py-1.5 !px-2 text-xs !shadow-none focus-visible:!outline-none focus-visible:!ring-0 placeholder:text-xs resize-none overflow-y-auto leading-[1.3]', className)}
+    className={cn(product ? '!min-h-[32px] max-h-[100px] !border-0 !bg-transparent !px-1.5 !py-1 text-foreground !shadow-none focus-visible:!outline-none focus-visible:!ring-0 placeholder:text-muted-foreground resize-none overflow-y-auto leading-[1.3]' : '!min-h-[36px] max-h-[100px] !border-0 !bg-transparent !py-1.5 !px-2 !shadow-none focus-visible:!outline-none focus-visible:!ring-0 resize-none overflow-y-auto leading-[1.3]', 'text-base placeholder:text-base md:text-sm md:placeholder:text-sm', className)}
     {...props}
   />,
 )
@@ -71,7 +71,7 @@ export const ChatComposerSendButton = forwardRef<HTMLButtonElement, ButtonProps 
     disabled={disabled}
     data-theme-action="send"
     size="icon"
-    className={cn('h-7 w-7 p-0', product && 'bg-violet-600 text-white hover:bg-violet-500', className)}
+    className={cn('h-7 w-7 rounded-[var(--aw-send-radius,0.375rem)] p-0', product && 'bg-violet-600 text-primary-foreground hover:bg-violet-500', className)}
     {...props}
   >{children ?? <Send className="h-3.5 w-3.5" />}</Button>,
 )

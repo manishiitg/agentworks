@@ -1332,7 +1332,7 @@ const AssistantTranscriptMessage: React.FC<{ event: PollingEvent; content: strin
   return (
     <article data-testid={TID.CHAT_MESSAGE} data-role="assistant" data-theme-message-role="assistant" onContextMenu={handleContextMenu} className={framed ? `my-4 ${AGENT_BLOCK_CLASS}` : nativeBlock ? NATIVE_PROSE_CLASS : 'py-1'}>
       {framed && <AssistantTurnHeader event={event} timestamp={timestamp} label={label} icon={icon} />}
-      <div ref={bodyRef} className="[&_li]:!text-[length:calc(14px*var(--chat-scale,1))] [&_p]:!text-[length:calc(14px*var(--chat-scale,1))] [&_li]:!leading-[calc(24px*var(--chat-scale,1))] [&_p]:!leading-[calc(24px*var(--chat-scale,1))]">
+      <div ref={bodyRef}>
         <ConversationMarkdownRenderer content={rawMarkdown} framed={false} maxHeight="none" copyableCode />
       </div>
       {artifact && !full.text && (
@@ -3242,7 +3242,7 @@ const LiveAssistantTranscript: React.FC<{ nativeBlock?: boolean; sessionId?: str
   const status = sessionId ? storeStatus : propStatus
   return text ? (
     <article data-testid={TID.CHAT_MESSAGE} data-role="assistant" data-theme-message-role="assistant" className={nativeBlock ? NATIVE_PROSE_CLASS : 'py-1'}>
-      <div className="[&_li]:!text-[length:calc(14px*var(--chat-scale,1))] [&_p]:!text-[length:calc(14px*var(--chat-scale,1))] [&_li]:!leading-[calc(24px*var(--chat-scale,1))] [&_p]:!leading-[calc(24px*var(--chat-scale,1))]">
+      <div>
         <ConversationMarkdownRenderer chatElementStream={chatUIStreamMode === 'progressive' ? 'progressive' : 'pending'} content={text} framed={false} maxHeight="none" copyableCode />
       </div>
       {showWriting && <span aria-label="Writing" className="mt-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-400" />}

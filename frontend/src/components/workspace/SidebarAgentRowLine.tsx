@@ -9,7 +9,7 @@ import { CodingCliIcon, codingCliName } from '../chat/CodingCliIcon'
 import type { AgentMenuState } from '../chat/agentMenuState'
 import type { SessionActiveWatches } from '../../utils/slackWaits'
 import { SidebarWatchMarks } from './SidebarWatchMarks'
-import { sidebarAgentRowClass, sidebarContainsActiveRowClass, sidebarNestedAgentRowClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
+import { sidebarAgentRowClass, sidebarContainsActiveRowClass, sidebarHoverRowClass, sidebarNestedAgentRowClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
 import { TID } from '../../testids'
 import { minutesUntil } from '../chat/WorkerForwardLine'
 
@@ -145,8 +145,8 @@ export function AgentRowLine({ agentId, projectId, name, icon, continuedFromMac,
       : containsActive
         ? `${sidebarContainsActiveRowClass} hover:bg-card`
         : nested
-          ? 'text-muted-foreground hover:bg-muted hover:text-foreground'
-          : 'text-foreground/90 hover:bg-muted hover:text-foreground'
+          ? `text-muted-foreground ${sidebarHoverRowClass} hover:text-foreground`
+          : `text-foreground/90 ${sidebarHoverRowClass} hover:text-foreground`
   return <button type="button" role="listitem" data-testid={TID.SIDEBAR_AGENT} data-id={agentId} data-project-id={projectId} data-status={state || 'idle'} data-selected={active ? 'true' : undefined} data-contains-active={!active && containsActive ? 'true' : undefined} data-nested={nested ? 'true' : undefined} title={rowTitle} aria-current={active ? 'page' : undefined} onClick={onClick} onPointerEnter={!active ? onPrefetch : undefined} onPointerDown={!active ? onPrefetch : undefined}
     className={`group ${nested ? sidebarNestedAgentRowClass : sidebarAgentRowClass} gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pr-11 ${rowTone}`}>
     {grip && <GripVertical aria-hidden="true" className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground" />}

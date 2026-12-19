@@ -502,7 +502,7 @@ export function StartPage({ projects, defaultProjectId, onThread, onImportDone, 
           </div>}
         </div>}
       </div>}
-      <form data-chat-composer-card="" onSubmit={event => { event.preventDefault(); send() }} className="rounded-2xl border border-border bg-card px-3.5 pb-2.5 pt-3 shadow-sm focus-within:border-primary/55">
+      <form data-chat-composer-card="" onSubmit={event => { event.preventDefault(); send() }} className="rounded-[var(--aw-composer-radius,1rem)] border border-border bg-card px-3.5 pb-2.5 pt-3 [box-shadow:var(--aw-composer-shadow)] focus-within:border-primary/55">
         <textarea ref={input} name="new-project-input" value={text} onChange={event => setText(event.target.value)} rows={2} disabled={submitting || placeOffline}
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send() } }}
           placeholder={placeholder} aria-label="Your first message" data-testid={TID.NEW_PROJECT_INPUT}

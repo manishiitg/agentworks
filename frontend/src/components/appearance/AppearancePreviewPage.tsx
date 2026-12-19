@@ -5,7 +5,7 @@ import { readDocument, shownMode, shownTheme, useAppearanceStore } from '../../s
 import { ChatComposerArea, ChatComposerCard, ChatComposerControls, ChatComposerSendButton, ChatComposerTextarea } from '../chat/ChatComposer'
 import { LoadingIndicator } from '../ui/LoadingIndicator'
 import SyntaxHighlightedCode from '../ui/SyntaxHighlightedCode'
-import { sidebarAgentRowClass, sidebarGroupHeaderClass, sidebarNestedAgentRowClass, sidebarSelectedRowClass } from '../workspace/sidebarAgentLayout'
+import { sidebarAgentRowClass, sidebarGroupHeaderClass, sidebarHoverRowClass, sidebarNestedAgentRowClass, sidebarRowRadiusClass, sidebarSelectedRowClass } from '../workspace/sidebarAgentLayout'
 import { AgentMark } from '../chat/AgentIcon'
 import { AppearanceLayer, AppearanceSurfaceDecorations } from './AppearanceDecorations'
 import { AppearanceImage } from './AppearanceImage'
@@ -62,7 +62,7 @@ function ToolCard({ name, state }: { name: string; state: 'running' | 'ok' | 'er
 }
 
 function AgentRow({ name, selected, nested, state }: { name: string; selected?: boolean; nested?: boolean; state: 'running' | 'waiting' | 'awaiting' | 'done' | 'failed' | 'quiet' }) {
-  return <div data-theme-row="agent" data-theme-agent-state={state} data-theme-agent-selected={selected ? 'true' : 'false'} data-nested={nested ? 'true' : undefined} className={`group relative rounded-md ${selected ? sidebarSelectedRowClass : 'hover:bg-muted'}`}>
+  return <div data-theme-row="agent" data-theme-agent-state={state} data-theme-agent-selected={selected ? 'true' : 'false'} data-nested={nested ? 'true' : undefined} className={`group relative ${sidebarRowRadiusClass} ${selected ? sidebarSelectedRowClass : sidebarHoverRowClass}`}>
     <div role="listitem" aria-current={selected ? 'page' : undefined} className={`${nested ? sidebarNestedAgentRowClass : sidebarAgentRowClass} gap-2 ${selected ? 'font-medium text-foreground' : nested ? 'text-muted-foreground' : 'text-foreground/90'}`}>
       <span className="block min-w-0 flex-1 truncate">{name}</span>
       <AgentMark state={state === 'quiet' ? null : state} dot />
