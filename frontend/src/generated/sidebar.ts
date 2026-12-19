@@ -45,6 +45,7 @@ export interface SidebarAgent {
   examples?: string[];
   forked_from?: string;
   has_instructions?: boolean;
+  icon?: string;
   is_default_agent?: boolean;
   last_message?: string;
   last_message_at?: string;

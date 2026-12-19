@@ -5,6 +5,7 @@ import { SidebarPinnedOrgAgents } from '../../components/workspace/SidebarPinned
 import { orgAgentsApi, type OrgSharedBot } from '../../api/orgAgents'
 import { useChatStore } from '../../stores/useChatStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
+import { AgentFace } from './AgentFace'
 import { AgentPlaceIcon } from './AgentPlaceIcon'
 import { useCompanyPageStore } from './company/companyPageStore'
 import { onlineAgentRow, onlineAskTarget, useOnlineAgents } from './onlineAgents'
@@ -62,7 +63,7 @@ export function SidebarPinnedAgents({ activeServer }: { activeServer: string }) 
           <button type="button" aria-current={active ? 'page' : undefined} onClick={() => open(bot)}
             title={[bot.mine ? bot.name : `${bot.name} · ${bot.maker_name}`, bot.project_name ? `In ${bot.project_name}` : '', bot.purpose].filter(Boolean).join('\n')}
             className={`min-w-0 flex-1 ${sidebarAgentRowClass} gap-2 pr-7 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? 'font-medium text-foreground' : 'text-foreground/90 group-hover:text-foreground'}`}>
-            <Avatar name={bot.maker_name || bot.name} connection={bot.connection_id} className="h-4 w-4 shrink-0 rounded-full text-[8px]" />
+            <AgentFace icon={bot.icon} className="h-4 w-4 text-xs"><Avatar name={bot.maker_name || bot.name} connection={bot.connection_id} className="h-4 w-4 shrink-0 rounded-full text-[8px]" /></AgentFace>
             <span className="block min-w-0 truncate">{bot.name}</span>
             <span className="flex-1" />
             <AgentPlaceIcon agent={onlineAgentRow(bot)} className="h-3 w-3" />

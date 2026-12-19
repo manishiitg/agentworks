@@ -589,7 +589,7 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     const order = () => [...dialog.querySelectorAll('button[aria-label^="Let Rakesh"]')].map(b => b.textContent)
     expect(order()).toEqual(['Collaborate', 'Ask'])
     expect(dialog.querySelector('[data-testid="share-mac-note"]')).not.toBeNull()
-    expect(dialog.querySelector('[data-testid="share-rule-row"]')).toBeNull()
+    expect(dialog.querySelector('[data-testid="share-card-row"]')).toBeNull()
   })
 
   it('sends plain words to the agent’s own chat from any tab (#9057)', async () => {

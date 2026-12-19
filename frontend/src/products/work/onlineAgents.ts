@@ -32,7 +32,7 @@ export function onlineAgentRow(bot: OrgSharedBot): TeamPanelAgent {
   return {
     id: bot.id, watch_key: bot.chat_key, address: bot.address, name: bot.name, person: bot.maker_name, person_id: bot.maker_id,
     connection: bot.connection_id, online_project: bot.project_id, mine: bot.mine, online: true, place: 'server',
-    can_message: true, shared: true, purpose: bot.purpose || undefined, examples: bot.examples,
+    can_message: true, shared: true, icon: bot.icon, purpose: bot.purpose || undefined, examples: bot.examples,
     when_others_ask: bot.when_others_ask, questions_only: bot.questions_only,
   }
 }

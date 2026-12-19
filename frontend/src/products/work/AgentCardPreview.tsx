@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Bot, MessageCircle } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import type { TeamPanelAgent } from './TeamPanel'
+import { AgentFace } from './AgentFace'
+import { parseAgentLimits } from './agentLimits'
 import { agentPlace } from './AgentPlaceIcon'
 import { teammateAccessLevel } from './sharedAgentPins'
 import type { WorkContext } from './teamApi'
@@ -9,6 +11,7 @@ import { WorkContextChip } from './WorkContextChip'
 
 export type AgentCardFields = {
   name: string
+  icon?: string
   /** Its one line (purpose), written once. */
   purpose?: string
   features?: string
@@ -36,10 +39,11 @@ export function AgentCardPreview({ card, className = '', teammate = false, profi
   const examples = (card.examples || []).map(item => item.trim()).filter(Boolean)
   const working = card.workContext?.team_issue && card.workContext.issue_ref ? card.workContext : undefined
   const hover = teammate && !profileActions
+  const limits = parseAgentLimits(card.limits)
   return <div data-testid="agent-card" className={`min-w-0 text-xs ${hover ? 'space-y-3' : 'space-y-1.5'} ${className}`}>
     <div className="flex min-w-0 items-center gap-2">
       {hover && <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-        <Bot aria-hidden className="size-5" />
+        <AgentFace icon={card.icon} className="size-7 text-xl"><Bot aria-hidden className="size-5" /></AgentFace>
       </span>}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1">
@@ -56,6 +60,15 @@ export function AgentCardPreview({ card, className = '', teammate = false, profi
     {card.responsibilities && <p className="break-words">{card.responsibilities}</p>}
     {working && <div className="flex min-w-0 items-center gap-1.5"><span className="shrink-0 text-[11px] text-muted-foreground">Working on</span><WorkContextChip workContext={working} interactive={!hover} /></div>}
     {(card.watching || []).map(line => <div key={line} data-testid="agent-card-watching" className="break-words text-[11px] text-muted-foreground">{line}</div>)}
+    {limits.can.length > 0 && <ul aria-label="Others can ask it to" className="space-y-1">
+      {limits.can.map(line => <li key={line} className="flex items-start gap-2"><span aria-hidden="true" className="w-3 shrink-0 text-center font-semibold text-success">✓</span><span className="min-w-0 break-words">{line}</span></li>)}
+    </ul>}
+    {limits.cannot.length > 0 && <div>
+      <p className="mb-1 text-[11px] text-muted-foreground">It won’t</p>
+      <ul aria-label="It won’t do this for others" className="space-y-1">
+        {limits.cannot.map(line => <li key={line} className="flex items-start gap-2"><span aria-hidden="true" className="w-3 shrink-0 text-center text-muted-foreground">–</span><span className="min-w-0 break-words">{line}</span></li>)}
+      </ul>
+    </div>}
     {examples.length > 0 && (teammate || profileActions ? <div className="pt-2">
       <p className="mb-1.5 font-medium">{hover ? 'Try asking' : 'What teammates can ask'}</p>
       <ul className="space-y-1" aria-label="Example questions">
@@ -65,7 +78,7 @@ export function AgentCardPreview({ card, className = '', teammate = false, profi
         </li>)}
       </ul>
     </div> : <div className="break-words"><span className="text-[11px] text-muted-foreground">Ask it to: </span>{examples.join(' · ')}</div>)}
-    {(card.limits || !teammate) && <div className="break-words border-t border-border pt-2"><span className="text-[11px] font-medium text-muted-foreground">For teammates: </span>{card.limits || <span className="italic text-muted-foreground">no limits set yet</span>}</div>}
+    {(limits.other || (!teammate && !card.limits)) && <div className="break-words border-t border-border pt-2"><span className="text-[11px] font-medium text-muted-foreground">For teammates: </span>{limits.other || <span className="italic text-muted-foreground">no limits set yet</span>}</div>}
   </div>
 }
 
@@ -161,7 +174,7 @@ export function AgentCardOnHover({ agent, children, disabled, className }: {
     {open && !disabled && createPortal(<div ref={panel} role="tooltip" onMouseEnter={cancel}
       className="fixed z-[9999] max-h-[min(28rem,calc(100dvh-1rem))] w-[min(20rem,calc(100vw-1rem))] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl [overflow-wrap:anywhere]">
       <AgentCardPreview teammate card={{
-        name: agent.name, owner: agent.mine ? undefined : agent.person, about: agentAbout(agent), purpose: agent.purpose, features: agent.features,
+        name: agent.name, icon: agent.icon, owner: agent.mine ? undefined : agent.person, about: agentAbout(agent), purpose: agent.purpose, features: agent.features,
         responsibilities: agent.responsibilities, limits: agent.when_others_ask,
         examples: agent.examples, workContext: agent.work_context, watching: agent.watching,
       }} />

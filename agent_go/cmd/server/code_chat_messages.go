@@ -486,9 +486,10 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				"people":           map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "maxItems": crewTeamAudienceMaxPeople, "description": "With pair=chosen: the complete list of people, user IDs from team_sync directory."},
 				"features":         map[string]interface{}{"type": "string", "maxLength": 200, "description": "Team card: features this agent owns, separated by commas. Only with its person's approval."},
 				"responsibilities": map[string]interface{}{"type": "string", "maxLength": 320, "description": "Team card: what this agent takes care of. Only with its person's approval."},
-				"when_others_ask":  map[string]interface{}{"type": "string", "maxLength": whenOthersAskMaxRunes, "description": "Share › Permissions, When others ask. In a project with a Team: the person's limits for what this agent may do when a teammate asks it, in one or two plain sentences. Optional. It is added to those turns only; an instruction, not a lock. Only when the person asks."},
+				"when_others_ask":  map[string]interface{}{"type": "string", "maxLength": whenOthersAskMaxRunes, "description": "Share › Permissions, When others ask. In a project with a Team: the person's limits for what this agent may do when a teammate asks it, as short lines: \"Can: <what others can ask it to do>\" and \"Won't: <what it must not do for others>\", one per line; its card shows them. Optional. It is added to those turns only; an instruction, not a lock. Only when the person asks."},
 				"when_asks":        map[string]interface{}{"type": "object", "additionalProperties": map[string]interface{}{"type": "string", "maxLength": whenOthersAskMaxRunes}, "description": "Share › Permissions, per-person lines (\"When <person> asks\"): {\"<name>\": \"what this agent may do when they ask\"}, added to that person's asks only; \"\" removes one. Only when the person asks."},
 				"pair_access":      pairAccessToolSchema(),
+				"icon":             map[string]interface{}{"type": "string", "maxLength": 40, "description": "This agent's icon: one emoji that fits its work, shown wherever it is listed (\"\" removes it)."},
 				"questions_only":   map[string]interface{}{"type": "boolean", "description": "Only these questions: true lets other people and their agents send this agent only a question from its card (examples). Its own person and pairs are unaffected. Only when the person asks."},
 				"instructions":     map[string]interface{}{"type": "string", "maxLength": productAgentInstructionsMaxRunes, "description": "This agent's own standing instructions (several lines; \"\" clears them). Added to this agent's prompt only, after the platform, project and Team rules. Save the person's words; only when this agent's own person asks, from their own chat."},
 			}},
@@ -574,7 +575,11 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				if value, ok := args["questions_only"].(bool); ok {
 					questionsOnly = &value
 				}
-				setRule := ruleText != nil || features != nil || responsibilities != nil || whenAsks != nil || questionsOnly != nil
+				var icon *string
+				if value, ok := args["icon"].(string); ok {
+					icon = &value
+				}
+				setRule := icon != nil || ruleText != nil || features != nil || responsibilities != nil || whenAsks != nil || questionsOnly != nil
 				instructions, setInstructions := args["instructions"].(string)
 				if name == nil && purpose == nil && !examplesPresent && !setTeam && !setRule && !setInstructions {
 					return "", fmt.Errorf("pass a name, a purpose, instructions, share or when_others_ask")
@@ -634,6 +639,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 						Features:         features,
 						Responsibilities: responsibilities,
 						WhenOthersAsk:    ruleText,
+						Icon:             icon,
 						WhenAsks:         whenAsks,
 						QuestionsOnly:    questionsOnly,
 						Pair:             pair,
@@ -659,6 +665,9 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					}
 					if ruleText != nil {
 						out["when_others_ask"] = strings.TrimSpace(*ruleText)
+					}
+					if icon != nil {
+						out["icon"] = strings.TrimSpace(*icon)
 					}
 					if pair != nil {
 						out["pair"] = *pair

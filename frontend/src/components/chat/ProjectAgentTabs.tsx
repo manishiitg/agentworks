@@ -480,7 +480,7 @@ export function ProjectAgentTabs({ welcomeProject, tabs, listed, listedLoaded = 
     return {
       key: tab.metadata?.agentProfileConversationKey, source: chat?.source, forkedFrom: chat?.forked_from, continuedFromMac: chat?.continued_from_mac, continuedOnline: chat?.continued_online, worker: chat?.worker === true, lastMessageAt: chat?.last_message_at,
       teamShare: mine ? teamShareFor(tab.metadata?.agentProfileConversationKey, isDefault) : undefined,
-      shortcut: index < 5 ? index + 1 : undefined, tabId: tab.tabId, name: tabLabel(tab), isDefault,
+      shortcut: index < 5 ? index + 1 : undefined, tabId: tab.tabId, name: tabLabel(tab), icon: chat?.icon, isDefault,
       place: tab.metadata?.agentProfileOnlineProject?.kind === 'ssh' || chat?.machine_name ? 'ssh' : tab.metadata?.agentProfileOnlineProject?.kind === 'mac' ? 'laptop' : tab.metadata?.agentProfileOnlineProject ? 'server' : chat?.chat_location === 'mac' ? 'mac' : undefined,
       placeLabel: tab.metadata?.agentProfileOnlineProject?.kind === 'ssh' ? tab.metadata.agentProfileOnlineProject.machineName : chat?.machine_name,
       space: tab.metadata?.agentProfileOnlineProject?.space,

@@ -24,6 +24,7 @@ type mentionPickerItem struct {
 	// Place and MachineKind say where the agent runs ("server", "mac"), for the row's icon.
 	Place        string `json:"place,omitempty"`
 	MachineKind  string `json:"machine_kind,omitempty"`
+	Icon         string `json:"icon,omitempty"`
 	ChatID       string `json:"chat_id,omitempty"`
 	AgentID      string `json:"agent_id,omitempty"`
 	Online       bool   `json:"online,omitempty"`
@@ -122,6 +123,7 @@ func mentionRowToItem(row map[string]interface{}, kind, projectID, projectName, 
 		MachineName: firstNonEmptyTrimmed(machineName, stringField(row["machine_name"])),
 		Place:       stringField(row["place"]),
 		MachineKind: stringField(row["machine_kind"]),
+		Icon:        stringField(row["icon"]),
 		ChatID:      stringField(row["chat_id"]),
 		AgentID:     stringField(row["agent_id"]),
 		Online:      online,

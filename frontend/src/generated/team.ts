@@ -123,6 +123,7 @@ export interface TeamAgentRulePatch {
   ask_people?: string[];
   features?: string;
   from_chat?: boolean;
+  icon?: string;
   org_ask_people?: string[];
   org_ask_teams?: string[];
   org_shared?: boolean;
@@ -388,6 +389,7 @@ export interface TeamTabAgent {
   forked_from_owner_id?: string;
   forked_from_owner_name?: string;
   has_rule: boolean;
+  icon?: string;
   id?: string;
   in_team: boolean;
   key: string;
@@ -818,6 +820,7 @@ export interface OrgSharedBot {
   connection_id?: string;
   examples: string[];
   functions: OrgBotFunctionSummary[];
+  icon?: string;
   id: string;
   last_active_at?: string;
   maker_id: string;
@@ -871,6 +874,7 @@ export interface TeamPanelReachableAgent {
   client_build?: string;
   engine?: string;
   examples?: string[];
+  icon?: string;
   kind: string;
   last_message?: string;
   last_message_at?: string;
@@ -929,6 +933,7 @@ export interface TeamReachableAgent {
   chat_share?: string;
   children?: string[];
   examples?: string[];
+  icon?: string;
   kind: string;
   machine_kind?: string;
   machine_name?: string;

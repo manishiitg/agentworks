@@ -9,6 +9,7 @@ import { CHAT_INSERT_QUOTE_EVENT, withInsert, type InsertQuoteDetail } from '../
 import { useChatStore } from '../../stores/useChatStore'
 import { CHAT_FOCUS_COMPOSER_EVENT } from '../../utils/workspacePaneChat'
 import { AgentCardPreview } from './AgentCardPreview'
+import { AgentIntroduce, type AgentIntroduction } from './AgentIntroduce'
 import { AudiencePeoplePicker } from './AudiencePeoplePicker'
 import { useClaudeAIMirroredViewers } from './ClaudeAILinkMenuItem'
 import { openCrewAccess } from './MacSharedAgents'
@@ -17,11 +18,12 @@ import { buildShareStatusItems, sharePill, type ShareAccessChange } from './shar
 import { AgentFunctionList, SharePermissionsPanel } from './SharePermissionsPanel'
 import { ShareAskAgent, WRITE_PERMISSIONS_PROMPT } from './ShareAskAgent'
 import { UnifiedShare, placeSummary, useShareTime } from './UnifiedShare'
-import { PairAccessControls, PairingAvailability } from './PairAccessControls'
+import { PairAccessControls, PairingAvailability, runsOnMac } from './PairAccessControls'
 import { isPairAccessEnabled, type PairAccessInput, type PairAccessPayload } from './pairAccess'
 import { SharePlacesPanel, type PendingPlaceAction, type SharePlaceAction } from './SharePlacesPanel'
 import { classifyShareQueueState, countEnabledSharePlaces, reconcilePendingPlaces, type PendingPlaceEntry } from './sharePlaces'
 import { useChatPresence } from './useChatPresence'
+import { ONLINE_AGENTS_CHANGED_EVENT } from '../../api/orgAgents'
 import { crewFunctionsApi, type CrewFunction } from '../../api/crewFunctions'
 import {
   agentCard,
@@ -199,6 +201,8 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const [savedRules, setSavedRules] = useState<TeamTabAgent['when_asks']>()
   const [editPurpose, setEditPurpose] = useState<string>()
   const [savedCard, setSavedCard] = useState<AgentCard>()
+  // An online agent's card, open in Share: before its first share (with who gets access) or to edit it (#9057).
+  const [introducing, setIntroducing] = useState<{ name?: string; changes?: ShareAccessChange[]; addedNames?: string[] }>()
   const [sharing, setSharing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -293,7 +297,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
     return () => { active = false }
   }, [open, target, mine, agentKey, tabId, unified, sharePlacesEnabled, view, audience, agent?.shared, agent?.people?.length, agent?.ask_people?.length, agent?.purpose, agent?.when_others_ask])
 
-  useEffect(() => { if (!open) { setPage('menu'); setError(''); shareFetchFailed.current = false; setPicking(false) } }, [open])
+  useEffect(() => { if (!open) { setIntroducing(undefined); setPage('menu'); setError(''); shareFetchFailed.current = false; setPicking(false) } }, [open])
 
   useEffect(() => {
     setSavedCard(undefined)
@@ -458,7 +462,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
       teamChanged()
     } catch (cause) { setError(teamFailure(cause).message) } finally { setBusy(false) }
   }
-  const applyShareAccess = async (changes: ShareAccessChange[], addedCollaboratorNames?: string[]): Promise<boolean> => {
+  const applyShareAccess = async (changes: ShareAccessChange[], addedCollaboratorNames?: string[], introduced = false): Promise<boolean> => {
     const dest = ruleTarget()
     if (busy || !cardRead || !card?.ask || changes.length === 0 || !dest) return false
     setBusy(true); setError('')
@@ -470,7 +474,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
       teamChanged()
     } catch (cause) { setError(teamFailure(cause).message); return false } finally { setBusy(false) }
     if (!saved) return false
-    if (sessionId && saved.draft_card) {
+    if (sessionId && saved.draft_card && !introduced) {
       const drafted = await cardCall({ draft: true })
       if (drafted?.ok) { setSavedCard(drafted); teamChanged() }
     }
@@ -478,6 +482,29 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
       void cardCall({ notice: 'paired', names: addedCollaboratorNames })
     }
     return true
+  }
+  // Online agents are shared with people who never saw this chat, so the first share says what the agent is.
+  const onlineCard = Boolean(unified && view?.online_agents_v1 && sessionId && agent && !runsOnMac(agent, target))
+  const needsIntroduction = onlineCard && !agent?.icon && !savedCard?.icon && current === 'only_me' && !sharedNow && !orgSharedNow &&
+    ![card?.ask?.ask_people, card?.ask?.org_ask_people, card?.ask?.org_ask_teams].some(list => list?.length)
+  const introduce = (name: string, changes: ShareAccessChange[], addedNames?: string[]) => {
+    if (onlineCard) console.info('[SHARE_CARD] event=first_share', { agent: agent?.id, introduce: needsIntroduction, has_icon: Boolean(agent?.icon) })
+    if (!needsIntroduction) return false
+    setIntroducing({ name, changes, addedNames })
+    return true
+  }
+  const saveIntroduction = async (next: AgentIntroduction) => {
+    if (busy || !introducing) return
+    setBusy(true); setError('')
+    const result = await cardCall({ name: next.name, icon: next.icon, purpose: next.purpose, when_others_ask: next.when_others_ask, ...(next.questions?.length ? { questions: next.questions } : {}) })
+    setBusy(false)
+    if (!result?.ok) return
+    setSavedCard(result)
+    setCard(old => old?.ask && old.key === agentKey ? { ...old, ask: { ...old.ask, limits: result.when_others_ask } } : old)
+    teamChanged()
+    window.dispatchEvent(new CustomEvent(ONLINE_AGENTS_CHANGED_EVENT))
+    if (introducing.changes) await applyShareAccess(introducing.changes, introducing.addedNames, true)
+    setIntroducing(undefined)
   }
   const pair = async (value: string, people?: string[]) => {
     if (busy) return
@@ -845,7 +872,16 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
   const rulePeople = [...new Map([...shareTeammates, ...(card?.ask?.people || []), ...(card?.ask?.ask_people || []), ...(card?.ask?.org_ask_people || [])]
     .filter(person => person.user_id !== meId)
     .map(person => [person.user_id, { user_id: person.user_id, name: person.name }] as const)).values()]
-  const people = unified && open === 'team' && cardRead && card?.ask && (
+  const people = unified && open === 'team' && cardRead && card?.ask && (introducing ? (
+    <AgentIntroduce
+      shareWith={introducing.name}
+      saved={{ name: agent?.name || '', icon: savedCard?.icon || agent?.icon || '', purpose: shownLines.purpose, when_others_ask: shownLines.when_others_ask }}
+      loadDraft={introducing.changes ? () => agentCard(sessionId!, { draft: true, preview: true }).catch(() => undefined) : undefined}
+      busy={busy}
+      onSave={next => void saveIntroduction(next)}
+      onCancel={() => { setIntroducing(undefined); setError('') }}
+    />
+  ) : (
     <UnifiedShare
       key={scope}
       close={close}
@@ -876,8 +912,9 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
           onInvite={() => { setOpenPanel(null); openCrewAccess(projectId, '', 'team', 'people') }}
           placeNames={placeSummary(sharePlaces)}
           onOpenApps={() => openTab('Slack & apps')}
-          rule={shownLines.when_others_ask}
-          onOpenPermissions={() => openTab('Permissions')}
+          onIntroduce={introduce}
+          shownCard={{ icon: savedCard?.icon || agent?.icon, purpose: shownLines.purpose }}
+          onEditCard={onlineCard ? () => setIntroducing({}) : undefined}
         />
       )}
       apps={hasPlaces && (
@@ -914,7 +951,7 @@ export function TeamBox({ state, agent, identity, projectId, tabId, sessionId }:
       }
       ask={tab => canChange && <ShareAskAgent agentName={agent?.name || 'this agent'} tab={tab} busy={busy} onSend={prepareCard} />}
     />
-  )
+  ))
 
   return <>
     {!mine
