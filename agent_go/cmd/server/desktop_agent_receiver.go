@@ -176,31 +176,6 @@ func (api *StreamingAPI) startDesktopAgentBridge() context.CancelFunc {
 	return cancel
 }
 
-func (api *StreamingAPI) runDesktopAgentBridge(ctx context.Context, connectionID string) {
-	for ctx.Err() == nil {
-		// Credentials stay in the existing saved connection, never an agent's tools,
-		// project files or a second credential store.
-		if err := api.desktopAgentBridgeSession(ctx, connectionID); err != nil && ctx.Err() == nil {
-			reason := "retry"
-			msg := strings.ToLower(err.Error())
-			switch {
-			case strings.Contains(msg, "bound to another device") || strings.Contains(msg, "device_id_mismatch"):
-				reason = "device_id_mismatch"
-			case strings.Contains(msg, "revoked") || strings.Contains(msg, "device_revoked"):
-				reason = "device_revoked"
-			case strings.Contains(msg, "401") || strings.Contains(msg, "403") || strings.Contains(msg, "signed-in app account"):
-				reason = "auth_rejected"
-			}
-			log.Printf("[AGENTBRIDGE_APP] event=connection_retry connection=%s device=%s reason=%s", connectionID, desktopMachineID(), reason)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(10 * time.Second):
-		}
-	}
-}
-
 func (api *StreamingAPI) desktopAgentBridgeSession(ctx context.Context, connectionID string) error {
 	owner := GetDefaultUserID()
 	connection, err := desktopConnectionFor(owner, connectionID)
