@@ -206,6 +206,7 @@ func (api *StreamingAPI) deliverPublishedAgentMessage(ctx context.Context, c age
 		return "", agentDeliveryTransient(err)
 	}
 	main := conversation
+	tailTurns := 0
 	isolated := boundAskThread(dest) || startsAskThread(source, dest, m)
 	if isolated {
 		key := askThreadKey(dest)
@@ -221,6 +222,12 @@ func (api *StreamingAPI) deliverPublishedAgentMessage(ctx context.Context, c age
 		if conversation.ConversationKey != key || conversation.SessionID == main.SessionID || (boundAskThread(dest) && (dest.Session != conversation.SessionID || dest.AskMainSession != main.SessionID)) {
 			log.Printf("[ASK_THREAD] event=refused reason=session_binding")
 			return "", admissionRefused("This Ask thread was replaced.")
+		}
+		background := askBackground{Owner: dest.UserID, Key: key, Session: conversation.SessionID, Source: askThreadSource(source), Inbox: c.ID, Asker: publishedAsker(source)}
+		tailTurns, err = ensureAskBackground(background, main, c.Messages)
+		if err != nil {
+			log.Printf("[ASK_THREAD] event=refused reason=background_storage thread_id=%s", key)
+			return "", agentDeliveryTransient(fmt.Errorf("Ask background unavailable"))
 		}
 		ctx = context.WithValue(ctx, askThreadMainKey{}, main)
 	}
@@ -297,7 +304,7 @@ func (api *StreamingAPI) deliverPublishedAgentMessage(ctx context.Context, c age
 		return "", err
 	}
 	if isolated && !boundAskThread(dest) {
-		log.Printf("[ASK_THREAD] event=created source=%s thread_id=%s tail_turns=0", askThreadSource(source), conversation.ConversationKey)
+		log.Printf("[ASK_THREAD] event=created source=%s thread_id=%s tail_turns=%d", askThreadSource(source), conversation.ConversationKey, tailTurns)
 	}
 	markAgentMessageTurnStarted(ctx)
 	if agentMessageTurn != nil {

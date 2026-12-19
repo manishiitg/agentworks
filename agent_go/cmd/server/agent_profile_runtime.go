@@ -652,7 +652,7 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 	chatSlack := ""
 	chatGoogle := ""
 	if profile.ID == workproduct.ProfileID {
-		agentRole, relationship = agentRoleAndRelationship(ctx, tabOwner, profile.ID, req.AgentProfileConversationKey, workspacePath)
+		agentRole, relationship = agentRoleAndRelationship(ctx, tabOwner, profile.ID, askThreadParent(req.AgentProfileConversationKey, sessionID), workspacePath)
 		// The chat's reply style is a standing rule of the chat, looked up from the
 		// chat owner's tab list so another caller's turn does not drop it (#4560).
 		// Its Replies settings are the chat owner's own, for all their chats (chat_replies_preferences.go).
@@ -664,8 +664,11 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 			replyTab.Identity = chatRepliesFor(ctx, tabOwner, replyTab.Identity)
 			agentRole += chatReplyStylePrompt(replyTab.Identity)
 		}
-		rendered += agentRole
 		identityKey += agentRole
+		// Keep private reference material out of identity/cache keys and the
+		// request itself. Only the model prompt for this admitted session sees it.
+		agentRole += askBackgroundPrompt(ctx, userID, req.AgentProfileConversationKey, sessionID, req)
+		rendered += agentRole
 		// The owner's own turn reads a Team-settings change made since its last one (crew_team_agent_notice.go).
 		// Deliver one-time turn notices in the trailing turn context block rather than mutating the cached system prompt.
 		if othersAsking == "" {
