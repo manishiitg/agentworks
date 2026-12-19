@@ -5,7 +5,7 @@ package server
 func crewAccessChangesToolSchema() map[string]any {
 	return map[string]any{
 		"type": "array", "minItems": 1, "maxItems": crewTeamAudienceMaxPeople,
-		"description": "agent_rule: share your agent with specific recipients in one change. Resolve exact IDs first. Show who gets which permission and explain history exposure before applying. Use ask for questions; never substitute the whole Team for a person. Do not combine with other rule changes. Check the returned access, including inherited access.",
+		"description": "agent_rule: share your agent with specific recipients in one change. Resolve exact IDs first. Show who gets which permission and explain history exposure before applying. Use ask for questions; never substitute the whole Team for a person. Do not combine with pair, people, share, ask_people or org_* in one call; when_others_ask, when_asks and questions_only can go with it. Check the returned access, including inherited access.",
 		"items": map[string]any{
 			"type": "object", "additionalProperties": false,
 			"required": []string{"target", "level"},
