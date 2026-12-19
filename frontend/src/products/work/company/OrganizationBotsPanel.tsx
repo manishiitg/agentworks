@@ -208,6 +208,7 @@ export function OrganizationAgentsPanel({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return bots.filter(bot => {
+      if (bot.worker_for) return false // listed with the agent it works for (#9057)
       if (!sharedHere(bot)) return false
       if (!q) return true
       const hay = [

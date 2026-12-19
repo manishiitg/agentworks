@@ -9,6 +9,8 @@ export type TeamShareAccessLevel = "none" | "ask" | "view" | "collaborate";
 export type TeamShareTargetKind = "team" | "person" | "org" | "org_team" | "org_person";
 export type TeamAudience = "only_me" | "chosen" | "whole_team";
 export type TeamPairScope = "chosen" | "whole_team";
+export type AgentRunGroup = "self" | "place" | "app";
+export type AgentRunStatus = "running" | "failed";
 export type TeamActivityStatus = "running" | "waiting";
 export type TeamTabPersonNote = "owner" | "you" | "invited" | "co-owner" | "Team";
 export type TeamTabPresenceTone = "on" | "server" | "away";
@@ -24,6 +26,8 @@ export interface TeamSchema {
   admin_person: TeamAdminPerson;
   agent_rule_patch: TeamAgentRulePatch;
   agent_rule_response: TeamAgentRuleResponse;
+  agent_run_change: AgentRunChange;
+  agent_runs: AgentRunsResponse;
   agent_use: TeamAgentUse;
   agent_when_offline: TeamAgentWhenOffline;
   audience: TeamAudience;
@@ -191,6 +195,32 @@ export interface TeamWhenAsk {
   line: string;
   name: string;
   user_id: string;
+}
+export interface AgentRunChange {
+  enabled: boolean;
+  id: string;
+}
+export interface AgentRunsResponse {
+  on: boolean;
+  runs: AgentRun[];
+  skills: string[];
+  skills_total: number;
+}
+export interface AgentRun {
+  app_path?: string;
+  can_pause: boolean;
+  enabled: boolean;
+  error?: string;
+  group: AgentRunGroup;
+  id: string;
+  kind: string;
+  last_run_at?: string;
+  next_run_at?: string;
+  service?: string;
+  status?: AgentRunStatus;
+  title: string;
+  when?: string;
+  workspace_path?: string;
 }
 export interface TeamAgentUse {
   kind: string;
@@ -423,6 +453,7 @@ export interface TeamTabAgent {
   questions_only?: boolean;
   reasoning_effort?: string;
   responsibilities?: string;
+  runs?: string[];
   setup?: TeamTabSetup;
   shared?: boolean;
   status_label?: string;
@@ -438,6 +469,7 @@ export interface TeamTabAgent {
   when_others_ask: string;
   when_others_line: string;
   work_context?: SidebarWorkContext;
+  working?: boolean;
 }
 export interface TeamOverlap {
   files?: string[];
@@ -835,9 +867,11 @@ export interface OrgSharedBot {
   project_name: string;
   purpose: string;
   questions_only: boolean;
+  runs?: string[];
   server_name?: string;
   tab: string;
   when_others_ask?: string;
+  worker_for?: string;
 }
 export interface OrgSharedBotsResponse {
   bots: OrgSharedBot[];

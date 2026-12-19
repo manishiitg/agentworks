@@ -7,9 +7,10 @@ const nameKey = (connection: string | undefined, project: string | undefined, pe
   [connection || '', (project || '').replace(/^project:/, ''), person || '', name.trim().toLowerCase()].join('\n')
 
 /** The person's online agents: the ones they maintain, most recently used first, then the ones they pinned. Chats with the
- * same name in one project show once, as the latest; the project lists them all. */
+ * same name in one project show once, as the latest; the project lists them all. Workers stay with the agent they work for:
+ * in the left menu and its "What it runs" (#9057). */
 export function onlineAgentRows(bots: OrgSharedBot[]): OrgSharedBot[] {
-  const maintained = bots.filter(bot => bot.can_maintain).sort((a, b) => (b.last_active_at || '').localeCompare(a.last_active_at || ''))
+  const maintained = bots.filter(bot => bot.can_maintain && !bot.worker_for).sort((a, b) => (b.last_active_at || '').localeCompare(a.last_active_at || ''))
   const pinned = bots.filter(bot => !bot.can_maintain && bot.pinned)
   const seen = new Set<string>()
   const latest = maintained.filter(bot => {
@@ -33,7 +34,7 @@ export function onlineAgentRow(bot: OrgSharedBot): TeamPanelAgent {
     id: bot.id, watch_key: bot.chat_key, address: bot.address, name: bot.name, person: bot.maker_name, person_id: bot.maker_id,
     connection: bot.connection_id, online_project: bot.project_id, mine: bot.mine, online: true, place: 'server',
     can_message: true, shared: true, icon: bot.icon, purpose: bot.purpose || undefined, examples: bot.examples,
-    when_others_ask: bot.when_others_ask, questions_only: bot.questions_only,
+    when_others_ask: bot.when_others_ask, questions_only: bot.questions_only, runs: bot.runs,
   }
 }
 

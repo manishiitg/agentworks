@@ -639,6 +639,8 @@ func listOrgSharedBotsWithTeamSet(ctx context.Context, viewer string, teamSet *c
 			}
 			return projectOffered
 		}
+		var setups crewTabSetupSource
+		setupsLoaded := false
 		for _, a := range t.Agents {
 			if a.ID == "" || (!a.hasOrgAsk() && !maintains) || a.ChatKey == "" || a.Kind == "terminal" || strings.EqualFold(strings.TrimSpace(a.Place), "mac") || hiddenFromTabStrip(a.ChatKey) || crewFunctionTabKey(a.ChatKey) {
 				continue
@@ -707,6 +709,15 @@ func listOrgSharedBotsWithTeamSet(ctx context.Context, viewer string, teamSet *c
 				Pinned:        pinned[agentPin{ProjectID: rec.ProjectID, ChatKey: a.ChatKey}],
 				LastActiveAt:  conv.UpdatedAt,
 			}
+			if v1 {
+				if !setupsLoaded {
+					setupsLoaded, setups = true, crewTabSetupSourceFor(ctx, t, false)
+				}
+				row.Runs = setups.runLinesFor(a.Tab, isDefault)
+				if row.CanMaintain && identity.workerOn() && !a.hasOrgAsk() {
+					row.WorkerFor = orgAgentParentName(ctx, maker, identity.ForkedFrom)
+				}
+			}
 			// Never leak scoped org allowlists to non-managers (#8903).
 			if canManage {
 				row.OrgAskTeams = lookup.teamsView(a.OrgAskTeams)
@@ -725,6 +736,15 @@ func listOrgSharedBotsWithTeamSet(ctx context.Context, viewer string, teamSet *c
 		return out[i].ProjectID < out[j].ProjectID
 	})
 	return out
+}
+
+// orgAgentParentName is the agent a worker works for.
+func orgAgentParentName(ctx context.Context, maker, parent string) string {
+	identity, err := defaultProductConversationRegistryStore().agentIdentity(ctx, maker, crewProfileID, strings.TrimSpace(parent))
+	if err != nil {
+		return "another agent"
+	}
+	return firstNonEmptyTrimmed(identity.Name, "another agent")
 }
 
 func (api *StreamingAPI) handleListOrgAgents(w http.ResponseWriter, r *http.Request) {

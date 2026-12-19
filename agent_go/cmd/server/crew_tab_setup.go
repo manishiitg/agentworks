@@ -90,7 +90,7 @@ func (s *ProjectActionDispatcher) crewAutomationsByTab(ctx context.Context, owne
 	sort.Strings(ids) // a stable list, so an unchanged project is not seen as changed
 	for _, id := range ids {
 		if !timed[id] {
-			out = append(out, crewTabAutomation{Tab: macDefaultTab, Kind: "Workflow", Name: workflows[id], Line: "run by hand"})
+			out = append(out, crewTabAutomation{Tab: macDefaultTab, Kind: "Workflow", Name: workflows[id], Line: crewWorkflowByHand})
 		}
 	}
 	for _, trigger := range manifest.Triggers {
@@ -112,6 +112,8 @@ func (s *ProjectActionDispatcher) crewAutomationsByTab(ctx context.Context, owne
 	}
 	return out
 }
+
+const crewWorkflowByHand = "run by hand"
 
 // crewTabTimingWords is a schedule's saved timing in a few words, from the Schedules list's own sentence.
 func crewTabTimingWords(resp ScheduledJobResponse) string {
@@ -202,6 +204,32 @@ func (src crewTabSetupSource) setup(t crewTeam, a crewTeamAgent, person, viewer 
 		}
 	}
 	return out
+}
+
+// publicRunLines are the plain "What it runs" lines other people read on an agent's card (#9057): only what is on, and
+// never a watcher, which works for its owner.
+func publicRunLines(items []crewTabAutomation) []string {
+	var lines []string
+	for _, item := range items {
+		byHand := item.Kind == "Workflow" && item.Line == crewWorkflowByHand
+		if item.Kind == "Watcher" || (!item.On && !byHand) {
+			continue
+		}
+		when, _, _ := strings.Cut(item.Line, " · ")
+		lines = append(lines, agentRunTitle(item.Name)+" · "+when)
+	}
+	return lines
+}
+
+// runLinesFor are one agent's public lines from its project's automations.
+func (src crewTabSetupSource) runLinesFor(tab string, isDefault bool) []string {
+	var mine []crewTabAutomation
+	for _, item := range src.automations {
+		if item.Tab == tab || (isDefault && item.Tab == macDefaultTab) {
+			mine = append(mine, item)
+		}
+	}
+	return publicRunLines(mine)
 }
 
 type crewTabAutomationsRead struct {

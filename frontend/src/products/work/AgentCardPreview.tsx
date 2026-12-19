@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Bot, MessageCircle } from 'lucide-react'
+import { Bot, MessageCircle, Zap } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import type { TeamPanelAgent } from './TeamPanel'
 import { AgentFace } from './AgentFace'
@@ -28,6 +28,8 @@ export type AgentCardFields = {
   about?: string
   /** What its Slack watches cover, as the server words it ("Watching #releases · Draft & ask", #8433). */
   watching?: string[]
+  /** What it runs, in plain lines ("Release notes · every Friday at 17:00", #9057). */
+  runs?: string[]
 }
 
 /**
@@ -40,6 +42,7 @@ export function AgentCardPreview({ card, className = '', teammate = false, profi
   const working = card.workContext?.team_issue && card.workContext.issue_ref ? card.workContext : undefined
   const hover = teammate && !profileActions
   const limits = parseAgentLimits(card.limits)
+  const runs = card.runs ? [...card.runs, ...(card.watching || [])] : []
   return <div data-testid="agent-card" className={`min-w-0 text-xs ${hover ? 'space-y-3' : 'space-y-1.5'} ${className}`}>
     <div className="flex min-w-0 items-center gap-2">
       {hover && <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
@@ -59,7 +62,7 @@ export function AgentCardPreview({ card, className = '', teammate = false, profi
     {card.features && <div className="flex flex-wrap gap-1" aria-label="Features owned">{card.features.split(',').map(f => f.trim()).filter(Boolean).map((f,i) => <span key={i} className="max-w-full break-words rounded-md bg-primary/10 px-2 py-1 text-[11px] text-primary">{f}</span>)}</div>}
     {card.responsibilities && <p className="break-words">{card.responsibilities}</p>}
     {working && <div className="flex min-w-0 items-center gap-1.5"><span className="shrink-0 text-[11px] text-muted-foreground">Working on</span><WorkContextChip workContext={working} interactive={!hover} /></div>}
-    {(card.watching || []).map(line => <div key={line} data-testid="agent-card-watching" className="break-words text-[11px] text-muted-foreground">{line}</div>)}
+    {!card.runs && (card.watching || []).map(line => <div key={line} data-testid="agent-card-watching" className="break-words text-[11px] text-muted-foreground">{line}</div>)}
     {limits.can.length > 0 && <ul aria-label="Others can ask it to" className="space-y-1">
       {limits.can.map(line => <li key={line} className="flex items-start gap-2"><span aria-hidden="true" className="w-3 shrink-0 text-center font-semibold text-success">✓</span><span className="min-w-0 break-words">{line}</span></li>)}
     </ul>}
@@ -67,6 +70,12 @@ export function AgentCardPreview({ card, className = '', teammate = false, profi
       <p className="mb-1 text-[11px] text-muted-foreground">It won’t</p>
       <ul aria-label="It won’t do this for others" className="space-y-1">
         {limits.cannot.map(line => <li key={line} className="flex items-start gap-2"><span aria-hidden="true" className="w-3 shrink-0 text-center text-muted-foreground">–</span><span className="min-w-0 break-words">{line}</span></li>)}
+      </ul>
+    </div>}
+    {runs.length > 0 && <div>
+      <p className="mb-1 text-[11px] text-muted-foreground">What it runs</p>
+      <ul aria-label="What it runs" data-testid="agent-card-runs" className="space-y-1">
+        {runs.map(line => <li key={line} className="flex items-start gap-2"><Zap aria-hidden className="mt-0.5 size-3 shrink-0 text-muted-foreground" /><span className="min-w-0 break-words">{line}</span></li>)}
       </ul>
     </div>}
     {examples.length > 0 && (teammate || profileActions ? <div className="pt-2">
@@ -176,7 +185,7 @@ export function AgentCardOnHover({ agent, children, disabled, className }: {
       <AgentCardPreview teammate card={{
         name: agent.name, icon: agent.icon, owner: agent.mine ? undefined : agent.person, about: agentAbout(agent), purpose: agent.purpose, features: agent.features,
         responsibilities: agent.responsibilities, limits: agent.when_others_ask,
-        examples: agent.examples, workContext: agent.work_context, watching: agent.watching,
+        examples: agent.examples, workContext: agent.work_context, watching: agent.watching, runs: agent.runs,
       }} />
     </div>, document.body)}
   </div>

@@ -1,5 +1,126 @@
 {
   "$defs": {
+    "AgentRun": {
+      "additionalProperties": false,
+      "properties": {
+        "app_path": {
+          "type": "string"
+        },
+        "can_pause": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "group": {
+          "$ref": "#/$defs/AgentRunGroup"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "last_run_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "next_run_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "service": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/AgentRunStatus"
+        },
+        "title": {
+          "type": "string"
+        },
+        "when": {
+          "type": "string"
+        },
+        "workspace_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "group",
+        "kind",
+        "title",
+        "enabled",
+        "can_pause"
+      ],
+      "type": "object"
+    },
+    "AgentRunChange": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "AgentRunGroup": {
+      "enum": [
+        "self",
+        "place",
+        "app"
+      ],
+      "title": "AgentRunGroup",
+      "type": "string"
+    },
+    "AgentRunStatus": {
+      "enum": [
+        "running",
+        "failed"
+      ],
+      "title": "AgentRunStatus",
+      "type": "string"
+    },
+    "AgentRunsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "on": {
+          "type": "boolean"
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/AgentRun"
+          },
+          "type": "array"
+        },
+        "skills": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skills_total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "on",
+        "runs",
+        "skills",
+        "skills_total"
+      ],
+      "type": "object"
+    },
     "ArtifactShareNotice": {
       "additionalProperties": false,
       "properties": {
@@ -980,6 +1101,12 @@
         "questions_only": {
           "type": "boolean"
         },
+        "runs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "server_name": {
           "type": "string"
         },
@@ -987,6 +1114,9 @@
           "type": "string"
         },
         "when_others_ask": {
+          "type": "string"
+        },
+        "worker_for": {
           "type": "string"
         }
       },
@@ -3438,6 +3568,12 @@
         "responsibilities": {
           "type": "string"
         },
+        "runs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "setup": {
           "$ref": "#/$defs/TeamTabSetup"
         },
@@ -3491,6 +3627,9 @@
         },
         "work_context": {
           "$ref": "#/$defs/SidebarWorkContext"
+        },
+        "working": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -3942,6 +4081,12 @@
     "agent_rule_response": {
       "$ref": "#/$defs/TeamAgentRuleResponse"
     },
+    "agent_run_change": {
+      "$ref": "#/$defs/AgentRunChange"
+    },
+    "agent_runs": {
+      "$ref": "#/$defs/AgentRunsResponse"
+    },
     "agent_use": {
       "$ref": "#/$defs/TeamAgentUse"
     },
@@ -4200,6 +4345,8 @@
     "agent_when_offline",
     "tab_automation",
     "tab_setup",
+    "agent_runs",
+    "agent_run_change",
     "tab_agent",
     "sync_progress",
     "tab_sync",

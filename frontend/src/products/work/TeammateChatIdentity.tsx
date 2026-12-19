@@ -43,7 +43,7 @@ export function useTeammateChatIdentity(tabId?:string|null) {
  const pairExpiresAt=pairExpiresAtOf(agent)
  const canAskSeparately=canAskSeparatelyFromAgent(agent,reach)
  const directAskAgent=directAskAgentFromTeamRow(tab?.metadata?.agentProfileProjectId||'',team.view?.team?.name||undefined,team.target?.connection,agent,reach,person)
- return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url||ownerPerson?.avatar_url,avatar_icon:agent?.avatar_icon||ownerPerson?.avatar_icon,avatar_color:agent?.avatar_color||ownerPerson?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&agent.id&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',projectName:team.view?.team?.name||undefined,purpose:agent?.purpose,questions:agent?.examples,questionsOnly:Boolean(agent?.questions_only),person,place:agent?.place==='mac'?`${person}'s Mac`:(agent?.place==='server'||projectBuilderRead)?'the server':'another computer',online:reach?.online??agent?.online??(projectBuilderRead?true:undefined),working:agent?.activity==='running',hidden:!agent?.can_pair_write&&!agent?.chat_invited&&!projectBuilderRead&&!!agent?.chat_private_line,
+ return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url||ownerPerson?.avatar_url,avatar_icon:agent?.avatar_icon||ownerPerson?.avatar_icon,avatar_color:agent?.avatar_color||ownerPerson?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&agent.id&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',projectName:team.view?.team?.name||undefined,purpose:agent?.purpose,questions:agent?.examples,questionsOnly:Boolean(agent?.questions_only),person,place:agent?.place==='mac'?`${person}'s Mac`:(agent?.place==='server'||projectBuilderRead)?'the server':'another computer',online:reach?.online??agent?.online??(projectBuilderRead?true:undefined),working:agent?.activity==='running',workerBusy:agent?.working===true,hidden:!agent?.can_pair_write&&!agent?.chat_invited&&!projectBuilderRead&&!!agent?.chat_private_line,
   inTeam:Boolean(agent?.in_team), invited:Boolean(agent?.chat_invited),
   shared:Boolean(agent?.shared||agent?.org_shared),
   unifiedShare,
@@ -132,9 +132,10 @@ export function SharedChatHeader({identity,mode,onBack,backLabel='Back to chat',
  </div>
 }
 
-export function TeammateAgentIdentity({identity,mode,unifiedShare=false}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext};mode:TeammateChatMode;unifiedShare?:boolean}) {
- const {name,purpose,person,place,online,working,avatar,connection,workContext}=identity
- const state=working?'Working':online===true?'Online':online===false?'Offline':''
+export function TeammateAgentIdentity({identity,mode,unifiedShare=false}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;/** One of its workers is busy; never which one (#9057). */workerBusy?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext};mode:TeammateChatMode;unifiedShare?:boolean}) {
+ const {name,purpose,person,place,online,avatar,connection,workContext}=identity
+ const working=identity.working||identity.workerBusy
+ const state=identity.working?'Working':identity.workerBusy?'Working on it':online===true?'Online':online===false?'Offline':''
  const whereLabel=place==='the server'?`${person} · the server`:person
  return <div data-agent-header data-theme-chat-header="" aria-label="Teammate agent" className="flex min-w-0 flex-1 items-center gap-2 px-1 py-1 text-sm">
   <span aria-hidden="true" className="relative h-7 w-7 shrink-0"><Avatar name={person} {...avatar} connection={connection} className="h-7 w-7 text-xs font-semibold"/><span className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-background ${online?'bg-emerald-500':'bg-muted-foreground/50'}`}/></span>

@@ -837,6 +837,64 @@ type TeamTabAutomation struct {
 	On        bool       `json:"on"`
 }
 
+// AgentRunGroup is the part of "What it runs" a row sits in (#9057).
+type AgentRunGroup string
+
+const (
+	AgentRunGroupSelf  AgentRunGroup = "self"
+	AgentRunGroupPlace AgentRunGroup = "place"
+	AgentRunGroupApp   AgentRunGroup = "app"
+)
+
+func (AgentRunGroup) JSONSchema() *jsonschema.Schema {
+	return &jsonschema.Schema{Type: "string", Title: "AgentRunGroup", Enum: []any{string(AgentRunGroupSelf), string(AgentRunGroupPlace), string(AgentRunGroupApp)}}
+}
+
+// AgentRunStatus is a row's latest run when there is something to say about it.
+type AgentRunStatus string
+
+const (
+	AgentRunRunning AgentRunStatus = "running"
+	AgentRunFailed  AgentRunStatus = "failed"
+)
+
+func (AgentRunStatus) JSONSchema() *jsonschema.Schema {
+	return &jsonschema.Schema{Type: "string", Title: "AgentRunStatus", Enum: []any{string(AgentRunRunning), string(AgentRunFailed)}}
+}
+
+// AgentRun is one thing an agent runs: a schedule, watcher, webhook, workflow, place it answers in, or app.
+type AgentRun struct {
+	ID            string         `json:"id"`
+	Group         AgentRunGroup  `json:"group"`
+	Kind          string         `json:"kind"`
+	Title         string         `json:"title"`
+	When          string         `json:"when,omitempty"`
+	Service       string         `json:"service,omitempty"`
+	Enabled       bool           `json:"enabled"`
+	CanPause      bool           `json:"can_pause"`
+	Status        AgentRunStatus `json:"status,omitempty"`
+	Error         string         `json:"error,omitempty"`
+	LastRunAt     *time.Time     `json:"last_run_at,omitempty"`
+	NextRunAt     *time.Time     `json:"next_run_at,omitempty"`
+	AppPath       string         `json:"app_path,omitempty"`
+	WorkspacePath string         `json:"workspace_path,omitempty"`
+}
+
+// AgentRunsResponse is GET and POST /sessions/{session_id}/agent-runs. On is false while the installation keeps the
+// separate watcher and automation lists.
+type AgentRunsResponse struct {
+	On          bool       `json:"on"`
+	Runs        []AgentRun `json:"runs"`
+	Skills      []string   `json:"skills"`
+	SkillsTotal int        `json:"skills_total"`
+}
+
+// AgentRunChange pauses or resumes one row.
+type AgentRunChange struct {
+	ID      string `json:"id"`
+	Enabled bool   `json:"enabled"`
+}
+
 // TeamTabSetup is one agent tab's setup icon and card rows.
 type TeamTabSetup struct {
 	NextAutomation string                `json:"next_automation,omitempty"`
@@ -924,7 +982,11 @@ type TeamTabAgent struct {
 	WatchKey      string         `json:"watch_key,omitempty"`
 	// Watching is what its active ongoing Slack watches cover, as card lines ("Watching #releases · Draft & ask"):
 	// public channels only, on a shared agent (#8433).
-	Watching            []string            `json:"watching,omitempty"`
+	Watching []string `json:"watching,omitempty"`
+	// Runs are the plain "What it runs" lines on its card. Working: one of its workers is busy, shown to people who
+	// don't maintain it without naming the worker (#9057).
+	Runs                []string            `json:"runs,omitempty"`
+	Working             bool                `json:"working,omitempty"`
 	NeedsSetup          bool                `json:"needs_setup,omitempty"`
 	Purpose             string              `json:"purpose"`
 	Examples            []string            `json:"examples,omitempty"`
@@ -1388,6 +1450,9 @@ type OrgSharedBot struct {
 	CanMaintain   bool                    `json:"can_maintain,omitempty"`
 	Pinned        bool                    `json:"pinned,omitempty"`
 	LastActiveAt  string                  `json:"last_active_at,omitempty"`
+	Runs          []string                `json:"runs,omitempty"`
+	// WorkerFor names the agent this one works for, for people who maintain it only: lists fold it under that agent.
+	WorkerFor string `json:"worker_for,omitempty"`
 }
 
 // OrgSharedBotsResponse is the response of GET /api/org-agents.
@@ -1471,6 +1536,8 @@ type TeamSchema struct {
 	AgentWhenOffline         TeamAgentWhenOffline     `json:"agent_when_offline"`
 	TabAutomation            TeamTabAutomation        `json:"tab_automation"`
 	TabSetup                 TeamTabSetup             `json:"tab_setup"`
+	AgentRuns                AgentRunsResponse        `json:"agent_runs"`
+	AgentRunChange           AgentRunChange           `json:"agent_run_change"`
 	TabAgent                 TeamTabAgent             `json:"tab_agent"`
 	SyncProgress             TeamSyncProgress         `json:"sync_progress"`
 	TabSync                  TeamTabSync              `json:"tab_sync"`

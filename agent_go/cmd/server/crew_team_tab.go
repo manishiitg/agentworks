@@ -560,6 +560,15 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 			row.Purpose, row.CanSetPurpose = a.Purpose, mine
 			row.Examples = a.Examples
 			row.Setup = setups.setup(t, a, p.UserID, viewer, row.InTeam)
+			if featureflags.On("online_agents_v1") && row.Setup != nil {
+				row.Runs = publicRunLines(row.Setup.Automations)
+			}
+			if !mine && crewAgentWorkerBusy(p.Agents, a.Tab) {
+				row.Working = true
+			}
+			if !mine {
+				logOnChange("worker_busy_line|"+t.ProjectID+"|"+viewer+"|"+a.ID, "[WORKER] event=working_line project=%s viewer=%s agent=%s shown=%t", t.ProjectID, viewer, a.ID, row.Working)
+			}
 			if registered, ok := t.Agents[a.ID]; ok && registered.ForkedFromAgentID != "" {
 				row.ForkedFromAgentID = registered.ForkedFromAgentID
 				row.ForkedFromOwnerID = registered.ForkedFromOwnerID
@@ -675,6 +684,16 @@ func crewTeamTabForWithPlace(ctx context.Context, t crewTeam, viewer string, rec
 	lap("runtime")
 	logCrewTeamShownRows(t, viewer, out.Agents)
 	return out
+}
+
+// crewAgentWorkerBusy reports whether a worker under this agent's tab is running now.
+func crewAgentWorkerBusy(agents []crewTeamAgent, tab string) bool {
+	for _, agent := range agents {
+		if agent.worker && agent.forkedFrom == tab && agent.Activity == "running" {
+			return true
+		}
+	}
+	return false
 }
 
 // crewTeamPersonPresence words a teammate's Mac for the viewer, from the same Mac connection as their agents' rows. With
