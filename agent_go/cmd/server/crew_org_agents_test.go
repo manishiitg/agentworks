@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -744,5 +745,71 @@ func TestCrewTeamRuleErrorReasonStableCodes(t *testing.T) {
 		if got := crewTeamRuleErrorReason(tc.err); got != tc.want {
 			t.Errorf("crewTeamRuleErrorReason(%v) = %q, want %q", tc.err, got, tc.want)
 		}
+	}
+}
+
+// Online Agents v1 live check (#9057): a co-owner saw another person's private chat in Organization › Agents with an
+// Ask button. Maintaining a project lists its shared agents, never someone else's private one.
+func TestOrgAgentsNeverListsSomeoneElsesPrivateChat(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv(featureflags.RingEnv, featureflags.RingTest)
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"admin","products":["work"]},
+		{"id":"coowner","username":"coowner","role":"member","products":["work"]}
+	]}`)
+	activateTestAccounts(t, "owner", "coowner")
+	const proj = "private-desk"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{
+		Product: crewProfileID, Folder: proj, OwnerID: "owner", ProjectID: proj, Shared: true, CoOwners: []string{"coowner"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, filepath.Join("Crew", proj, ".agentworks", "settings", "product.json"), `{"schema_version":1,"product":"work","id":"`+proj+`","title":"Private Desk","session_id":"sess-private-desk"}`)
+	f.write(t, filepath.Join("Crew", proj, ".agentworks", "settings", "workflow.json"), `{"id":"`+proj+`","label":"Private Desk","created_by":"owner"}`)
+	resetCrewOwnerCache()
+	if !crewServerProjectBuilder(proj, "coowner") {
+		t.Fatal("fixture: coowner must maintain the project")
+	}
+	profile, err := f.api.agentProfiles.Resolve(crewProfileID, 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for user, name := range map[string]string{"owner": "Owner notes", "coowner": "Co-owner notes"} {
+		ctx := internalBotRequestContext(t.Context(), user)
+		key := proj + codeChatSideMarker + user
+		binding, _, err := resolveConversationBindingForUser(ctx, user, profile, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, user, profile, binding, ""); err != nil {
+			t.Fatal(err)
+		}
+		crewServerRegisterNewAgent(ctx, proj, user, key, name)
+	}
+	names := func(user string) (out []string) {
+		for _, row := range listOrgSharedBots(internalBotRequestContext(t.Context(), user), user) {
+			if row.ProjectName != "Private Desk" {
+				t.Fatalf("project name = %q, want its title", row.ProjectName)
+			}
+			out = append(out, row.Name)
+		}
+		return out
+	}
+	if got := names("owner"); !slices.Equal(got, []string{"Owner notes"}) {
+		t.Fatalf("owner sees %v, want only their own private chat", got)
+	}
+	if got := names("coowner"); !slices.Equal(got, []string{"Co-owner notes"}) {
+		t.Fatalf("co-owner sees %v, want only their own private chat", got)
+	}
+	// Paired with the co-owner: they work in it, so it is listed for them.
+	pair, people := crewTeamAudienceChosen, []string{"coowner"}
+	if err := applyCrewTeamAgentRule(internalBotRequestContext(t.Context(), "owner"), proj, "owner", crewTeamAgentRuleChange{
+		Key: proj + codeChatSideMarker + "owner", Pair: &pair, People: people,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := names("coowner"); len(got) != 2 {
+		t.Fatalf("co-owner sees %v, want their own and the paired chat", got)
 	}
 }
