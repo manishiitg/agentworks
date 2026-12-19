@@ -181,7 +181,7 @@ func (api *StreamingAPI) handleAskThreads(w http.ResponseWriter, r *http.Request
 		refuse(503, "mailbox_unavailable")
 		return
 	}
-	canConfigure := claims.UserID == agent.MakerID && api.projectActions != nil
+	canConfigure := agent.CanMaintain && api.projectActions != nil && askThreadsEnabled()
 	if ids, present := r.URL.Query()["thread_id"]; present {
 		if len(ids) != 1 || ids[0] == "" {
 			refuse(400, "invalid_thread")

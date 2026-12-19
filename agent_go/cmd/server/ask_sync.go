@@ -87,7 +87,7 @@ func (api *StreamingAPI) handleAskSync(w http.ResponseWriter, r *http.Request, a
 	if in.Action == "configure" {
 		if err := api.configureAskSync(r.Context(), actor, agent, main, path, in); err != nil {
 			log.Print("[SYNC_ASKS] event=refused reason=schedule_unavailable")
-			externalError(w, 409, "schedule_unavailable", "Check the schedule and the agent's own account.")
+			externalError(w, 409, "schedule_unavailable", "Check the schedule and your access to this agent.")
 			return
 		}
 		externalJSON(w, map[string]any{"trigger": in.Trigger})
@@ -288,19 +288,50 @@ func (api *StreamingAPI) runAskSync(ctx context.Context, actor string, agent org
 
 const askJobPrefix = "sync-asks-v2-"
 
+func sameAskScheduleAgent(agent, live orgSharedBotRow) bool {
+	return live.CanMaintain && live.ID == agent.ID && live.ProjectID == agent.ProjectID && live.MakerID != "" && live.MakerID == agent.MakerID && live.ChatKey == agent.ChatKey
+}
+
+func matchesAskSchedule(agent orgSharedBotRow, job productScheduleJob, id string) bool {
+	return job.ID() == id && strings.HasPrefix(job.Schedule.ID, askJobPrefix) && job.UserID == agent.MakerID && job.Profile.ID == crewProfileID && job.ProjectID == agent.ProjectID && job.Schedule.ChatKey == agent.ChatKey && job.Schedule.WorkflowID == "" && job.GuestCallerID == ""
+}
+
 func (api *StreamingAPI) configureAskSync(ctx context.Context, actor string, agent orgSharedBotRow, main ProductConversationRecord, path string, in askSyncInput) error {
-	if api.projectActions == nil || actor != agent.MakerID {
-		return errors.New("maker schedule required")
+	if api.projectActions == nil || !askThreadsEnabled() || IsLocalMode() {
+		return errors.New("sync unavailable")
 	}
 	defer lockAgentMessageLane("sync:" + path).Unlock()
+	// Recheck after waiting: another maintainer may have changed access.
+	live, ok := askMaintainedAgent(ctx, actor, agent.ProjectID, agent.ID)
+	if !ok || !sameAskScheduleAgent(agent, live) || crewSetupLockRefusalFor(crewProjectRootByID(agent.ProjectID), actor, "configure Ask sync") != "" {
+		return errors.New("maintainer required")
+	}
+	current, _, found, err := defaultProductConversationRegistryStore().lookupEntryWithIdentity(ctx, agent.MakerID, crewProfileID, agent.ChatKey)
+	if err != nil || !found || current.SessionID != main.SessionID {
+		return errors.New("agent changed")
+	}
+	expected, e := askSyncPath(agent.MakerID, current)
+	if e != nil || path != expected {
+		return errors.New("sync binding changed")
+	}
 	st, err := readAskSync(path)
 	if err != nil {
 		return err
 	}
+	// Only this fixed sync job runs as the agent maker. Keep the editor
+	// for auditing, and never accept a job ID from the request.
+	ctx = withAutomationActor(ctx, actor)
+	if st.Schedule != "" {
+		job, e := api.projectActions.Job(ctx, agent.MakerID, st.Schedule)
+		if e != nil || !matchesAskSchedule(agent, job, st.Schedule) {
+			return errors.New("sync job changed")
+		}
+	}
+	log.Printf("[SYNC_ASKS] event=configure actor=%s agent=%s maker=%t", actor, agent.ID, actor == agent.MakerID)
 	switch in.Trigger {
 	case "manual":
 		if st.Schedule != "" {
-			if err = api.projectActions.DeleteProjectSchedule(ctx, actor, st.Schedule); err != nil {
+			if err = api.projectActions.DeleteProjectSchedule(ctx, agent.MakerID, st.Schedule); err != nil {
 				return err
 			}
 		}
@@ -316,13 +347,13 @@ func (api *StreamingAPI) configureAskSync(ctx context.Context, actor string, age
 		return errors.New("unknown trigger")
 	}
 	if st.Schedule == "" {
-		job, e := api.projectActions.CreateProjectSchedule(ctx, actor, crewProfileID, agent.ProjectID, productschedule.Schedule{ID: askJobPrefix + uuid.NewString(), Name: "Sync Asks", Enabled: true, ChatKey: agent.ChatKey, Messages: []string{"Sync Asks"}, CronExpression: in.Cron, Timezone: "UTC"})
+		job, e := api.projectActions.CreateProjectSchedule(ctx, agent.MakerID, crewProfileID, agent.ProjectID, productschedule.Schedule{ID: askJobPrefix + uuid.NewString(), Name: "Sync Asks", Enabled: true, ChatKey: agent.ChatKey, Messages: []string{"Sync Asks"}, CronExpression: in.Cron, Timezone: "UTC"})
 		if e != nil {
 			return e
 		}
 		st.Schedule = job.ID()
 	} else {
-		_, err = api.projectActions.UpdateProjectSchedule(ctx, actor, st.Schedule, func(s *productschedule.Schedule) { s.CronExpression = in.Cron; s.Enabled = true; s.Timezone = "UTC" })
+		_, err = api.projectActions.UpdateProjectSchedule(ctx, agent.MakerID, st.Schedule, func(s *productschedule.Schedule) { s.CronExpression = in.Cron; s.Enabled = true; s.Timezone = "UTC" })
 		if err != nil {
 			return err
 		}

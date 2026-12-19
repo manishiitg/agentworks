@@ -76,3 +76,39 @@ func TestAskPullReferenceDoesNotAdvanceSync(t *testing.T) {
 		}
 	}
 }
+
+func TestAskSyncMaintainerBinding(t *testing.T) {
+	agent := orgSharedBotRow{ID: "agent", MakerID: "maker", ProjectID: "project", ChatKey: "project:chat:one", CanMaintain: true}
+	live := agent
+	live.Mine = false
+	if !sameAskScheduleAgent(agent, live) {
+		t.Fatal("non-maker maintainer refused")
+	}
+	live.CanMaintain = false
+	if sameAskScheduleAgent(agent, live) {
+		t.Fatal("revoked maintainer")
+	}
+	live = agent
+	live.ChatKey = "project:chat:another"
+	if sameAskScheduleAgent(agent, live) {
+		t.Fatal("other chat")
+	}
+	var job productScheduleJob
+	job.Profile.ID = crewProfileID
+	job.ProjectID = agent.ProjectID
+	job.UserID = agent.MakerID
+	job.Schedule.ID = askJobPrefix + "fixture"
+	job.Schedule.ChatKey = agent.ChatKey
+	if !matchesAskSchedule(agent, job, job.ID()) {
+		t.Fatal("exact job refused")
+	}
+	job.UserID = "editor"
+	if matchesAskSchedule(agent, job, job.ID()) {
+		t.Fatal("run identity changed")
+	}
+	job.UserID = agent.MakerID
+	job.Schedule.ID = "unrelated"
+	if matchesAskSchedule(agent, job, job.ID()) {
+		t.Fatal("unrelated job admitted")
+	}
+}
