@@ -297,17 +297,29 @@ func (api *StreamingAPI) addAgentRecent(row map[string]interface{}, owner string
 	if record.SessionID == "" {
 		return
 	}
-	history, err := api.chatHistoryForRead(owner, record.SessionID)
+	started := time.Now()
+	var items []agentRecentItem
+	data, err := api.chatHistoryDataForRead(owner, record.SessionID)
+	if err == nil {
+		// Decode only the newest messages the row shows (#9122); messages= is what a whole-chat decode read before.
+		var total, decoded int
+		if items, total, decoded, err = agentRecentItemsFromJSON(data, recent); err == nil {
+			if took := time.Since(started); took >= agentRecentSlowAfter {
+				logAtMostEvery("agent_recent_slow|"+record.SessionID, time.Minute, "[AGENT_STATUS] event=recent_slow session=%s messages=%d decoded=%d bytes=%d ms=%d",
+					record.SessionID, total, decoded, len(data), took.Milliseconds())
+			}
+		}
+	}
 	if err != nil && strings.TrimSpace(record.WorkspacePath) != "" {
 		// A Crew chat's history lives under its workspace; read it there, as the Team panel does.
 		if saved, ok, readErr := readRestoredChatHistoryPersistTargetForSession(owner, record.SessionID, record.WorkspacePath); readErr == nil && ok {
-			history, err = saved.History, nil
+			items, err = agentRecentItems(saved.History, recent), nil
 		}
 	}
 	if err != nil {
 		return
 	}
-	if items := agentRecentItems(history, recent); len(items) > 0 {
+	if len(items) > 0 {
 		row["recent"] = items
 	}
 }

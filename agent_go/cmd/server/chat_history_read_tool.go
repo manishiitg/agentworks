@@ -64,6 +64,22 @@ func (api *StreamingAPI) registerChatHistoryReadTool(registrar definitionToolReg
 
 // chatHistoryForRead loads the full saved history of the tool's own chat.
 func (api *StreamingAPI) chatHistoryForRead(userID, sessionID string) ([]llmtypes.MessageContent, error) {
+	data, err := api.chatHistoryDataForRead(userID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	var record struct {
+		History []llmtypes.MessageContent `json:"conversation_history"`
+	}
+	if err := json.Unmarshal(data, &record); err != nil {
+		return nil, fmt.Errorf("the saved history could not be read: %w", err)
+	}
+	return record.History, nil
+}
+
+// chatHistoryDataForRead is the saved chat file's bytes, undecoded, so a reader that needs only the newest messages
+// (agent status) decodes just those (#9122).
+func (api *StreamingAPI) chatHistoryDataForRead(userID, sessionID string) ([]byte, error) {
 	var data []byte
 	exists := false
 	var err error
@@ -84,13 +100,7 @@ func (api *StreamingAPI) chatHistoryForRead(userID, sessionID string) ([]llmtype
 	if !exists {
 		return nil, fmt.Errorf("this chat has no saved history yet")
 	}
-	var record struct {
-		History []llmtypes.MessageContent `json:"conversation_history"`
-	}
-	if err := json.Unmarshal(data, &record); err != nil {
-		return nil, fmt.Errorf("the saved history could not be read: %w", err)
-	}
-	return record.History, nil
+	return data, nil
 }
 
 type chatHistoryLine struct {
