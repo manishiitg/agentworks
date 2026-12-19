@@ -1,9 +1,7 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Clock, Eye, LayoutGrid, Webhook, Workflow } from 'lucide-react'
-import { useCrewAgentsStore } from '../../components/chat/AgentCard'
 import { OPEN_SLACK_WATCHES_EVENT } from '../../components/chat/ReplySlackWaits'
 import { useChatStore } from '../../stores/useChatStore'
-import { openAgentTab } from '../../utils/openAgentTab'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { addPlacePrompt, agentRunLine, fixAgentRunPrompt, markAgentRunFixing, setAgentRunEnabled, useAgentRunFixing, useAgentRuns, type AgentRun } from './agentRuns'
 import { useProjectDashboardPage } from './projectDashboardOpen'
@@ -69,25 +67,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return <section aria-label={title} className="pt-2 first:pt-0"><h4 className="text-[11px] font-medium text-muted-foreground">{title}</h4>{children}</section>
 }
 
-/** The agent's workers, for the person who maintains it. */
-function useWorkers(session: string) {
-  const agents = useCrewAgentsStore(state => state.agents)
-  const closed = useCrewAgentsStore(state => state.closed)
-  const key = useChatStore(state => Object.values(state.chatTabs).find(tab => tab.sessionId === session)?.metadata?.agentProfileConversationKey)
-  return useMemo(() => !key ? [] : [
-    ...agents.filter(agent => agent.worker && agent.forkedFrom === key).map(agent => ({
-      id: agent.key || agent.tabId, name: agent.name, activity: agent.activity, purpose: agent.info?.purpose,
-      open: () => { if (agent.onOpen) agent.onOpen(); else openAgentTab(agent.tabId) },
-    })),
-    ...closed.filter(agent => agent.worker && agent.forkedFrom === key).map(agent => ({
-      id: agent.key, name: agent.name, activity: null, purpose: agent.purpose, open: () => { void agent.open() },
-    })),
-  ], [agents, closed, key])
-}
-
 /**
- * Everything one agent runs (#9057): by itself, the places it answers in, its apps, workers and skills. placesOnly is
- * Share › Slack & apps: the same rows, only where other people can reach it.
+ * An agent's automations for the person who maintains it (#9057): what it does by itself, the places it answers in and its
+ * apps. placesOnly is Share › Slack & apps: the same rows, only where other people can reach it.
  */
 export function AgentRunsList({ session, projectId, onAsk, onLeave, placesOnly = false }: {
   session: string
@@ -99,7 +81,6 @@ export function AgentRunsList({ session, projectId, onAsk, onLeave, placesOnly =
   placesOnly?: boolean
 }) {
   const { list, failed, refresh } = useAgentRuns(session, projectId)
-  const workers = useWorkers(session)
   if (!list) return <p role="status" className="py-1 text-xs text-muted-foreground">{failed ? <>Couldn’t load this. <button type="button" className={linkClass} onClick={refresh}>Try again</button></> : 'Loading…'}</p>
   const rows = (group: AgentRun['group']) => {
     const runs = list.runs.filter(run => run.group === group)
@@ -113,15 +94,5 @@ export function AgentRunsList({ session, projectId, onAsk, onLeave, placesOnly =
     {self && <Section title="Does by itself">{self}</Section>}
     <Section title="Answers in">{places}</Section>
     {apps && <Section title="Apps">{apps}</Section>}
-    {workers.length > 0 && <Section title="Workers"><ul className="divide-y divide-border">{workers.map(worker => <li key={worker.id} className="flex min-w-0 items-start gap-2 py-1.5">
-      <span aria-hidden="true" className={`mx-1 mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${worker.activity === 'running' ? 'bg-success' : 'bg-muted-foreground/40'}`} />
-      <span className="min-w-0 flex-1"><span className="block truncate font-medium text-foreground">{worker.name}</span>
-        <span className="block truncate text-[11px] text-muted-foreground">{worker.activity === 'running' ? 'Working now' : worker.activity === 'waiting' ? 'Waiting for an answer' : worker.purpose || 'Idle'}</span></span>
-      <button type="button" className={`${linkClass} text-[11px]`} aria-label={`Open ${worker.name}`} onClick={() => { onLeave?.(); worker.open() }}>Open</button>
-    </li>)}</ul></Section>}
-    {list.skills.length > 0 && <Section title="Skills"><p className="flex flex-wrap gap-1 py-1">
-      {list.skills.map(skill => <span key={skill} className="max-w-full truncate rounded-md bg-muted px-1.5 py-0.5 text-[11px]">{skill}</span>)}
-      {list.skills_total > list.skills.length && <span className="px-1 py-0.5 text-[11px] text-muted-foreground">and {list.skills_total - list.skills.length} more</span>}
-    </p></Section>}
   </div>
 }

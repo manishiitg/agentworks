@@ -10,7 +10,7 @@ export type { AgentRun, AgentRunsResponse } from '../../generated/team'
 
 const path = (session: string) => `/api/sessions/${encodeURIComponent(session)}/agent-runs`
 
-/** "What it runs" for each open agent (#9057), one copy for the right panel, the agent's menu and Share. The server lists
+/** What each open agent runs (#9057), one copy for the chat header and Share. The server lists
  * and words the rows. fixing holds the failed run the person asked the agent to fix, until the row runs again. */
 const useAgentRunsStore = create<{
   lists: Record<string, AgentRunsResponse>
@@ -70,18 +70,6 @@ export function useAgentRuns(session: string | undefined, projectId: string | un
   })
   return { list, failed, refresh }
 }
-
-const PANEL_HIDDEN_KEY = 'agentworks:what-it-runs-hidden'
-/** Whether the person hid "What it runs" from the right panel (owner, 19 Dec). It stays in the agent's card, where it can
- * be shown again. */
-export const useRunsPanelHidden = create<{ hidden: boolean; setHidden: (hidden: boolean) => void }>(set => ({
-  hidden: (() => { try { return localStorage.getItem(PANEL_HIDDEN_KEY) === '1' } catch { return false } })(),
-  setHidden: hidden => {
-    try { localStorage.setItem(PANEL_HIDDEN_KEY, hidden ? '1' : '0') } catch { /* this screen only */ }
-    console.info('[AGENT_RUNS] event=panel_visibility', { hidden })
-    set({ hidden })
-  },
-}))
 
 export function useAgentRunFixing(session: string, run: AgentRun): boolean {
   return useAgentRunsStore(state => runKey(session, run) in state.fixing)

@@ -20,7 +20,7 @@ import type { ActiveSessionInfo } from '../../services/api-types'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useSessionSlackWaits } from './ReplySlackWaits'
 import { AgentRunsList } from '../../products/work/AgentRunsList'
-import { useAgentRuns, useRunsPanelHidden } from '../../products/work/agentRuns'
+import { useAgentRuns } from '../../products/work/agentRuns'
 import { ActiveSlackWatchList, groupSlackWatches } from './SlackWatchPicker'
 import { isManageableSessionWatch, sessionWatchShortLabel, slackWaitShortLabel } from '../../utils/slackWaits'
 
@@ -192,13 +192,11 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
   const hasSlackWatch = manageableWatches.some(w => w.reply_wait?.source === 'slack')
   const hasGitHubWatch = manageableWatches.some(w => Boolean(w.github_pr) || w.reply_wait?.source === 'github_issue')
   const hasOtherWatch = manageableWatches.some(w => !w.github_pr && w.reply_wait?.source !== 'slack' && w.reply_wait?.source !== 'github_issue')
-  // "What it runs" (#9057) replaces the separate watch and automation pills and lists; the server says where it is on.
+  // One automations pill (#9057) replaces the separate watch and automation pills and lists; the server says where it is
+  // on. "What it runs" itself is only on the card other people see (owner, 19 Dec).
   const runsSession = clickToOpen && info?.slackWatchSession && !info.owner ? info.slackWatchSession : undefined
   const { list: runs } = useAgentRuns(runsSession?.sessionId, runsSession?.projectId)
   const runsOn = runs?.on === true && !phoneHeader
-  const runsPanel = useRunsPanelHidden()
-  const showRunsInPanel = runsPanel.hidden && <button type="button" onClick={() => runsPanel.setHidden(false)}
-    className="rounded py-1 text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Show in the right panel</button>
   const activeRuns = runs?.runs.filter(run => run.enabled && run.group !== 'app') ?? []
   const failedRuns = activeRuns.filter(run => run.status === 'failed')
   const dismiss = useCallback(() => {
@@ -303,8 +301,8 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
         event.stopPropagation()
         if (at) dismiss()
       }}>{chatAccess}</span>}
-      {runsOn && automationShortcut && activeRuns.length > 0 && <button type="button" data-testid="agent-header-runs-pill" aria-label={`What it runs: ${failedRuns.length ? `${failedRuns.length} failed` : `${activeRuns.length} on`}`} aria-expanded={at?.view === 'runs'} aria-haspopup="dialog"
-        title={['What it runs', ...activeRuns.map(run => `${run.title}${run.status === 'failed' ? ' · failed' : ''}`)].join('\n')}
+      {runsOn && automationShortcut && activeRuns.length > 0 && <button type="button" data-testid="agent-header-runs-pill" aria-label={`Automations: ${failedRuns.length ? `${failedRuns.length} failed` : `${activeRuns.length} on`}`} aria-expanded={at?.view === 'runs'} aria-haspopup="dialog"
+        title={['Automations', ...activeRuns.map(run => `${run.title}${run.status === 'failed' ? ' · failed' : ''}`)].join('\n')}
         className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 max-md:px-2 ${failedRuns.length ? 'bg-destructive/10 text-destructive hover:bg-destructive/15' : 'bg-primary/10 text-primary hover:bg-primary/15'}`}
         onClick={event => {
           event.stopPropagation()
@@ -391,11 +389,11 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
         />
       </> : at.view === 'runs' && runsSession?.sessionId ? <>
         <div className="mb-1 flex items-center justify-between gap-2">
-          <p className="text-sm font-semibold">What it runs</p>
-          {close('Close what it runs')}
+          <p className="text-sm font-semibold">Automations</p>
+          {close('Close automations')}
         </div>
         <AgentRunsList session={runsSession.sessionId} projectId={runsSession.projectId} onAsk={info.onWatchPrompt && (prompt => finish(() => info.onWatchPrompt!(prompt)))} onLeave={dismiss} />
-        {showRunsInPanel}
+        {addAutomation}
       </> : at.view === 'automations' ? <>
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm font-semibold">Automations</p>
@@ -420,11 +418,6 @@ export function AgentHoverCard({ info, children, chatAccess, side = 'below', cli
       {info.lastAsked && <div className="flex justify-between gap-3 border-t border-border py-1.5"><span>Last asked</span>
         <button type="button" onClick={() => finish(info.lastAsked!.open)} className="min-w-0 truncate text-primary hover:underline">{info.lastAsked.who} · {info.lastAsked.when}</button></div>}
       {!info.owner && !info.sharing && <AgentOnlineCopyStatus setup={info.setup} />}
-      {runsOn && runsSession?.sessionId && <AgentDetailSection title="What it runs" value={failedRuns.length ? `${failedRuns.length} failed` : activeRuns.length ? `${activeRuns.length} on` : 'Nothing yet'}>
-        <AgentRunsList session={runsSession.sessionId} projectId={runsSession.projectId} onAsk={info.onWatchPrompt && (prompt => finish(() => info.onWatchPrompt!(prompt)))} onLeave={dismiss} />
-        {showRunsInPanel}
-        {addAutomation}
-      </AgentDetailSection>}
       {!runsOn && (info.setup || info.onAutomations || info.onAddAutomation) && (clickToOpen
         ? <AgentDetailSection title="Automations" value={automationsSummary(info.setup?.automations ?? [])}>
           {info.setup?.next_automation && <p className="text-muted-foreground">Next: {info.setup.next_automation}</p>}
