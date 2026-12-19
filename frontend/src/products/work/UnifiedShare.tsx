@@ -30,15 +30,22 @@ export function placeSummary(places: CrewSharePlace[] = []) {
   })
 }
 
-export function UnifiedShare({ people, places, preference, onTabChange, close }: {
+const SHARE_TABS = ['People', 'Places', 'Permissions'] as const
+export type ShareTab = (typeof SHARE_TABS)[number]
+
+export function UnifiedShare({ people, places, permissions, preference, onTabChange, close }: {
   people: ReactNode
   places: ReactNode
+  permissions: ReactNode
   preference?: string
-  onTabChange?: (tab: 'People' | 'Places') => void
+  onTabChange?: (tab: ShareTab) => void
   close: () => void
 }) {
-  const [tab, select] = useState<'People' | 'Places'>(() => {
-    try { if (places && preference && localStorage.getItem(preference) === 'Places') return 'Places' } catch { /* optional */ }
+  const [tab, select] = useState<ShareTab>(() => {
+    try {
+      const last = preference && localStorage.getItem(preference)
+      if (last === 'Permissions' || (last === 'Places' && places)) return last
+    } catch { /* optional */ }
     return 'People'
   })
   useEffect(() => {
@@ -48,7 +55,7 @@ export function UnifiedShare({ people, places, preference, onTabChange, close }:
     <div className="flex min-h-0 flex-col text-xs [container-type:inline-size] [overflow-wrap:anywhere]">
       <div className="mb-3 flex shrink-0 items-center gap-4 border-b border-border">
         <div role="group" aria-label="Share options" className="flex gap-4">
-          {(['People', 'Places'] as const).map(name => (
+          {SHARE_TABS.map(name => (
             <button
               key={name}
               type="button"
@@ -80,6 +87,9 @@ export function UnifiedShare({ people, places, preference, onTabChange, close }:
           Connecting a place lets this agent watch or reply there. It never grants people access to your chat.
         </p>
         {places || <p>No connected places available.</p>}
+      </div>
+      <div hidden={tab !== 'Permissions'} className="min-h-0 overflow-y-auto overscroll-contain">
+        {permissions}
       </div>
     </div>
   )

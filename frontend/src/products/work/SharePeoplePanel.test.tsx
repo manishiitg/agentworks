@@ -539,6 +539,60 @@ describe('TeamBox Unified Share popover (#9007, #9008)', () => {
     expect(dialog.textContent).toContain('Connecting a place lets this agent watch or reply there. It never grants people access to your chat.')
   })
 
+  const openPermissions = async () => {
+    const tab = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Share options"] button')].find(b => b.textContent === 'Permissions')!
+    await act(async () => { tab.click() })
+    return document.querySelector<HTMLElement>('section[aria-label="Permissions for Launch planner"]')!
+  }
+  const type = async (box: HTMLTextAreaElement, text: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text)
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  const buttonIn = (root: Element, name: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === name)!
+
+  it('sets the general rule and one person’s line in Permissions (#9057)', async () => {
+    const state = makeTeamState()
+    mocks.crewSharePage.mockResolvedValue(makeSharePage('proj:chat:lead', { limits: 'Read only' }))
+    mocks.teamRequest.mockResolvedValue({ when_asks: [{ user_id: 'rakesh', name: 'Rakesh', line: 'Can deploy' }] })
+    await openSharePopover(state)
+    const panel = await openPermissions()
+
+    const general = panel.querySelector('textarea')!
+    expect(general.value).toBe('Read only')
+    await type(general, 'Read and draft only')
+    await act(async () => { buttonIn(panel, 'Save').click() })
+    expect(mocks.teamRequest).toHaveBeenLastCalledWith(expect.anything(), '/agent-rule', 'POST', { agent_key: 'proj:chat:lead', when_others_ask: 'Read and draft only' })
+
+    const add = panel.querySelector<HTMLSelectElement>('select[aria-label="Add a person"]')!
+    await act(async () => { add.value = 'rakesh'; add.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(panel.textContent).toContain('When Rakesh asks')
+    await type(panel.querySelectorAll('textarea')[1], 'Can deploy')
+    await act(async () => { buttonIn(panel, 'Save').click() })
+    expect(mocks.teamRequest).toHaveBeenLastCalledWith(expect.anything(), '/agent-rule', 'POST', { agent_key: 'proj:chat:lead', when_asks: { rakesh: 'Can deploy' } })
+    expect(panel.querySelectorAll('textarea')[1].value).toBe('Can deploy')
+    expect(panel.querySelector('[aria-label="Only these questions"]')).toBeTruthy()
+  })
+
+  it('keeps the typed rule when saving fails, and shows functions for an online agent only (#9057)', async () => {
+    mocks.crewSharePage.mockResolvedValue(makeSharePage('proj:chat:lead', { can_org_share: false }))
+    mocks.teamRequest.mockRejectedValue(new Error('Couldn’t save'))
+    await openSharePopover(makeTeamState())
+    const panel = await openPermissions()
+    expect(panel.textContent).not.toContain('Functions people can run')
+    await type(panel.querySelector('textarea')!, 'Read only')
+    await act(async () => { buttonIn(panel, 'Save').click() })
+    expect(panel.querySelector('textarea')!.value).toBe('Read only')
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t save')
+  })
+
+  it('shows functions in Permissions for an online agent (#9057)', async () => {
+    mocks.crewSharePage.mockResolvedValue(makeSharePage('proj:chat:lead'))
+    await openSharePopover(makeTeamState())
+    expect((await openPermissions()).textContent).toContain('Functions people can run')
+  })
+
   it('shows read-only access list when viewer cannot edit (#9008)', async () => {
     const state = makeTeamState({}, { can_change: false })
     mocks.crewSharePage.mockResolvedValue(
