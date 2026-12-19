@@ -312,7 +312,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/org-agents", api.handleListOrgAgents).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/agent-pins", api.handleAgentPins).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/org-agents/targets", api.handleOrgAgentTargets).Methods("GET", "OPTIONS")
-	apiRouter.HandleFunc("/org-agents/{project}/{agent}/asks", api.handleAskThreads).Methods("GET", "OPTIONS")
+	apiRouter.HandleFunc("/org-agents/{project}/{agent}/asks", api.handleAskThreads).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/org-agents/{project}/{agent}/call", api.handleCallOrgAgentFunction).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/org-agents/{project}/{agent}/turn-off", api.handleTurnOffOrgAgent).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/integrations/slack/watch-binding", api.handleSlackWatchBinding).Methods("GET")

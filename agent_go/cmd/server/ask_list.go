@@ -145,7 +145,21 @@ func (api *StreamingAPI) handleAskThreads(w http.ResponseWriter, r *http.Request
 		refuse(409, "agent_missing")
 		return
 	}
-	items, err := askItems(r.Context(), agent, main, nil)
+	path, err := askSyncPath(agent.MakerID, main)
+	if err != nil {
+		refuse(503, "checkpoint_unavailable")
+		return
+	}
+	if r.Method == http.MethodPost {
+		api.handleAskSync(w, r, agent, main, path)
+		return
+	}
+	st, err := readAskSync(path)
+	if err != nil {
+		refuse(503, "checkpoint_unavailable")
+		return
+	}
+	items, err := askItems(r.Context(), agent, main, st.Checkpoint)
 	if err != nil {
 		refuse(503, "mailbox_unavailable")
 		return
@@ -154,5 +168,5 @@ func (api *StreamingAPI) handleAskThreads(w http.ResponseWriter, r *http.Request
 	for _, item := range items {
 		rows = append(rows, item.Row)
 	}
-	externalJSON(w, map[string]any{"asks": rows, "trigger": "manual"})
+	externalJSON(w, map[string]any{"asks": rows, "trigger": st.Trigger, "cron": st.Cron})
 }
