@@ -379,11 +379,12 @@ func (api *StreamingAPI) handleCrewCollaboratorView(w http.ResponseWriter, r *ht
 var (
 	chatPublicFileURLRe = regexp.MustCompile(`(?i)(?:https?://[^\s)"'\]<>]+)?(?:/api/public)?/file\?[^\s)"'\]<>]+`)
 	chatMarkdownLinkRe  = regexp.MustCompile(`\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
+	chatUUIDUploadRe    = regexp.MustCompile(`^(?:uploads|shared/[^/]+)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-.+`)
 )
 
 // crewCollaboratorChatFileAllowed reports whether crewRelative under crewRoot is
-// referenced in a user-facing message (attachment, inline image, or agent file link)
-// of a paired chat viewer currently has read access to in project (#9151).
+// referenced in an agent reply, an explicit owner/co-owner message, or a real chat
+// upload of a paired chat viewer currently has read access to in project (#9151).
 func (api *StreamingAPI) crewCollaboratorChatFileAllowed(ctx context.Context, project, crewRoot, crewRelative, viewer string) bool {
 	if api == nil || api.eventStore == nil {
 		return false
@@ -420,7 +421,7 @@ func (api *StreamingAPI) crewCollaboratorChatFileAllowed(ctx context.Context, pr
 				continue
 			}
 			seenSessions[sid] = true
-			if api.crewSessionReferencesFile(sid, crewRoot, cleanTarget) {
+			if api.crewSessionReferencesFile(project, sid, crewRoot, cleanTarget) {
 				return true
 			}
 		}
@@ -428,14 +429,14 @@ func (api *StreamingAPI) crewCollaboratorChatFileAllowed(ctx context.Context, pr
 	return false
 }
 
-func (api *StreamingAPI) crewSessionReferencesFile(sessionID, crewRoot, cleanTarget string) bool {
+func (api *StreamingAPI) crewSessionReferencesFile(project, sessionID, crewRoot, cleanTarget string) bool {
 	if api == nil || api.eventStore == nil || sessionID == "" {
 		return false
 	}
 	// Check active / in-memory events first (covers newly attached or streamed turns).
 	active := api.eventStore.GetEvents(sessionID, storeEvents.GetEventsOptions{SinceIndex: -1, IncludeStreaming: true}).Events
 	for i := len(active) - 1; i >= 0; i-- {
-		if crewChatEventReferencesFile(active[i], crewRoot, cleanTarget) {
+		if crewChatEventReferencesFile(project, active[i], crewRoot, cleanTarget) {
 			return true
 		}
 	}
@@ -454,7 +455,7 @@ func (api *StreamingAPI) crewSessionReferencesFile(sessionID, crewRoot, cleanTar
 			break
 		}
 		for i := len(page.Events) - 1; i >= 0; i-- {
-			if crewChatEventReferencesFile(page.Events[i], crewRoot, cleanTarget) {
+			if crewChatEventReferencesFile(project, page.Events[i], crewRoot, cleanTarget) {
 				return true
 			}
 		}
@@ -488,7 +489,48 @@ func crewChatEventPayload(ev storeEvents.Event) map[string]any {
 	return out
 }
 
-func crewChatEventReferencesFile(ev storeEvents.Event, crewRoot, cleanTarget string) bool {
+func crewCollaboratorEventFromMaintainer(project string, meta map[string]any) bool {
+	if len(meta) == 0 {
+		return false
+	}
+	sender, _ := meta["sender_user_id"].(string)
+	sender = strings.TrimSpace(sender)
+	if sender == "" {
+		return false
+	}
+	if crewServerProjectBuilder(project, sender) {
+		return true
+	}
+	return !crewLivesOnServer(project) && ownerOfCrewProjectID(project) == sender
+}
+
+func crewUploadedAttachmentMatches(items []any, crewRoot, cleanTarget string, requireUUID bool, rejectTypedIn string) bool {
+	if _, ok := crewSharedChatAttachmentPath(cleanTarget); !ok {
+		return false
+	}
+	if requireUUID && !chatUUIDUploadRe.MatchString(cleanTarget) {
+		return false
+	}
+	for _, item := range items {
+		var raw string
+		switch v := item.(type) {
+		case string:
+			raw = v
+		case map[string]any:
+			raw, _ = v["path"].(string)
+		}
+		if normalizeChatFileRef(raw, crewRoot) != cleanTarget {
+			continue
+		}
+		if rejectTypedIn != "" && (strings.Contains(rejectTypedIn, cleanTarget) || (raw != "" && strings.Contains(rejectTypedIn, raw))) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func crewChatEventReferencesFile(project string, ev storeEvents.Event, crewRoot, cleanTarget string) bool {
 	// Only inspect user-facing messages and replies — never raw tool execution stdout.
 	assistantUpdateOnly := false
 	switch ev.Type {
@@ -512,20 +554,51 @@ func crewChatEventReferencesFile(ev storeEvents.Event, crewRoot, cleanTarget str
 		}
 		return false
 	}
-	if attachments, ok := meta["attachments"].([]any); ok {
-		for _, item := range attachments {
-			switch v := item.(type) {
-			case string:
-				if normalizeChatFileRef(v, crewRoot) == cleanTarget {
-					return true
+	if ev.Type == "user_message" {
+		// Never let a pair-only Collaborator unlock arbitrary Space files by typing a
+		// link or forged "Files in context:" line into chat (#9151). Count only:
+		//  1. real uploads saved through this chat (server-stamped uploaded_attachments,
+		//     or chat upload paths under uploads/ / shared/<user>/ not typed in text), and
+		//  2. links/attachments in messages explicitly attributed to an owner or co-owner.
+		if crewCollaboratorEventFromMaintainer(project, meta) {
+			if attachments, ok := meta["attachments"].([]any); ok {
+				for _, item := range attachments {
+					switch v := item.(type) {
+					case string:
+						if normalizeChatFileRef(v, crewRoot) == cleanTarget {
+							return true
+						}
+					case map[string]any:
+						if p, _ := v["path"].(string); normalizeChatFileRef(p, crewRoot) == cleanTarget {
+							return true
+						}
+					}
 				}
-			case map[string]any:
-				if p, _ := v["path"].(string); normalizeChatFileRef(p, crewRoot) == cleanTarget {
+			}
+			for _, key := range []string{"content", "message", "text"} {
+				if s, _ := payload[key].(string); s != "" && crewTextReferencesFile(s, crewRoot, cleanTarget) {
 					return true
 				}
 			}
+			return false
 		}
+		if uploaded, ok := meta["uploaded_attachments"].([]any); ok {
+			return crewUploadedAttachmentMatches(uploaded, crewRoot, cleanTarget, false, "")
+		}
+		attachments, ok := meta["attachments"].([]any)
+		if !ok || len(attachments) == 0 {
+			return false
+		}
+		src, _ := meta["source"].(string)
+		if src == "team_pair" {
+			// Legacy team_pair message without uploaded_attachments: require a server-generated
+			// UUID upload path that was NOT typed inside display_content.
+			typed, _ := meta["display_content"].(string)
+			return crewUploadedAttachmentMatches(attachments, crewRoot, cleanTarget, true, typed)
+		}
+		return crewUploadedAttachmentMatches(attachments, crewRoot, cleanTarget, false, "")
 	}
+	// Agent reply events: count links, images, and paths the agent wrote in its reply.
 	for _, key := range []string{"content", "final_result", "result", "message", "response", "final_response", "text"} {
 		if s, _ := payload[key].(string); s != "" && crewTextReferencesFile(s, crewRoot, cleanTarget) {
 			return true

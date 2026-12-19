@@ -462,7 +462,11 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 // Both audiences use the same online turn. Admission, storage identity and
 // permitted context are resolved by the caller, never by a client mode flag.
 func (api *StreamingAPI) dispatchSharedChat(w http.ResponseWriter, ctx context.Context, session, sender, name, message, ownLine, submissionID string, paths []string, turn AgentProfileChatRequest) {
-	ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, crewPairAttribution(sender, name, message, submissionID))
+	attr := crewPairAttribution(sender, name, message, submissionID)
+	if len(paths) > 0 {
+		attr["uploaded_attachments"] = append([]string(nil), paths...)
+	}
+	ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, attr)
 	turn.Message = crewPairPromptWithAttachments(name, message, paths, ownLine)
 	payload, _ := json.Marshal(turn)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/api/agent-profiles/work/query", bytes.NewReader(payload))
