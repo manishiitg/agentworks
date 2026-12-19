@@ -790,17 +790,17 @@ func TestOrgAgentsNeverListsSomeoneElsesPrivateChat(t *testing.T) {
 	names := func(user string) (out []string) {
 		for _, row := range listOrgSharedBots(internalBotRequestContext(t.Context(), user), user) {
 			if row.ProjectName != "Private Desk" {
-				t.Fatalf("project name = %q, want its title", row.ProjectName)
+				t.Errorf("project name = %q, want its title", row.ProjectName)
 			}
 			out = append(out, row.Name)
 		}
 		return out
 	}
 	if got := names("owner"); !slices.Equal(got, []string{"Owner notes"}) {
-		t.Fatalf("owner sees %v, want only their own private chat", got)
+		t.Errorf("owner sees %v, want only their own private chat", got)
 	}
 	if got := names("coowner"); !slices.Equal(got, []string{"Co-owner notes"}) {
-		t.Fatalf("co-owner sees %v, want only their own private chat", got)
+		t.Errorf("co-owner sees %v, want only their own private chat", got)
 	}
 	// Paired with the co-owner: they work in it, so it is listed for them.
 	pair, people := crewTeamAudienceChosen, []string{"coowner"}
