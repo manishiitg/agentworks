@@ -1215,6 +1215,9 @@
         "address": {
           "type": "string"
         },
+        "agent_id": {
+          "type": "string"
+        },
         "agent_name": {
           "type": "string"
         },

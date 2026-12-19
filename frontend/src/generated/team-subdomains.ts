@@ -361,6 +361,7 @@ export interface TeamSearchAllTeam {
 }
 export interface TeamSearchChatHit {
   address?: string;
+  agent_id?: string;
   agent_name: string;
   asked?: string;
   at?: string;

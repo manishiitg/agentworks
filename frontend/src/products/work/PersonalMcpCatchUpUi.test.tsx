@@ -150,12 +150,14 @@ describe('Personal MCP Catch Up UI touch points (#8986 Slice 4)', () => {
     }
   })
 
-  it('CliMcpSetupContent renders Catch up hero, mode cards, and live PATCH mode toggle when flagged on', async () => {
+  it('CliMcpSetupContent renders Catch up hero, mode cards, and live PATCH mode toggle driven by can_switch_mode', async () => {
     apiMock.get.mockResolvedValue({
       data: {
         personal_mcp_catchup: true,
         connections: [
-          { id: 'fam-1', client_name: 'Claude', mode: 'read_act', scopes: ['crews:read', 'crews:write'], expires_at: '2027-01-01T00:00:00Z', all_workflows: true },
+          { id: 'fam-1', client_name: 'Claude', mode: 'read_act', can_switch_mode: true, scopes: ['crews:read', 'crews:write'], expires_at: '2027-01-01T00:00:00Z', all_workflows: true },
+          { id: 'fam-2', client_name: 'Agent: Custom Client', mode: 'read_only', can_switch_mode: true, scopes: ['crews:read', 'mcp:read_only'], expires_at: '2027-01-01T00:00:00Z', all_workflows: true },
+          { id: 'fam-3', client_name: 'Bound Agent', mode: 'read_act', can_switch_mode: false, scopes: ['crews:read'], expires_at: '2027-01-01T00:00:00Z', all_workflows: false },
         ],
       },
     })
@@ -174,12 +176,19 @@ describe('Personal MCP Catch Up UI touch points (#8986 Slice 4)', () => {
       expect(host.textContent).toContain('Current default')
       expect(host.textContent).toContain('Strict Read-only')
 
-      const switchBtn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Switch to Strict Read-only')!
+      // Only the 2 connections with can_switch_mode=true render a mode switch button (including one named "Agent: ...");
+      // the connection with can_switch_mode=false does not.
+      const switchButtons = [...host.querySelectorAll('button')].filter(b => b.textContent?.startsWith('Switch to '))
+      expect(switchButtons).toHaveLength(2)
+      expect(host.innerHTML).not.toContain('amber-')
+      expect(host.innerHTML).toContain('text-warning')
+
+      const switchBtn = switchButtons.find(b => b.textContent === 'Switch to Strict Read-only')!
       expect(switchBtn).toBeTruthy()
       await act(async () => switchBtn.click())
 
       expect(apiMock.patch).toHaveBeenCalledWith('/api/oauth/mcp/connections/fam-1', { mode: 'read_only' })
-      expect(host.textContent).toContain('Switch to Read & Act')
+      expect([...host.querySelectorAll('button')].filter(b => b.textContent === 'Switch to Read & Act')).toHaveLength(2)
     } finally {
       await act(async () => root.unmount())
     }

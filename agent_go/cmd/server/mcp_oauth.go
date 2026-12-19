@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log"
@@ -599,7 +600,11 @@ func (api *StreamingAPI) handleMCPOAuthConnections(w http.ResponseWriter, r *htt
 			return
 		}
 		if err := store.RevokeFamily(r.Context(), id, claims.UserID); err != nil {
-			mcpOAuthError(w, http.StatusNotFound, "not_found")
+			if errors.Is(err, sql.ErrNoRows) {
+				mcpOAuthError(w, http.StatusNotFound, "not_found")
+				return
+			}
+			mcpOAuthError(w, http.StatusServiceUnavailable, "server_error")
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -630,7 +635,11 @@ func (api *StreamingAPI) handleMCPOAuthConnections(w http.ResponseWriter, r *htt
 				mcpOAuthError(w, http.StatusBadRequest, "mode_not_supported")
 				return
 			}
-			mcpOAuthError(w, http.StatusNotFound, "not_found")
+			if errors.Is(err, sql.ErrNoRows) {
+				mcpOAuthError(w, http.StatusNotFound, "not_found")
+				return
+			}
+			mcpOAuthError(w, http.StatusServiceUnavailable, "server_error")
 			return
 		}
 		log.Printf("[EXTERNAL_MCP_CATCHUP] event=connection_mode_updated viewer=%s family=%s mode=%s", logUsernameForUserID(claims.UserID), id, updatedMode)

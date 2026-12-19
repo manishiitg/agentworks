@@ -429,6 +429,7 @@ type TeamSearchDocHit struct {
 
 type TeamSearchChatHit struct {
 	Person        string `json:"person"`
+	AgentID       string `json:"agent_id,omitempty"`
 	AgentName     string `json:"agent_name"`
 	ChatShare     string `json:"chat_share" jsonschema:"enum=own,enum=whole_chat,enum=summaries_only"`
 	Address       string `json:"address,omitempty"`
