@@ -1,6 +1,56 @@
 package server
 
-import "testing"
+import (
+	"bytes"
+	"log"
+	"strings"
+	"testing"
+
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+)
+
+// A local link never goes out in silence (#9181 follow-up): each reason there is no Team link is logged, and in a
+// project with a Team the reply says why.
+func TestTeamPageLinkSaysWhyThereIsNone(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	var lines bytes.Buffer
+	before := log.Writer()
+	log.SetOutput(&lines)
+	t.Cleanup(func() { log.SetOutput(before) })
+	const local, short = "http://127.0.0.1/d/23456789ab", "http://127.0.0.1/d/23456789ab"
+	me := &UserClaims{UserID: GetDefaultUserID()}
+	ask := func(c *UserClaims, project, short, reason string, warned bool) {
+		t.Helper()
+		lines.Reset()
+		out := map[string]any{"url": local}
+		(&StreamingAPI{}).addTeamPageURL(t.Context(), c, dashboardTarget{Kind: "crew", ID: project, Root: "x"}, "page", short, out)
+		warning, _ := out["warning"].(string)
+		if out["url"] != local || !strings.Contains(lines.String(), "event=team_lookup") || !strings.Contains(lines.String(), "reason="+reason+" ") || strings.Contains(warning, "only on this computer") != warned {
+			t.Fatalf("want %s: %v\n%s", reason, out, lines.String())
+		}
+	}
+	ask(me, "alone", short, "no_team", false)
+	if err := crewroot.WriteSync("paired", crewroot.SyncBinding{Mode: "relay", PairID: "pair", Side: "local", Editing: "local", ConnectionID: "gone", PeerProjectID: "peer", PeerServer: "https://example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	ask(nil, "paired", short, "other_caller", false)
+	ask(me, "paired", "", "no_short_link", true)
+	ask(me, "paired", short, "not_connected", true)
+
+	if got := teamCopyStopped("paired", "page", strings.Repeat("x", dashboardTeamMaxBytes+1)); got != "too_large" {
+		t.Fatal(got)
+	}
+	if err := setDashboardTeamChoice("paired", "page", dashboardTeamStopped); err != nil {
+		t.Fatal(err)
+	}
+	if got := teamCopyStopped("paired", "page", "x"); got != "stopped_sharing" {
+		t.Fatal(got)
+	}
+	if teamPageWarning("verified", true) != "" || teamPageWarning("updating", true) != "" || !strings.Contains(teamPageWarning("too_large", true), "earlier version") {
+		t.Fatal("a working Team link needs no warning; one that can't be refreshed does")
+	}
+}
 
 func TestVerifiedTeamPageURL(t *testing.T) {
 	const code = "23456789ab"

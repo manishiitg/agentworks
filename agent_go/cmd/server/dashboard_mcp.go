@@ -91,7 +91,7 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 			"validate": "Validate the exact app revision with the same HTML, SQL schema and referenced-file checks as the app Builder.",
 			"preview":  "Render the exact app revision with the app's real browser runtime; returns state, data/script errors and screenshots. Requires project edit rights, dashboards:read and runs:execute (live scripts may use your allowed selected sources).",
 			"restore":  "Go back to an earlier revision from the dashboard's history (validated first), using the current revision as a concurrency check.",
-			"link":     "Return an app's authenticated live URL directly. Recipients need current project access; URLs grant no access and contain no credential.",
+			"link":     "Return the current link to an app or Artifact: the Team's when the Team can open it, else why not. Call it each time a link is asked for; never reuse an earlier one. Recipients need current project access; URLs grant no access and contain no credential.",
 		}
 		add(name, descriptions[action], dashboardMutation(action), false, props, required...)
 	}
@@ -437,6 +437,9 @@ func dashboardDiscoveryRow(target dashboardTarget, d dashboards.Dashboard) map[s
 		if err == nil {
 			row["url"] = link
 			addShareabilityMetadata(row, publicBaseURL())
+			if IsLocalMode() && target.Kind == "crew" && row["shareable"] == false {
+				row["warning"] = "These are this computer's own links and open only here. For a link to give anyone, call dashboard action=link with this dashboard_id."
+			}
 		}
 	}
 	return row

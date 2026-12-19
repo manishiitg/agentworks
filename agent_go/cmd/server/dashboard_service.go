@@ -786,6 +786,8 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 			} else {
 				appID = result.Dashboard.ID
 			}
+		} else if args.Action == "link" && IsLocalMode() {
+			logOnChange("page_link:"+target.ID+":"+p, "[DASHBOARD_LINK] event=no_lookup project=%q page=%q managed=%t page_only=%t", target.ID, p, result.Dashboard.Managed, target.PageOnly)
 		}
 		api.dashboardDocumentAction(w, r, target, args.Action, p, args.Theme, args.Width, shortURL, artifactID, appID)
 		return
