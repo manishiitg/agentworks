@@ -105,6 +105,18 @@ func selectAskBatch(items []askThreadItem, pull string) []askThreadItem {
 		if pull != "" && item.Row.ThreadID != pull {
 			continue
 		}
+		// Explicitly pulling a waiting or archived row is a reference,
+		// not automatic sync. Don't consume its future completion.
+		if pull != "" && item.Row.Status != "finished" {
+			item.Exchanges = nil
+			for _, d := range item.Details {
+				item.Exchanges = append(item.Exchanges, askExcerpt{Question: d.Question, Answer: d.Answer})
+			}
+			if len(item.Exchanges) > 0 {
+				return []askThreadItem{item}
+			}
+			return nil
+		}
 		if item.Row.Status == "finished" && len(item.Exchanges) > 0 {
 			candidate := append(batch, item)
 			var size int
@@ -125,6 +137,9 @@ func selectAskBatch(items []askThreadItem, pull string) []askThreadItem {
 }
 
 func commitAskBatch(path string, st askSyncState, batch []askThreadItem, turn func() error) error {
+	if len(batch) == 1 && batch[0].Row.Status != "finished" {
+		return turn()
+	}
 	next := make(map[string]int, len(st.Checkpoint)+len(batch))
 	for k, v := range st.Checkpoint {
 		next[k] = v
@@ -201,7 +216,7 @@ func (api *StreamingAPI) runAskSync(ctx context.Context, actor string, agent org
 	batch := selectAskBatch(items, pull)
 	if len(batch) == 0 {
 		if pull != "" {
-			return fail("not_finished_or_synced")
+			return fail("thread_unavailable")
 		}
 		return 0, nil
 	}

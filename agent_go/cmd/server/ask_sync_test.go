@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -52,5 +53,26 @@ func TestAskDigestBinding(t *testing.T) {
 	}
 	if !strings.Contains(askDigestPrompt(ctx, "maker", "main", "session"), "reference only") || !d.attached.Load() {
 		t.Fatal("not attached")
+	}
+}
+
+func TestAskPullReferenceDoesNotAdvanceSync(t *testing.T) {
+	for _, status := range []string{"waiting", "queued", "running", "failed", "synced"} {
+		item := askThreadItem{Row: askThreadRow{ThreadID: "one", Status: status}, Details: []askDetailExchange{{Question: "Reference"}}, Revision: 9}
+		if len(selectAskBatch([]askThreadItem{item}, "")) != 0 || len(selectAskBatch([]askThreadItem{item}, "other")) != 0 {
+			t.Fatal("unrequested pull")
+		}
+		batch := selectAskBatch([]askThreadItem{item}, "one")
+		if len(batch) != 1 || len(batch[0].Exchanges) != 1 || batch[0].Exchanges[0].Question != "Reference" {
+			t.Fatal("missing explicit reference")
+		}
+		calls := 0
+		path := filepath.Join(t.TempDir(), "sync.json")
+		if err := commitAskBatch(path, askSyncState{}, batch, func() error { calls++; return nil }); err != nil || calls != 1 {
+			t.Fatal("reference turn failed")
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("reference wrote checkpoint")
+		}
 	}
 }

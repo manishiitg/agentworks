@@ -20,7 +20,16 @@ type askThreadRow struct {
 	Synced          bool      `json:"synced"`
 }
 
+// A display projection, not a conversation export. Never read the seed,
+// tool events, files or internal notices into these fields.
+type askDetailExchange struct {
+	Question string    `json:"question"`
+	Answer   string    `json:"answer"`
+	SentAt   time.Time `json:"sent_at"`
+}
+
 type askThreadItem struct {
+	Details   []askDetailExchange
 	Row       askThreadRow
 	Revision  int
 	Exchanges []askExcerpt
@@ -55,6 +64,11 @@ func askMailboxItem(c agentConversation, d int, main ProductConversationRecord, 
 		}
 		row := askThreadRow{Time: m.SentAt, Source: askThreadSource(source), Caller: crewTeamClip(firstNonEmptyTrimmed(safeAskProse(source.Label), "Teammate"), 90), ThreadID: receiver.ChatKey, QuestionPreview: crewTeamClip(preview, 160), Status: "running"}
 		reply, replied := agentTaskLatestReply(c, m)
+		detail := askDetailExchange{Question: preview, SentAt: m.SentAt}
+		if replied && reply.From == d && reply.Kind == "" && len(reply.Files) == 0 && len(reply.Attachments) == 0 {
+			detail.Answer = safeAskProse(reply.Text)
+		}
+		item.Details = append(item.Details, detail)
 		state, _ := agentTaskState(c, m, time.Now())
 		switch {
 		case m.Delivery == "failed" || state == "stalled":
@@ -69,7 +83,7 @@ func askMailboxItem(c agentConversation, d int, main ProductConversationRecord, 
 				item.Revision = reply.Sequence
 			}
 			if reply.Sequence > after {
-				item.Exchanges = append(item.Exchanges, askExcerpt{Question: preview, Answer: safeAskProse(reply.Text)})
+				item.Exchanges = append(item.Exchanges, askExcerpt{Question: preview, Answer: detail.Answer})
 			}
 		}
 		if row.Status != "finished" && row.Status != "failed" {
@@ -167,9 +181,25 @@ func (api *StreamingAPI) handleAskThreads(w http.ResponseWriter, r *http.Request
 		refuse(503, "mailbox_unavailable")
 		return
 	}
+	canConfigure := claims.UserID == agent.MakerID && api.projectActions != nil
+	if ids, present := r.URL.Query()["thread_id"]; present {
+		if len(ids) != 1 || ids[0] == "" {
+			refuse(400, "invalid_thread")
+			return
+		}
+		// Search only this agent's authorized projection, never a supplied session.
+		for _, item := range items {
+			if item.Row.ThreadID == ids[0] {
+				externalJSON(w, map[string]any{"ask": item.Row, "exchanges": item.Details, "can_configure": canConfigure})
+				return
+			}
+		}
+		refuse(404, "thread_unavailable")
+		return
+	}
 	rows := make([]askThreadRow, 0, len(items))
 	for _, item := range items {
 		rows = append(rows, item.Row)
 	}
-	externalJSON(w, map[string]any{"asks": rows, "trigger": st.Trigger, "cron": st.Cron})
+	externalJSON(w, map[string]any{"asks": rows, "trigger": st.Trigger, "cron": st.Cron, "can_configure": canConfigure})
 }

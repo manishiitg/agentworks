@@ -206,6 +206,7 @@ func slackAskItem(link slackAskLink, events []codeChatEventRecord, after int) as
 			if at, e := time.Parse(time.RFC3339Nano, ev.Timestamp); e == nil {
 				item.Row.Time = at
 			}
+			item.Details = append(item.Details, askDetailExchange{Question: q, SentAt: item.Row.Time})
 			item.Row.QuestionPreview = q
 			item.Row.Status = "running"
 		case "conversation_error":
@@ -216,10 +217,16 @@ func slackAskItem(link slackAskLink, events []codeChatEventRecord, after int) as
 			}
 			item.Revision = ev.Sequence
 			item.Row.Status = "finished"
+			if len(item.Details) > 0 {
+				item.Details[len(item.Details)-1].Answer = safeAskProse(ev.Data.Data.FinalResult)
+			}
 			if ev.Sequence > after {
 				item.Exchanges = append(item.Exchanges, askExcerpt{firstNonEmptyTrimmed(q, link.Preview), safeAskProse(ev.Data.Data.FinalResult)})
 			}
 		}
+	}
+	if len(item.Details) == 0 {
+		item.Details = []askDetailExchange{{Question: firstNonEmptyTrimmed(safeAskProse(link.Preview), "Question omitted"), SentAt: link.Created}}
 	}
 	if item.Row.Status == "finished" && item.Revision <= after {
 		item.Row.Status = "synced"
